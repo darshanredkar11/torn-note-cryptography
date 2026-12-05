@@ -53,6 +53,7 @@ Before interoperability or publication claims, the protocol must normatively spe
 - Transaction binding
 - Replay/spend-check hooks and adversarial tests
 - Node.js and Java reference implementations
+- Machine-checked [Lean 4 formalization](lean/README.md) of the protocol math, state machine, ZK relation, and GF(256) Shamir vault
 - Benchmark scripts
 
 Spend-store guarantees depend on the selected store and deployment configuration. A local or in-memory test is not evidence of durable, cross-process atomic consumption.
@@ -93,23 +94,40 @@ The experiment includes transaction alteration, beneficiary substitution, replay
 
 **No Hyperswitch lab results are published yet.** Benchmark numbers, security outcomes, and conclusions will be added only after the harness is implemented and executed. Comparisons will be configured fairly; if a conventional baseline can provide the same inventory-bounding property, that result will be reported.
 
+## Formal validation (Lean 4)
+
+The protocol's mathematical core is formalized and machine-checked in [Lean 4](https://lean-lang.org/) (`v4.36.0`) under [lean/](lean/README.md), with zero `sorry` placeholders (`cd lean && lake clean && lake build`):
+
+- **Encoding & Merkle binding ([Merkle.lean](lean/TornNoteFormal/Merkle.lean)):** proves injectivity of `uint32_be(len) || bytes` tuple encoding vs. non-injectivity of unprefixed concatenation, odd-leaf duplication collision (`merkleRoot [a, b, c] = merkleRoot [a, b, c, c]`), depth-bounded Merkle soundness under hash injectivity, and Circom's quadratic `b * (b - 1) = 0` selector check.
+- **Core & V1 authorization ([Authorization.lean](lean/TornNoteFormal/Authorization.lean)):** proves completeness, strict-subset compromise resistance across all 7 strict subsets of `{master, A, B}`, out-of-inventory anti-fabrication under `EUFCMA` + `CollisionResistant`, exact action binding, V1/legacy domain separation, anti-note-splicing, and the `s = x + zA + zB` scalar-homomorphism scaffolding.
+- **Spend & challenge state machine ([SpendStateMachine.lean](lean/TornNoteFormal/SpendStateMachine.lean)):** proves by trace induction that every `spendKey` commits at most once, outbox entries correspond to consumed notes, and terminal states (`consumed`, `invalid`, `expired`) never revert.
+- **ZK relation ([ZKRelation.lean](lean/TornNoteFormal/ZKRelation.lean)):** proves transaction-independent nullifiers (distinct transactions on the same note collide on the same nullifier), secret binding under hash injectivity, and sub-order scalar alias elimination.
+- **GF(256) & Bound Shamir ([ShamirGF256.lean](lean/TornNoteFormal/ShamirGF256.lean)):** verifies `0x11b` `GF(2^8)` field axioms, 2-of-n Lagrange reconstruction, information-theoretic $(t-1)$-share secrecy for $t=2,3$, and duplicate/Sybil presentation rejection in `boundDecrypt`.
+
+Lean proves protocol-level math and invariants under explicit `EUFCMA` and `CollisionResistant` assumptions; it does not verify Node/Java/Circom runtime implementations, side channels, or database deployment atomicity. Five concrete specification gaps surfaced during formalization (odd-leaf duplication, unprefixed legacy hashing, ZK `batch_id` divergence, Circom zero-scalar allowance, and a Java idempotency domain string literal) are documented in the [Whitepaper](docs/WHITEPAPER.md).
+
 ## Security boundary
 
 Torn Note does not inherently prevent social engineering, legitimate malicious approvals, endpoint malware spending notes already accessible to a compromised device, issuer-key compromise, compromise of all factors, or verifier implementation errors. Replay prevention requires durable, atomic consumption.
 
-See [Threat model and security goals](docs/SECURITY.md), [Protocol](docs/PROTOCOL.md), [Architecture](docs/ARCHITECTURE.md), [Benchmarks](docs/BENCHMARKS.md), and the [Research paper draft](docs/RESEARCH.md).
+See the [Lean-Validated Whitepaper](docs/WHITEPAPER.md), [Threat model and security goals](docs/SECURITY.md), [Protocol](docs/PROTOCOL.md), [Architecture](docs/ARCHITECTURE.md), [Benchmarks](docs/BENCHMARKS.md), and the [Research paper draft](docs/RESEARCH.md).
 
 ## Repository contents
 
-- Node — reference prototype and experiments
-- Java — reference implementation and comparison material
-- docs — protocol, architecture, security, research, benchmark, and WebAuthn notes
-- zk — experimental zero-knowledge work (not production and not yet equivalent to the reference suite)
-- showcase — explanatory and interactive research experiences
+- `node` — reference prototype, Bound Shamir / identity vault, and experiments
+- `java` — reference implementation, V1 WebAuthn bound authorization, and comparison material
+- `lean` — machine-checked Lean 4 (`v4.36.0`) formal validation of the mathematical model
+- `docs` — whitepaper, protocol, architecture, security, research, benchmark, and WebAuthn notes
+- `zk` — experimental zero-knowledge work (not production and not yet equivalent to the reference suite)
+- `showcase` — explanatory and interactive research experiences
 
 ## Reproducibility
 
-Run tests and benchmarks from the relevant project directory. See the individual README and benchmark documentation for commands and prerequisites.
+Run tests and formal verification from the relevant project directory:
+
+- **Lean 4 formalization:** `cd lean && lake clean && lake build`
+- **Node.js & ZK reference suite:** `cd node && npm test`
+- **Java & showcase:** see `java/` and `showcase/` READMEs
 
 Do not interpret prototype benchmarks as general performance claims. They are machine-, runtime-, workload-, and implementation-dependent.
 
@@ -118,8 +136,9 @@ Do not interpret prototype benchmarks as general performance claims. They are ma
 | Workstream | Status |
 |---|---|
 | Three-signature reference model | Prototype |
-| Merkle inventory membership | Prototype |
-| Transaction binding | Prototype; canonicalization must be scrutinized per implementation |
+| Merkle inventory membership | Prototype; odd-leaf & encoding freeze pending |
+| Transaction binding | Prototype; V1 fixed-schema binary encoding in Java |
+| Lean 4 mathematical validation | Verified (`v4.36.0`, zero `sorry`) under explicit primitive assumptions |
 | Durable atomic spend | Store/deployment-specific; not implied by prototype |
 | Cross-language normative vectors | Pending |
 | Rust Hyperswitch integration | Planned; feasibility checks required |

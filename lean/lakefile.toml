@@ -1,0 +1,6 @@
+name = "torn-note-formal"
+version = "0.1.0"
+defaultTargets = ["TornNoteFormal"]
+
+[[lean_lib]]
+name = "TornNoteFormal"

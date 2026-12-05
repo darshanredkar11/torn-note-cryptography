@@ -1,0 +1,8 @@
+-- Torn Note Cryptography: Formal Mathematical Model & Verification in Lean 4
+-- Root module importing all formalization components.
+
+import TornNoteFormal.Merkle
+import TornNoteFormal.Authorization
+import TornNoteFormal.SpendStateMachine
+import TornNoteFormal.ZKRelation
+import TornNoteFormal.ShamirGF256
