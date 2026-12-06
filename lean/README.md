@@ -27,6 +27,10 @@ This directory contains a machine-checked Lean 4 (`v4.36.0`) formalization of th
   - Exact 2-of-n Shamir Lagrange reconstruction over any `ShamirField` (`shamir_two_share_reconstruct`)
   - Information-theoretic `(t - 1)`-share secrecy for `t = 2` and `t = 3` (`shamir_single_share_perfect_secrecy`, `shamir_two_of_three_perfect_secrecy`)
   - `boundDecrypt` duplicate/Sybil presentation rejection invariant (`admitAll_sound`)
+- [`TornNoteFormal/TrustLog.lean`](TornNoteFormal/TrustLog.lean)
+  - RFC 6962 / RFC 9942 / C2SP append-only `tlogRoot` consistency proof soundness (`consistency_proof_sound`)
+  - Byzantine witness quorum anti-equivocation (`witness_quorum_anti_equivocation` requiring `2k > n + f`, plus `two_k_gt_n_insufficient_with_one_byzantine` counterexample showing `2k > n` fails for `n=3, k=2, f=1`)
+  - 4-tier delegation quota & revocation invariant under registration policy admission (`delegation_quota_invariant`, plus `unpoliced_log_allows_over_issuance`)
 
 ## Build & Verify
 

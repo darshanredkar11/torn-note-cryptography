@@ -6,3 +6,4 @@ import TornNoteFormal.Authorization
 import TornNoteFormal.SpendStateMachine
 import TornNoteFormal.ZKRelation
 import TornNoteFormal.ShamirGF256
+import TornNoteFormal.TrustLog

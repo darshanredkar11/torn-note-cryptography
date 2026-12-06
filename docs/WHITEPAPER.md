@@ -15,7 +15,7 @@ Conventional authorization binds authority to long-lived identities, sessions, o
 
 The design follows a **zero-utility compromise** principle: rather than assuming every host, device, or transport channel remains unbreached, the protocol ensures that partial factor compromises, intercepted authorizations, post-spend key extractions, and attacker-invented keypairs leave an adversary with mathematically non-actionable material.
 
-We validate the complete protocol core in Lean 4 across five self-contained modules (`Merkle`, `Authorization`, `SpendStateMachine`, `ZKRelation`, and `ShamirGF256`), compiled with zero `sorry` placeholders. The formalization confirms strict-subset compromise resistance across all seven strict subsets of `{master, A, B}`, out-of-inventory anti-fabrication, exact action and note binding, at-most-once spend state invariants, ZK nullifier transaction-independence, and exact `GF(2^8)` (`0x11b`) Shamir reconstruction and $(t-1)$-share secrecy. It also surfaces five concrete specification discrepancies across the prototype implementations that must be resolved before freezing cross-language normative vectors.
+We validate the complete protocol core and Chain-of-Trust transparency log in Lean 4 across six self-contained modules (`Merkle`, `Authorization`, `SpendStateMachine`, `ZKRelation`, `ShamirGF256`, and `TrustLog`), compiled with zero `sorry` placeholders. The formalization confirms strict-subset compromise resistance across all seven strict subsets of `{master, A, B}`, out-of-inventory anti-fabrication, exact action and note binding, at-most-once spend state invariants, ZK nullifier transaction-independence, exact `GF(2^8)` (`0x11b`) Shamir reconstruction and $(t-1)$-share secrecy, and witnessed append-only log consistency, Byzantine quorum anti-equivocation ($2k > n + f$), and quota-bounded delegation. It also surfaces five prototype specification discrepancies and two Trust Log design requirements that must be enforced before freezing normative vectors.
 
 ---
 
@@ -115,11 +115,18 @@ All mathematical models above were formalized in Lean 4 (`v4.36.0`) in [`lean/To
    * `shamir_single_share_perfect_secrecy` & `shamir_two_of_three_perfect_secrecy`: Proves that for any 1 share (when $t=2$) or 2 distinct nonzero shares (when $t=3$) and **every** candidate secret $s' \in F$, a matching polynomial with $P(0) = s'$ exists.
    * `admitAll_sound`: Proves `boundDecrypt` admits only enrolled, signature-verified shares with strictly distinct nonzero `x` coordinates and distinct indices.
 
+6. **[`TornNoteFormal/TrustLog.lean`](../lean/TornNoteFormal/TrustLog.lean)**
+   * `tlogRoot_injective_same_len` & `consistency_proof_sound`: Models the RFC 6962 / C2SP append-only Merkle tree (`largestPow2Lt` splits under domain-separated `LogCRHF` `0x00` leaf / `0x01` internal node hashing). Proves that a verified consistency proof (`verifyCProof`) between `Checkpoint(n₁, r₁)` and `Checkpoint(n₂, r₂)` guarantees `xs <+: ys` (every entry at $i < n_1$ is identical).
+   * `quorum_honest_intersection` & `witness_quorum_anti_equivocation`: Proves that with $n$ configured witnesses and up to $f$ Byzantine witnesses, $k$-of-$n$ witness quorums guarantee at least one honest overlap—forcing checkpoints onto one append-only prefix—whenever **$2k > n + f$**.
+   * `two_k_gt_n_insufficient_with_one_byzantine`: Machine-checked counterexample ($n=3, k=2, f=1$) proving $2k > n$ alone ($4 > 3$) allows split-view equivocation between quorums `[0, 2]` and `[1, 2]` via the single Byzantine witness `2`.
+   * `delegation_quota_invariant`: Proves over `PolicyAdmittedLog` that for any `delegateId`, cumulative `issuedBatchCount ≤ capBatches` and `issuedNoteCount ≤ capBatches * capNotes` across `delegate`, `revoke`, and `batch` events.
+   * `unpoliced_log_allows_over_issuance`: Machine-checked counterexample proving that an append-only log without admission-time quota enforcement allows a compromised delegate to obtain valid receipts exceeding `maxNoteCount * maxBatches`.
+
 ### 3.2 Axiom & Verification Audit
 
-* Build command: `cd lean && lake clean && lake build` (`Build completed successfully (14 jobs)`, zero warnings, zero `sorry`).
+* Build command: `cd lean && lake clean && lake build` (`Build completed successfully (16 jobs)`, zero warnings, zero `sorry`).
 * Axiom check (`#print axioms`):
-  * All theorems in `Merkle`, `Authorization`, `SpendStateMachine`, `ZKRelation`, and the generic Shamir/admission theorems in `ShamirGF256` rely **only** on Lean's standard logical axioms (`propext`, `Classical.choice`, `Quot.sound`).
+  * All theorems in `Merkle`, `Authorization`, `SpendStateMachine`, `ZKRelation`, `TrustLog`, and the generic Shamir/admission theorems in `ShamirGF256` rely **only** on Lean's standard logical axioms (`propext`, `Classical.choice`, `Quot.sound`).
   * The concrete `BitVec 8` `GF(256)` bit-blasting lemmas in `ShamirGF256.lean` additionally rely on Lean's `bv_decide` LRAT-checked SAT certificate axioms (`_native.bv_decide.ax_*`).
 
 ---
@@ -136,14 +143,29 @@ Formal modeling against the actual source code identified five concrete discrepa
 
 ---
 
-## 5. Future Architecture: Cross-Device Mesh, Chain of Trust & Decentralized Merkle Network
+## 5. Chain-of-Trust Architecture: Witnessed Transparency Log & Sharded Nullifiers
 
-Extending Torn Note from a single-verifier prototype to distributed multi-device custody, delegated issuers, and an anonymous mesh of leaves imposes four formal design requirements:
+Rather than replicating a full blockchain VM and global ledger state, Torn Note separates **verifiable issuance/supply** from **double-spend prevention** across a 4-tier Chain of Trust backed by a witnessed append-only transparency log (aligning with IETF SCITT, **RFC 9943**, and COSE Receipts, **RFC 9942**) and sharded nullifier consensus:
 
-1. **Consensus-backed nullifier spend state:** Merkle membership (`P3`) and ZK verification are stateless and offline-verifiable, but single-use spend (`P2`) is stateful. Preventing concurrent cross-node double-spends requires linearizable agreement (global consensus or nullifier-sharded BFT ownership) on the nullifier registry.
-2. **Constrained Chain of Trust:** Delegating issuance (`Root Anchor → Intermediate Issuer → Batch Root`) requires signed delegation certificates binding `delegatePk`, `maxNoteCount` quota, scope/tenant, validity interval, revocation epoch, and `batch_id` (or globally scoped `noteId`).
-3. **No cross-device blind signing:** Separated signing devices (`master`, `A_i`, `B_i`) must verify or render authoritative canonical transaction fields before signing `D_note`, preventing a compromised coordinator from tricking isolated devices.
-4. **Mesh anonymity caveats:** In ZK mode, public roots and timing still bound the effective anonymity set; leaves distributed across mesh peers must share sufficiently large batches (or recursive root-of-roots proofs) and use unlinkable transport/relays if peer-level anonymity is desired.
+```text
+Tier 0: Network / Asset Root (Offline HSM / Threshold)
+   └── signs ──► Tier 1: Delegated Issuer (DelegationCert: max_note_count, max_batches, scope, revocation_epoch)
+                     └── signs ──► Tier 2: Batch Manifest (logged with RFC 9942 COSE Receipt)
+                                       └── commits ──► Tier 3: Single-Use Torn Notes (master + A_i + B_i across devices)
+```
+
+Extending the single-verifier prototype to this decentralized Chain-of-Trust architecture requires five normative invariants surfaced and validated alongside `TrustLog.lean`:
+
+1. **Byzantine witness quorum bound ($2k > n + f$):**
+   Witness co-signing (C2SP `tlog-witness` model) must satisfy **$2k > n + f$** (e.g., $k = 2f + 1$ out of $n = 3f + 1$), not merely $2k > n$. As proved by `two_k_gt_n_insufficient_with_one_byzantine`, a naive $2k > n$ threshold ($n=3, k=2$) lets a single Byzantine witness sit in the overlap of two quorums and co-sign a split-view fork.
+2. **Preventive quota enforcement (RFC 9943 Registration Policy + `batch_seq` slot check):**
+   As `unpoliced_log_allows_over_issuance` demonstrates, an append-only log without admission policy only offers post-hoc auditability. Defense-in-depth combines (a) an RFC 9943 Registration Policy where the Transparency Service rejects any `BatchManifest` that violates `issuedBatchCount < max_batches` or `noteCount ≤ max_note_count`, and (b) verifier-side enforcement of sequential `batch_seq < max_batches` slots so out-of-bounds batches are rejected even if the log policy engine is misconfigured.
+3. **Pinned `LogCRHF` leaf encoding under RFC 9942 COSE Receipts:**
+   RFC 9942 carries the Verifiable Data Structure identifier in the protected `vds` header (label `395`) and inclusion/consistency proofs in the unprotected `vdp` header (label `396`), while leaving the leaf hashing rule to the Transparency Service profile. Implementations must pin the `LogCRHF` domain-separated rule (`0x00 || CanonicalStatementBytes` for leaves, `0x01 || left || right` for internal nodes) so Rust, Java, and Node verifiers compute identical roots.
+4. **Checkpoint freshness for bounded revocation:**
+   Appending `REVOCATION_EVENT` entries with a monotonic `revocation_epoch` keeps revocation lists compact, but relies on verifiers enforcing a maximum checkpoint age/staleness bound so offline verifiers cannot be fed stale witnessed checkpoints predating a revocation.
+5. **Consensus-backed sharded nullifier state & cross-device custody:**
+   Merkle membership (`P3`), RFC 9942 receipts, and ZK verification are stateless, whereas single-use spend (`P2`) requires linearizable consensus on the sharded nullifier registry (`SpendStateMachine.lean`). Across separated devices (`master`, $A_i$, $B_i$), each custodian device must verify authoritative canonical transaction fields before signing `D_note`, and ZK batches must preserve sufficient anonymity-set size and unlinkable transport if peer privacy is required.
 
 ---
 
@@ -151,7 +173,7 @@ Extending Torn Note from a single-verifier prototype to distributed multi-device
 
 | Verification Target | Command | Observed Result |
 |---|---|---|
-| Lean 4 formal proofs | `cd lean && lake clean && lake build` | Passed (`Build completed successfully (14 jobs)`, zero `sorry`) |
+| Lean 4 formal proofs | `cd lean && lake clean && lake build` | Passed (`Build completed successfully (16 jobs)`, zero `sorry`) |
 | Node.js & ZK reference suite | `cd node && npm test` | Passed (`43` passed, `0` failed) |
 | Java & MongoDB wallet suite | `gradle -p java test` | Not executed in this verification session |
 | Circom circuit compilation | `circom TornNote.circom ...` | Not executed in this verification session |
