@@ -4,7 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node test.mjs"
+    "test": "node test.mjs",
+    "setup-groth16": "node setup_groth16.mjs",
+    "prove": "node prove_and_verify.mjs",
+    "verify-proof": "node prove_and_verify.mjs --verify-only"
   },
   "dependencies": {
     "circomlib": "2.0.5",

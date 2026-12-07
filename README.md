@@ -43,6 +43,8 @@ torn-note-cryptography/
 ├── zk/                                   # Circom 2.2.3 circuit (TornNote.circom) & SHA-256 reference twin
 ├── vectors/
 │   └── v1_golden.json                    # Cross-language golden vector locking Lean, Rust, Java & Node
+├── proofs/                               # Portable Groth16, COSE/RFC 9942 bundle & Lean axiom audit proofs
+├── simulations/                          # Multi-runtime interactive CLI simulation runner (`run_simulations.sh`)
 ├── showcase/                             # Next.js 16 static showcase & interactive cryptography labs
 └── .github/workflows/                    # CI matrices for Lean 4, Rust, Java, Node, Circom & Pages
 ```
@@ -56,6 +58,7 @@ torn-note-cryptography/
 | [Research Whitepaper (Markdown)](docs/RESEARCH_WHITEPAPER.md) & [LaTeX Source](docs/paper/torn_note_whitepaper.tex) | Threat model, **Zero-Utility Compromise** definition, 6 Lean 4 verification modules, 5 machine-checked counterexamples, RFC 9942/9943 + sharded nullifiers, W3C VCDM 2.0, and empirical benchmarks |
 | [Mathematical & Component Operability Reference](docs/MATHEMATICAL_OPERABILITY_REFERENCE.md) | 12 bottom-up chapters (`encodeTuple` $\to$ `verify_and_spend_vp`) with formal byte layouts, Lean theorems, cross-runtime symbols, error contracts, and a Master Cross-Reference Matrix |
 | [Business Architecture & Use Cases](docs/BUSINESS_ARCHITECTURE_AND_USE_CASES.md) | Enterprise tradeoffs, 5 real-world problem breakdowns with Mermaid sequence flows, blast-radius comparison, cloud/multi-org deployment topologies, compliance mapping, and phased rollout |
+| [Simulation & Benchmark Report](docs/SIMULATION_AND_BENCHMARK_REPORT.md) | Reproducible real-life scenario traces, Groth16 `pot15` / Rust `--release` / Node benchmarks, portable offline [`proofs/`](proofs/), and [`simulations/run_simulations.sh`](simulations/run_simulations.sh) |
 | [Rust Workspace Guide](rust/README.md), [Lean Formalization](lean/README.md), [Java Business Wallet](java/business-identity-wallet/README.md) | Module-specific build, API, and deployment instructions |
 | [Changelog](CHANGELOG.md) | `v0.1.0` milestone summary |
 

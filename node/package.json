@@ -4,7 +4,7 @@
   "description": "Offline-first torn-note authorization research prototype",
   "type": "module",
   "scripts": {
-    "test": "node --test index.test.js shamir.test.js bound-shamir.test.js identity-vault.test.js ../zk/reference.test.js",
+    "test": "node --test index.test.js shamir.test.js bound-shamir.test.js identity-vault.test.js real-world-scenarios.test.js ../zk/reference.test.js",
     "benchmark": "node benchmark.js",
     "benchmark:identity-vault": "node identity-vault-benchmark.js"
   },

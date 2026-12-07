@@ -26,6 +26,141 @@ const attacks = [
   { id: "split", title: "Split-view log or over-quota issuer", attempt: "A compromised delegate mints beyond max_batches/max_note_count or serves a forked log.", result: "Quorum & quota rejected", detail: "RFC 9943 witnessed checkpoints require strict quorum (2k > n + f) across independent witnesses, while delegation policy enforces max_note_count and max_batches invariants.", icon: ShieldX },
 ];
 
+const scenarios = [
+  {
+    id: "breach",
+    short: "01 · Breach",
+    title: "AI-Accelerated Endpoint Breach",
+    summary: "Malware scrapes host A (master) pre-spend, tampers tx_digest on the wire, then scrapes hosts B & C post-spend.",
+    metric: "9.506 ms · 4 assertions",
+    cmd: "./simulations/run_simulations.sh --scenario breach",
+    steps: [
+      { label: "01", title: "Pre-spend master key exfiltration", detail: "Host A malware attempts spend using stolen master key + zeroed A/B proofs.", outcome: "InvalidInnerProof", status: "block" as const },
+      { label: "02", title: "MITM destination & amount tamper", detail: "Network attacker swaps ACCT-4821 -> EVIL-9137 on wire without re-signing leaf keys.", outcome: "Sig mismatch", status: "block" as const },
+      { label: "03", title: "Honest 3-of-3 OpenID4VP commit", detail: "Clean approval consumes eta atomically on deterministic NullifierRegistry shard 1/4.", outcome: "SpendReceipt issued", status: "allow" as const },
+      { label: "04", title: "Post-spend (skA, skB) scrape replay", detail: "Attacker scrapes hosts B & C after commit and re-signs a drain tx with the same note.", outcome: "409 DoubleSpendConflict", status: "block" as const },
+    ],
+  },
+  {
+    id: "treasury",
+    short: "02 · Treasury",
+    title: "Cross-Device \"No Blind Signing\"",
+    summary: "Compromised coordinator substitutes US89-ATTACKER-9137 on Half B while master and Half A approve US89-SUPPLIER-4821.",
+    metric: "2.341 ms · commitCount=0",
+    cmd: "./simulations/run_simulations.sh --scenario treasury",
+    steps: [
+      { label: "01", title: "Half A inspects canonical wire envelope", detail: "Signs canonical digest binding US89-SUPPLIER-4821 for $2,500,000 USD.", outcome: "Half A valid", status: "allow" as const },
+      { label: "02", title: "Coordinator swaps account for Half B", detail: "Device B unknowingly signs tampered tx_digest for US89-ATTACKER-9137.", outcome: "Divergent b_sig", status: "block" as const },
+      { label: "03", title: "Verifier rejects mismatched digest pre-spend", detail: "3-of-3 Ed25519 check over honest tx_digest fails before touching NullifierRegistry.", outcome: "Rejected (commit=0)", status: "block" as const },
+    ],
+  },
+  {
+    id: "byzantine",
+    short: "03 · Quorum",
+    title: "Rogue Issuer & Byzantine Witness Fork",
+    summary: "Tier 1 issuer attempts batch_seq == max_batches and f=1 Byzantine witness tries co-signing a conflicting tree root.",
+    metric: "1.794 ms · 2k=6 > n+f=5",
+    cmd: "./simulations/run_simulations.sh --scenario byzantine",
+    steps: [
+      { label: "01", title: "Admit legal batch_seq 0 and 1", detail: "DelegationCert permits max_batches=2, max_note_count=4; both witnessed by quorum k=3.", outcome: "RFC 9942 OK", status: "allow" as const },
+      { label: "02", title: "Rogue mint batch_seq = 2 (over quota)", detail: "RFC 9943 TrustLog policy rejects batch exceeding max_batches before Merkle append.", outcome: "BatchQuotaExceeded", status: "block" as const },
+      { label: "03", title: "Byzantine witness f=1 checkpoint fork", detail: "Equivocating checkpoint at same tree_size with mutated root_hash submitted to witness.", outcome: "409 Conflict409", status: "block" as const },
+    ],
+  },
+  {
+    id: "wallet",
+    short: "04 · Wallet",
+    title: "EUDI / VCDM 2.0 Offline Wallet & Revoke",
+    summary: "OpenID4VP presentation verifies offline via cached C2SP tiles, then emergency RevocationEvent locks subsequent spends.",
+    metric: "3.583 ms · Epoch 1 -> 2",
+    cmd: "./simulations/run_simulations.sh --scenario wallet",
+    steps: [
+      { label: "01", title: "Cache C2SP Merkle tile snapshot", detail: "Verifier caches tile hashes (2 entries) & witnessed checkpoint root locally.", outcome: "Offline ready", status: "allow" as const },
+      { label: "02", title: "Verify & spend first AuthorizationVp", detail: "Checks DelegationVc + BatchManifestVc + holder VP + leaf proof at epoch 1.", outcome: "Spent (Epoch 1)", status: "allow" as const },
+      { label: "03", title: "Root HSM appends RevocationEvent", detail: "Emergency revocation bumps delegate revocation_epoch 1 -> 2 via k=3 quorum.", outcome: "Committed to log", status: "allow" as const },
+      { label: "04", title: "Reject second note under new epoch", detail: "Updated checkpoint revokes old delegation chain immediately.", outcome: "VcError::Revoked", status: "block" as const },
+    ],
+  },
+  {
+    id: "storm",
+    short: "05 · Storm",
+    title: "8-Shard Concurrent Spend Storm (1,536 Ops)",
+    summary: "8 parallel worker threads issue 512 spends, 512 retries, and 512 double-spend races across all 8 shards + anchor logs.",
+    metric: "69,527.7 ops/sec · 46.759 ms",
+    cmd: "./simulations/run_simulations.sh --scenario storm",
+    steps: [
+      { label: "01", title: "512 parallel atomic commits across 8 shards", detail: "Deterministic shard_id = u32_be(eta[0..4]) % 8 distributes spends across all 8 shards.", outcome: "512 SpendReceipts", status: "allow" as const },
+      { label: "02", title: "512 idempotent retry verifications", detail: "Same (eta, tx_digest) returns byte-identical SpendReceipt with commitCount <= 1.", outcome: "512 Idempotent", status: "allow" as const },
+      { label: "03", title: "512 concurrent double-spend races", detail: "Mutated tx_digest on spent eta is deterministically rejected across all workers.", outcome: "512x 409 Conflict", status: "block" as const },
+      { label: "04", title: "Anchor all 8 shard epoch roots into TrustLog", detail: "Each shard emits SpendBatchAnchor verified via RFC 9942 witnessed COSE receipt.", outcome: "8/8 Anchored", status: "allow" as const },
+    ],
+  },
+];
+
+const proofArtifacts = [
+  {
+    id: "bundle",
+    tab: "evidence_bundle.json",
+    status: "VERIFIED OFFLINE · 1.517 ms (--release)",
+    cmd: "cd rust && cargo run --offline --release --bin generate_and_verify_proofs -- --verify-only",
+    excerpt: `{
+  "bundle_version": "torn-note-evidence-v0.1.0",
+  "origin": "torn-note.example/v0.1.0-proof-bundle",
+  "quorum": "2*3 = 6 > 4 + 1 = 5 (4 witnesses, k=3, f=1)",
+  "root_did": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+  "checkpoint_tree_size": 3,
+  "checkpoint_root_hex": "dbf8bf3e3d90922d371ac95dc27d8fc3c35754f248b85ea07075e9ee2ee485c3",
+  "spend_receipt": {
+    "shard_id": 1,
+    "num_shards": 8,
+    "eta_hex": "33d9ef19537fdb8c4ceceec6d36b5bb982e5147401e3ceea9104f68fddb5a81f"
+  },
+  "checks": [
+    "WitnessPolicy + DelegationVc + BatchManifestVc RFC 9942 COSE receipts",
+    "AuthorizationVp + Track 1 Merkle (depth 2) + 3-of-3 Ed25519",
+    "Shard 1/8 SpendReceipt + SpendBatchAnchor receipt verified"
+  ]
+}`,
+  },
+  {
+    id: "groth16",
+    tab: "groth16_public.json",
+    status: "VERIFIED PAIRING · 11.45 ms warm / 141.2 ms cold",
+    cmd: "cd zk/circuit && npm run verify-proof",
+    excerpt: `{
+  "circuit": "TornNote.circom (depth=8, pot15)",
+  "curve": "bn128",
+  "protocol": "groth16",
+  "witnessLatencyMs": 177.416,
+  "proveLatencyMs": 1214.333,
+  "verifyLatencyMs": 11.45,
+  "tamperedSignalRejected": true,
+  "publicSignals": [
+    "16446113813568148722555747594155326037753902383338372137200258758779355899072",
+    "777001",
+    "16457810365023607951528309787884641226685741212315840691530642990366338804054",
+    "5943874662361758235179470192591892935552202333289582142889015239230603875279"
+  ]
+}`,
+  },
+  {
+    id: "lean",
+    tab: "lean_axiom_audit.txt",
+    status: "0 sorryAx · 16 JOBS BUILT",
+    cmd: "cd lean && lake clean && lake build",
+    excerpt: `'TornNoteFormal.Merkle.encodeTuple_injective'        -> [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.Merkle.odd_leaf_duplication_root_collision' -> [propext, Quot.sound]
+'TornNoteFormal.Authorization.strict_subset_insufficiency' -> [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.Authorization.no_out_of_inventory_fabrication' -> [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.SpendStateMachine.reachable_store_invariant' -> [propext, Quot.sound]
+'TornNoteFormal.ZKRelation.nullifier_uniquely_binds_note_secrets' -> NO AXIOMS
+'TornNoteFormal.ShamirGF256.shamir_two_of_three_perfect_secrecy' -> [propext]
+'TornNoteFormal.TrustLog.consistency_proof_sound'    -> [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.TrustLog.witness_quorum_anti_equivocation' -> [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.TrustLog.delegation_quota_invariant' -> [propext, Classical.choice, Quot.sound]`,
+  },
+];
+
 function NoteGlyph({ small = false }: { small?: boolean }) {
   return (
     <svg viewBox="0 0 120 148" className={small ? "note-glyph small" : "note-glyph"} fill="none" aria-hidden="true">
@@ -78,14 +213,20 @@ function StoryStep({ stage, index }: { stage: typeof stages[number]; index: numb
 
 export function StoryExperience() {
   const [attack, setAttack] = useState("replay");
+  const [scenarioId, setScenarioId] = useState(scenarios[0].id);
+  const [scenarioStep, setScenarioStep] = useState(4);
+  const [artifactId, setArtifactId] = useState(proofArtifacts[0].id);
   const active = attacks.find((item) => item.id === attack) ?? attacks[0];
+  const activeScenario = scenarios.find((s) => s.id === scenarioId) ?? scenarios[0];
+  const activeArtifact = proofArtifacts.find((a) => a.id === artifactId) ?? proofArtifacts[0];
+  const clampedStep = Math.min(scenarioStep, activeScenario.steps.length);
   const Icon = active.icon;
 
   return (
     <main className="story-site">
       <header className="story-header">
         <a href="#" className="story-brand"><span className="story-brand-mark"><NoteGlyph small /></span><span>TORN <i>NOTE</i></span><span className="v010-badge">v0.1.0</span></a>
-        <nav><a href="#how">How it works</a><a href="identity-wallet/">Identity Wallet</a><a href="#trust-chain">Chain of Trust</a><a href="#protection">What it protects</a><a href="#research">Research</a></nav>
+        <nav><a href="#how">How it works</a><a href="identity-wallet/">Identity Wallet</a><a href="#simulations">Simulations</a><a href="#trust-chain">Chain of Trust</a><a href="#research">Research</a></nav>
         <a className="story-github" href="https://github.com/darshanredkar11/torn-note-cryptography/releases/tag/v0.1.0" target="_blank" rel="noreferrer">Release v0.1.0 <ArrowUpRight size={14}/></a>
       </header>
 
@@ -240,6 +381,117 @@ export function StoryExperience() {
         </div>
       </section>
 
+      <section className="story-simulations" id="simulations">
+        <div className="story-container">
+          <div className="story-section-heading">
+            <div className="story-eyebrow">LIVE BENCHMARKS &amp; VERIFIED ARTIFACTS</div>
+            <h2>Interactive simulations &amp; <span>real proof artifacts.</span></h2>
+            <p>Walk through all five real-world attack and concurrency scenarios backed by Rust <code>--release</code> tests, inspect real signed COSE/Groth16/Lean 4 proof outputs in <code>proofs/</code>, and reproduce every millisecond locally.</p>
+          </div>
+
+          <div className="sim-tabs" role="tablist" aria-label="Real-world scenario selector">
+            {scenarios.map((sc) => (
+              <button
+                key={sc.id}
+                type="button"
+                role="tab"
+                aria-selected={scenarioId === sc.id}
+                onClick={() => {
+                  setScenarioId(sc.id);
+                  setScenarioStep(sc.steps.length);
+                }}
+                className={scenarioId === sc.id ? "sim-tab active" : "sim-tab"}
+              >
+                <span>{sc.short.split(" · ")[0]}</span>
+                {sc.short.split(" · ")[1]}
+              </button>
+            ))}
+          </div>
+
+          <div className="sim-workspace">
+            <div className="sim-trace-panel">
+              <div className="sim-trace-head">
+                <div>
+                  <div className="story-eyebrow">RUST &amp; NODE REAL-WORLD SCENARIO</div>
+                  <h3>{activeScenario.title}</h3>
+                  <p>{activeScenario.summary}</p>
+                </div>
+                <span className="sim-metric-pill">{activeScenario.metric}</span>
+              </div>
+
+              <div className="sim-controls">
+                <button
+                  type="button"
+                  className="sim-btn"
+                  onClick={() =>
+                    setScenarioStep((prev) =>
+                      prev >= activeScenario.steps.length ? 1 : prev + 1
+                    )
+                  }
+                >
+                  {clampedStep >= activeScenario.steps.length ? "Replay Step 1" : `Step ${clampedStep + 1} / ${activeScenario.steps.length}`}
+                  <ArrowRight size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="sim-btn secondary"
+                  onClick={() => setScenarioStep(activeScenario.steps.length)}
+                >
+                  Reveal All Steps
+                </button>
+              </div>
+
+              <div className="sim-steps">
+                {activeScenario.steps.map((st, idx) => {
+                  const reached = idx < clampedStep;
+                  const current = idx + 1 === clampedStep;
+                  return (
+                    <div
+                      key={st.label}
+                      className={`sim-step-item ${reached ? "reached" : ""} ${current ? "current" : ""}`}
+                    >
+                      <div className="sim-step-num">{st.label}</div>
+                      <div className="sim-step-body">
+                        <strong>{st.title}</strong>
+                        <small>{st.detail}</small>
+                      </div>
+                      <span className={`sim-step-outcome ${st.status}`}>{st.outcome}</span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="sim-cmd-bar">$ {activeScenario.cmd}</div>
+            </div>
+
+            <div className="proof-inspector-panel" id="proofs">
+              <div className="story-eyebrow">VERIFIED PROOF ARTIFACTS (proofs/)</div>
+              <div className="proof-tab-row">
+                {proofArtifacts.map((art) => (
+                  <button
+                    key={art.id}
+                    type="button"
+                    onClick={() => setArtifactId(art.id)}
+                    className={artifactId === art.id ? "proof-tab-btn active" : "proof-tab-btn"}
+                  >
+                    {art.tab}
+                  </button>
+                ))}
+              </div>
+              <div className="proof-status-line">
+                <span><CheckCircle2 size={13} style={{ display: "inline", verticalAlign: "-2px", marginRight: 5 }} />{activeArtifact.status}</span>
+              </div>
+              <pre className="proof-code-box">{activeArtifact.excerpt}</pre>
+              <div className="sim-cmd-bar">$ {activeArtifact.cmd}</div>
+              <div className="doc-pills" style={{ marginTop: 4 }}>
+                <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/SIMULATION_AND_BENCHMARK_REPORT.md" target="_blank" rel="noreferrer">Simulation &amp; Benchmark Report <ArrowUpRight size={13}/></a>
+                <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/tree/main/proofs" target="_blank" rel="noreferrer">Browse proofs/ <ArrowUpRight size={13}/></a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section className="story-research" id="research">
         <div className="story-container research-grid">
           <div>
@@ -255,11 +507,12 @@ export function StoryExperience() {
               <span>TrustLog.lean</span>
             </div>
             <div className="doc-pills">
-              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/v0.1.0/docs/RESEARCH_WHITEPAPER.md" target="_blank" rel="noreferrer">Research Whitepaper <ArrowUpRight size={13}/></a>
-              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/v0.1.0/docs/MATHEMATICAL_OPERABILITY_REFERENCE.md" target="_blank" rel="noreferrer">12-Chapter Math Spec <ArrowUpRight size={13}/></a>
-              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/v0.1.0/docs/BUSINESS_ARCHITECTURE_AND_USE_CASES.md" target="_blank" rel="noreferrer">Business Architecture <ArrowUpRight size={13}/></a>
-              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/v0.1.0/CHANGELOG.md" target="_blank" rel="noreferrer">v0.1.0 Changelog <ArrowUpRight size={13}/></a>
-              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/v0.1.0/rust/README.md" target="_blank" rel="noreferrer">Rust Workspace <ArrowUpRight size={13}/></a>
+              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/RESEARCH_WHITEPAPER.md" target="_blank" rel="noreferrer">Research Whitepaper <ArrowUpRight size={13}/></a>
+              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/MATHEMATICAL_OPERABILITY_REFERENCE.md" target="_blank" rel="noreferrer">12-Chapter Math Spec <ArrowUpRight size={13}/></a>
+              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/BUSINESS_ARCHITECTURE_AND_USE_CASES.md" target="_blank" rel="noreferrer">Business Architecture <ArrowUpRight size={13}/></a>
+              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/SIMULATION_AND_BENCHMARK_REPORT.md" target="_blank" rel="noreferrer">Benchmark Report <ArrowUpRight size={13}/></a>
+              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer">v0.1.0 Changelog <ArrowUpRight size={13}/></a>
+              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/rust/README.md" target="_blank" rel="noreferrer">Rust Workspace <ArrowUpRight size={13}/></a>
             </div>
           </div>
           <div className="research-facts">

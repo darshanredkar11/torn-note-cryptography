@@ -1,0 +1,17 @@
+{
+  "circuit": "TornNote.circom (depth=8, pot15)",
+  "curve": "bn128",
+  "protocol": "groth16",
+  "publicInputOrder": [
+    "root",
+    "batch_id",
+    "nullifier",
+    "txDigest"
+  ],
+  "selectedIndex": 3,
+  "witnessLatencyMs": 177.416,
+  "proveLatencyMs": 1214.333,
+  "verifyLatencyMs": 11.45,
+  "verified": true,
+  "tamperedSignalRejected": true
+}

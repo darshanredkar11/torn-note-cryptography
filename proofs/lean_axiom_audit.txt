@@ -1,0 +1,12 @@
+'TornNoteFormal.Merkle.encodeTuple_injective' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.Merkle.odd_leaf_duplication_root_collision' depends on axioms: [propext, Quot.sound]
+'TornNoteFormal.Authorization.strict_subset_insufficiency' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.Authorization.no_out_of_inventory_fabrication' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'TornNoteFormal.SpendStateMachine.reachable_store_invariant' depends on axioms: [propext, Quot.sound]
+'TornNoteFormal.ZKRelation.nullifier_uniquely_binds_note_secrets' does not depend on any axioms
+'TornNoteFormal.ShamirGF256.shamir_two_of_three_perfect_secrecy' depends on axioms: [propext]
+'TornNoteFormal.TrustLog.consistency_proof_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.TrustLog.witness_quorum_anti_equivocation' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.TrustLog.delegation_quota_invariant' depends on axioms: [propext, Classical.choice, Quot.sound]
