@@ -23,11 +23,11 @@ for (const curve of ['ed25519', 'p256']) {
   };
   const rounds = 500;
   let t = performance.now();
-  for (let i = 0; i < rounds; i++) authorize({master,noteA:n.A,noteB:n.B,root,noteId:n.id,pubA,pubB,payload,proof});
+  for (let i = 0; i < rounds; i++) authorize({master,noteA:n.A,noteB:n.B,root,noteId:n.id,pubA,pubB,payload,proof,noteCount:leaves.length,index:7});
   const signMs = performance.now() - t;
   t = performance.now();
   for (let i = 0; i < rounds; i++) {
-    if (!verifyAuthorization({masterPublicKey:master.publicKey,pubAKey:n.A.publicKey,pubBKey:n.B.publicKey,root,noteId:n.id,pubA,pubB,payload,proof,signatures}))
+    if (!verifyAuthorization({masterPublicKey:master.publicKey,pubAKey:n.A.publicKey,pubBKey:n.B.publicKey,root,noteId:n.id,pubA,pubB,payload,proof,noteCount:leaves.length,index:7,signatures}))
       throw new Error('benchmark verification failed');
   }
   const verifyMs = performance.now() - t;

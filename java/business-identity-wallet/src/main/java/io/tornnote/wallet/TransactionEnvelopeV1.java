@@ -105,7 +105,7 @@ public final class TransactionEnvelopeV1 {
 
     /** Stable idempotency key scoped by tenant as well as transaction ID. */
     public String idempotencyKey() {
-        byte[] domain = "TORN-NOTE/idempotency-key/v1\\0".getBytes(StandardCharsets.US_ASCII);
+        byte[] domain = "TORN-NOTE/idempotency-key/v1\0".getBytes(StandardCharsets.US_ASCII);
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             DataOutputStream out = new DataOutputStream(bytes);

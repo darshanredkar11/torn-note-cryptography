@@ -124,7 +124,7 @@ public final class BusinessIdentityWallet {
             String tx=transaction(false);
             boolean full="legitimate".equals(mode);
             var sig=TornNote.authorizeAvailable(master,note.a(),note.b(),root,note.id(),
-                    TornNote.pub(note.a().pair()),TornNote.pub(note.b().pair()),tx,proofs.get(index),index,
+                    TornNote.pub(note.a().pair()),TornNote.pub(note.b().pair()),tx,proofs.get(index),notes.size(),index,
                     true,full,full);
             pending=new Pending(index,tx,sig);
             return Map.of("ok",true,"decision","AUTHORIZATION_CREATED","mode",mode,"noteIndex",index,
@@ -143,7 +143,7 @@ public final class BusinessIdentityWallet {
             try {
                 valid=TornNote.verifyAuthorization(master.pair().getPublic(),note.a().pair().getPublic(),
                         note.b().pair().getPublic(),root,note.id(),TornNote.pub(note.a().pair()),
-                        TornNote.pub(note.b().pair()),presented,proofs.get(i),i,pending.signatures(),false);
+                        TornNote.pub(note.b().pair()),presented,proofs.get(i),notes.size(),i,pending.signatures(),false);
             } catch(RuntimeException e) { valid=false; }
             if(!valid) return Map.of("ok",false,"decision","REJECTED",
                     "reason",tamper?"transaction-digest-mismatch":"missing-or-invalid-authorization-factor","noteIndex",i);

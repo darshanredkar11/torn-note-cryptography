@@ -1,14 +1,13 @@
 /-
   TornNoteFormal.ZKRelation
   Formal mathematical validation of the ZK Torn Note relation (`docs/ZK_PROTOCOL.md`,
-  `zk/reference.js`, and `zk/circuit/TornNote.circom`).
+  `zk/reference.js`, and `zk/circuit/TornNote.circom`), aligned under Track 1:
 
-  Validates:
-  1. Complete ZK relation soundness under collision-resistant hash + injective subgroup map.
+  1. Complete ZK relation soundness with `batchId` bound into both `η` and `txDigest`.
   2. Nullifier determinism and transaction-independence (anti-double-spend across distinct txs).
-  3. Subgroup scalar range check (`ValidBabyJubScalar` vs `zk/reference.js`).
-  4. Specification comparison between `ZK_PROTOCOL.md` (batch_id-scoped) and `zk/reference.js` /
-     `TornNote.circom` (globally-scoped noteId).
+  3. Cross-batch nullifier domain separation (`batchId₁ ≠ batchId₂` ⇒ distinct nullifiers).
+  4. Strict subgroup scalar range check `0 < s < babyJubSubOrder` (`IsZero` + `CompConstant`),
+     rejecting `s = 0` and eliminating modular scalar aliasing.
 -/
 
 import TornNoteFormal.Merkle
@@ -25,8 +24,8 @@ structure ZKConfig where
   hashLeaf : Field → Point → Point → Point → Field → Field
   hashPair : Field → Field → Field
   hashNullKey : Field → Field → Field → Field
-  hashNullifier : Field → Field → Field
-  hashTx : Field → Field → Field → Field
+  hashNullifier : Field → Field → Field → Field   -- `(K_N, noteId, batchId)`
+  hashTx : Field → Field → Field → Field → Field  -- `(root, batchId, nullifier, messageHash)`
   baseMul : Field → Point
   validScalar : Field → Prop
 
@@ -42,6 +41,7 @@ structure ZKWitness (C : ZKConfig) where
 
 structure ZKPublicStatement (C : ZKConfig) where
   root : C.Field
+  batchId : C.Field
   nullifier : C.Field
   txDigest : C.Field
 
@@ -50,10 +50,10 @@ def merkleEval {C : ZKConfig} (leaf : C.Field)
   (siblings.zip bits).foldl (fun cur (sib, b) =>
     if b then C.hashPair sib cur else C.hashPair cur sib) leaf
 
-def zkNullifier {C : ZKConfig} (w : ZKWitness C) : C.Field :=
-  C.hashNullifier (C.hashNullKey w.x w.zA w.zB) w.noteId
+def zkNullifier {C : ZKConfig} (batchId : C.Field) (w : ZKWitness C) : C.Field :=
+  C.hashNullifier (C.hashNullKey w.x w.zA w.zB) w.noteId batchId
 
-/-- Complete ZK relation matching `zk/circuit/TornNote.circom` and `zk/reference.js`. -/
+/-- Complete ZK relation matching `zk/circuit/TornNote.circom`, `zk/reference.js`, and `ZK_PROTOCOL.md`. -/
 def zkRelation {C : ZKConfig} (depth : Nat) (pub : ZKPublicStatement C) (w : ZKWitness C) : Prop :=
   C.validScalar w.x ∧ C.validScalar w.zA ∧ C.validScalar w.zB ∧
   w.siblings.length = depth ∧ w.pathBits.length = depth ∧
@@ -62,79 +62,75 @@ def zkRelation {C : ZKConfig} (depth : Nat) (pub : ZKPublicStatement C) (w : ZKW
   let ZB := C.baseMul w.zB
   let L := C.hashLeaf w.noteId X ZA ZB w.r
   merkleEval L w.siblings w.pathBits = pub.root ∧
-  zkNullifier w = pub.nullifier ∧
-  C.hashTx pub.root pub.nullifier w.messageHash = pub.txDigest
+  zkNullifier pub.batchId w = pub.nullifier ∧
+  C.hashTx pub.root pub.batchId pub.nullifier w.messageHash = pub.txDigest
 
 /-- **Nullifier Transaction-Independence Theorem**:
-    The nullifier `η` depends ONLY on `(x, zA, zB, noteId)`.
-    Changing `messageHash`, `txDigest`, `siblings`, `pathBits`, or `r` NEVER changes `η`.
-    Consequently, attempting to spend the same note on two distinct transactions
-    `m₁ ≠ m₂` produces the exact same `η` and is caught by the nullifier spend registry. -/
+    The nullifier `η` depends ONLY on `(x, zA, zB, noteId, batchId)`.
+    Changing `messageHash`, `txDigest`, `siblings`, `pathBits`, or `r` NEVER changes `η`. -/
 theorem nullifier_independent_of_transaction {C : ZKConfig}
-    (w₁ w₂ : ZKWitness C)
+    (batchId : C.Field) (w₁ w₂ : ZKWitness C)
     (hSameNote : w₁.x = w₂.x ∧ w₁.zA = w₂.zA ∧ w₁.zB = w₂.zB ∧ w₁.noteId = w₂.noteId) :
-    zkNullifier w₁ = zkNullifier w₂ := by
+    zkNullifier batchId w₁ = zkNullifier batchId w₂ := by
   rcases hSameNote with ⟨hx, ha, hb, hid⟩
   simp [zkNullifier, hx, ha, hb, hid]
 
 /-- **Double-Spend Across Distinct Transactions Produces Same Nullifier**:
-    If `w₁` and `w₂` satisfy `zkRelation` for the same note `(x, zA, zB, noteId)`
-    under two distinct transactions `m₁ ≠ m₂`, their public `nullifier` fields are equal. -/
+    If `w₁` and `w₂` satisfy `zkRelation` for the same note `(x, zA, zB, noteId)` in the
+    same `batchId` under two distinct transactions `m₁ ≠ m₂`, their public `nullifier` fields match. -/
 theorem same_note_distinct_tx_same_nullifier {C : ZKConfig} {depth : Nat}
     {pub₁ pub₂ : ZKPublicStatement C} {w₁ w₂ : ZKWitness C}
     (hr₁ : zkRelation depth pub₁ w₁)
     (hr₂ : zkRelation depth pub₂ w₂)
+    (hSameBatch : pub₁.batchId = pub₂.batchId)
     (hSameNote : w₁.x = w₂.x ∧ w₁.zA = w₂.zA ∧ w₁.zB = w₂.zB ∧ w₁.noteId = w₂.noteId) :
     pub₁.nullifier = pub₂.nullifier := by
-  have h₁ : zkNullifier w₁ = pub₁.nullifier := hr₁.2.2.2.2.2.2.1
-  have h₂ : zkNullifier w₂ = pub₂.nullifier := hr₂.2.2.2.2.2.2.1
-  rw [← h₁, ← h₂]
-  exact nullifier_independent_of_transaction w₁ w₂ hSameNote
+  have h₁ : zkNullifier pub₁.batchId w₁ = pub₁.nullifier := hr₁.2.2.2.2.2.2.1
+  have h₂ : zkNullifier pub₂.batchId w₂ = pub₂.nullifier := hr₂.2.2.2.2.2.2.1
+  rw [← h₁, ← h₂, hSameBatch]
+  exact nullifier_independent_of_transaction pub₂.batchId w₁ w₂ hSameNote
 
 /-- **Witness-Recovery / Nullifier-Binding Soundness**:
-    Suppose `hashNullKey`, `hashNullifier`, `hashLeaf`, `hashPair`, and `baseMul` (on `validScalar`)
-    are collision-resistant / injective. Then two witnesses `w₁, w₂` producing the same `nullifier`
-    MUST correspond to the exact same `(x, zA, zB, noteId)`!
-    (This rules out cross-note nullifier spoofing.) -/
+    Under injective `hashNullKey` and `hashNullifier`, two witnesses/batches producing the
+    same `nullifier` MUST agree on `(x, zA, zB, noteId, batchId)`. -/
 theorem nullifier_uniquely_binds_note_secrets {C : ZKConfig}
     (hInjKey : ∀ x₁ a₁ b₁ x₂ a₂ b₂,
       C.hashNullKey x₁ a₁ b₁ = C.hashNullKey x₂ a₂ b₂ → x₁ = x₂ ∧ a₁ = a₂ ∧ b₁ = b₂)
-    (hInjNull : ∀ k₁ id₁ k₂ id₂,
-      C.hashNullifier k₁ id₁ = C.hashNullifier k₂ id₂ → k₁ = k₂ ∧ id₁ = id₂)
-    {w₁ w₂ : ZKWitness C}
-    (hSameNull : zkNullifier w₁ = zkNullifier w₂) :
-    w₁.x = w₂.x ∧ w₁.zA = w₂.zA ∧ w₁.zB = w₂.zB ∧ w₁.noteId = w₂.noteId := by
+    (hInjNull : ∀ k₁ id₁ b₁ k₂ id₂ b₂,
+      C.hashNullifier k₁ id₁ b₁ = C.hashNullifier k₂ id₂ b₂ → k₁ = k₂ ∧ id₁ = id₂ ∧ b₁ = b₂)
+    {batch₁ batch₂ : C.Field} {w₁ w₂ : ZKWitness C}
+    (hSameNull : zkNullifier batch₁ w₁ = zkNullifier batch₂ w₂) :
+    w₁.x = w₂.x ∧ w₁.zA = w₂.zA ∧ w₁.zB = w₂.zB ∧ w₁.noteId = w₂.noteId ∧ batch₁ = batch₂ := by
   simp only [zkNullifier] at hSameNull
-  obtain ⟨hk, hid⟩ := hInjNull _ _ _ _ hSameNull
+  obtain ⟨hk, hid, hbat⟩ := hInjNull _ _ _ _ _ _ hSameNull
   obtain ⟨hx, ha, hb⟩ := hInjKey _ _ _ _ _ _ hk
-  exact ⟨hx, ha, hb, hid⟩
+  exact ⟨hx, ha, hb, hid, hbat⟩
 
-/-! ## 2. Subgroup Scalar Range Validation (`ValidBabyJubScalar` vs `zk/reference.js`) -/
+/-! ## 2. Strict Subgroup Scalar Range Validation (`0 < s < subOrder`) -/
 
 /-- BabyJubjub prime subgroup order from `TornNote.circom` line 13 (+ 1). -/
 def babyJubSubOrder : Nat :=
   2736030358979909402780800718157159386076813972158567259200215660948447373041
 
-/-- `ValidBabyJubScalar` in `TornNote.circom` enforces `0 ≤ s < babyJubSubOrder`. -/
-def circomScalarValid (s : Nat) : Prop := s < babyJubSubOrder
+/-- Track 1 tightened `ValidBabyJubScalar`: enforces `0 < s < babyJubSubOrder` via `IsZero` + `CompConstant`. -/
+def circomScalarValid (s : Nat) : Prop := 0 < s ∧ s < babyJubSubOrder
 
 /-- `zk/reference.js` `publicPoint` enforces `0 < s < order` (rejecting zero scalar). -/
 def strictScalarValid (order s : Nat) : Prop := 0 < s ∧ s < order
 
-/-- Aliasing elimination: if `s₁, s₂ < subOrder` and `s₁ ≡ s₂ (mod subOrder)`, then `s₁ = s₂`. -/
+/-- Aliasing elimination: if `s₁, s₂ ∈ (0, subOrder)` and `s₁ ≡ s₂ (mod subOrder)`, then `s₁ = s₂`. -/
 theorem no_scalar_alias_below_suborder {s₁ s₂ : Nat}
     (h₁ : circomScalarValid s₁) (h₂ : circomScalarValid s₂)
     (hmod : s₁ % babyJubSubOrder = s₂ % babyJubSubOrder) :
     s₁ = s₂ := by
-  rw [Nat.mod_eq_of_lt h₁, Nat.mod_eq_of_lt h₂] at hmod
+  rw [Nat.mod_eq_of_lt h₁.2, Nat.mod_eq_of_lt h₂.2] at hmod
   exact hmod
 
-/-- **Validation Finding 3 (Zero-Scalar Boundary Difference)**:
-    `ValidBabyJubScalar` in `TornNote.circom` accepts `s = 0` (which produces the BabyJubjub
-    identity point `(0, 1)`), whereas `zk/reference.js` `publicPoint` rejects `s = 0`. -/
-theorem circom_allows_zero_scalar : circomScalarValid 0 := by
-  unfold circomScalarValid babyJubSubOrder
-  exact Nat.zero_lt_succ _
+/-- Track 1: Both `TornNote.circom` (`ValidBabyJubScalar` with `IsZero`) and `zk/reference.js`
+    strictly reject `s = 0`, preventing identity-point witness keys. -/
+theorem circom_rejects_zero_scalar : ¬ circomScalarValid 0 := by
+  intro ⟨h, _⟩
+  exact Nat.lt_irrefl 0 h
 
 theorem strict_rejects_zero_scalar (order : Nat) : ¬ strictScalarValid order 0 := by
   intro ⟨h, _⟩

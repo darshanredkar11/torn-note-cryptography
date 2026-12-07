@@ -26,6 +26,7 @@ function point(s) {
 }
 
 const SUBORDER = BigInt(babyjub.subOrder.toString());
+const BATCH_ID = 777001n;
 
 function note(i) {
   const x = 1000003n + BigInt(i) * 1009n;
@@ -41,9 +42,9 @@ function leaf(n) {
   return hash([1n, n.noteId, n.X[0], n.X[1], n.ZA[0], n.ZA[1], n.ZB[0], n.ZB[1], n.r]);
 }
 
-function nullifier(n) {
+function nullifier(n, batchId = BATCH_ID) {
   const key = hash([2n, n.x, n.zA, n.zB]);
-  return hash([3n, key, n.noteId]);
+  return hash([3n, key, n.noteId, batchId]);
 }
 
 function merkle(leaves, index) {
@@ -65,11 +66,12 @@ function merkle(leaves, index) {
   return { root: level[0], siblings, bits };
 }
 
-function makeInput(n, tree, messageHash = 987654321n) {
-  const eta = nullifier(n);
-  const txDigest = hash([5n, tree.root, eta, messageHash]);
+function makeInput(n, tree, messageHash = 987654321n, batchId = BATCH_ID) {
+  const eta = nullifier(n, batchId);
+  const txDigest = hash([5n, tree.root, batchId, eta, messageHash]);
   return {
     root: tree.root.toString(),
+    batch_id: batchId.toString(),
     nullifier: eta.toString(),
     txDigest: txDigest.toString(),
     x: n.x.toString(),
@@ -147,6 +149,30 @@ const fieldMax = structuredClone(valid);
 fieldMax.x = (BigInt(babyjub.F.p.toString()) - 1n).toString();
 assertRejected(fieldMax, "scalar-field-max");
 
+// Zero scalar attacks (including consistent identity-point note commitment).
+const zeroScalarNote = {
+  ...notes[0],
+  x: 0n,
+  X: point(0n),
+};
+const zeroLeaves = leaves.slice();
+zeroLeaves[0] = leaf(zeroScalarNote);
+const zeroTree = merkle(zeroLeaves, 0);
+assertRejected(makeInput(zeroScalarNote, zeroTree), "zero-scalar-x");
+
+const zeroZA = structuredClone(valid);
+zeroZA.zA = "0";
+assertRejected(zeroZA, "zero-scalar-zA");
+
+const zeroZB = structuredClone(valid);
+zeroZB.zB = "0";
+assertRejected(zeroZB, "zero-scalar-zB");
+
+// Wrong batch_id breaks both nullifier and txDigest bindings.
+const badBatchId = structuredClone(valid);
+badBatchId.batch_id = (BATCH_ID + 1n).toString();
+assertRejected(badBatchId, "wrong-batch-id");
+
 // Secret substitution.
 const badZA = structuredClone(valid);
 badZA.zA = (BigInt(badZA.zA) + 1n).toString();
@@ -182,20 +208,23 @@ for (let i = 0; i < 10000; i++) {
   const a = BigInt(i * 17 + 101);
   const b = BigInt(i * 31 + 1009);
   const id = BigInt(i * 131 + 9001);
+  const batch = BigInt(i * 7 + 501);
   const k1 = hash([2n, x, a, b]);
-  const eta1 = hash([3n, k1, id]);
+  const eta1 = hash([3n, k1, id, batch]);
   const k2 = hash([2n, x, a + 1n, b]);
-  const eta2 = hash([3n, k2, id]);
-  if (eta1 !== hash([3n, hash([2n, x, a, b]), id])) throw new Error("determinism failure at vector " + i);
+  const eta2 = hash([3n, k2, id, batch]);
+  const eta3 = hash([3n, k1, id, batch + 1n]);
+  if (eta1 !== hash([3n, hash([2n, x, a, b]), id, batch])) throw new Error("determinism failure at vector " + i);
   if (eta1 === eta2) throw new Error("nullifier separation failure at vector " + i);
+  if (eta1 === eta3) throw new Error("batch separation failure at vector " + i);
 }
 
 console.log(JSON.stringify({
   status: "PASS",
-  circuit: "TornNote/v0.3",
+  circuit: "TornNote/v0.4",
   depth: 8,
   positiveWitnesses: 256,
-  adversarialWitnessesRejected: 12,
+  adversarialWitnessesRejected: 16,
   differentialVectors: 10000,
   attacks: [
     "path-bit=2",
@@ -204,6 +233,10 @@ console.log(JSON.stringify({
     "scalar-equals-suborder",
     "scalar-suborder-plus-one",
     "scalar-field-max",
+    "zero-scalar-x",
+    "zero-scalar-zA",
+    "zero-scalar-zB",
+    "wrong-batch-id",
     "wrong-half-A",
     "wrong-nullifier",
     "wrong-Merkle-sibling",

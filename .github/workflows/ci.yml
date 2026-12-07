@@ -24,8 +24,16 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-      - run: gradle test
+      - run: gradle test :business-identity-wallet:test
         working-directory: java
+
+  lean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: lean
   showcase:
     runs-on: ubuntu-latest
     defaults:

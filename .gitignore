@@ -1,6 +1,9 @@
 node/node_modules/
+zk/circuit/node_modules/
+zk/circuit/build/
 java/.gradle/
 java/build/
+java/business-identity-wallet/build/
 lean/.lake/
 *.class
 .idea/

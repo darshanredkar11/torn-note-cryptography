@@ -1,12 +1,27 @@
 package io.tornnote.wallet;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.tornnote.TornNote;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyFactory;
+import java.security.KeyPair;
+import java.security.PrivateKey;
+import java.security.PublicKey;
 import java.security.SecureRandom;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.X509EncodedKeySpec;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -159,5 +174,90 @@ class TransactionBindingV1Test {
                 identity.pair().getPublic(), tx, envelope, legacy);
         assertFalse(result.accepted());
         assertEquals("note-authorization-signature-invalid", result.reason());
+    }
+
+    @Test
+    void matchesCrossLanguageV1GoldenVectorWalletEnvelope() throws Exception {
+        Path goldenPath = Stream.of(
+                        Path.of("../../vectors/v1_golden.json"),
+                        Path.of("../vectors/v1_golden.json"),
+                        Path.of("vectors/v1_golden.json"))
+                .filter(Files::exists)
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("vectors/v1_golden.json not found"));
+        JsonNode golden = new ObjectMapper().readTree(Files.readString(goldenPath, StandardCharsets.UTF_8));
+        JsonNode core = golden.get("core");
+        JsonNode wallet = golden.get("walletV1");
+
+        HexFormat hex = HexFormat.of();
+        int noteCount = core.get("noteCount").asInt();
+        int selectedIndex = core.get("selectedIndex").asInt();
+        JsonNode selNote = core.get("notes").get(selectedIndex);
+
+        KeyFactory kf = KeyFactory.getInstance("Ed25519");
+        PublicKey masterPub = kf.generatePublic(new X509EncodedKeySpec(hex.parseHex(core.get("master").get("spkiHex").asText())));
+        PrivateKey masterPriv = kf.generatePrivate(new PKCS8EncodedKeySpec(hex.parseHex(core.get("master").get("pkcs8Hex").asText())));
+        PublicKey pubA = kf.generatePublic(new X509EncodedKeySpec(hex.parseHex(selNote.get("aSpkiHex").asText())));
+        PrivateKey privA = kf.generatePrivate(new PKCS8EncodedKeySpec(hex.parseHex(selNote.get("aPkcs8Hex").asText())));
+        PublicKey pubB = kf.generatePublic(new X509EncodedKeySpec(hex.parseHex(selNote.get("bSpkiHex").asText())));
+        PrivateKey privB = kf.generatePrivate(new PKCS8EncodedKeySpec(hex.parseHex(selNote.get("bPkcs8Hex").asText())));
+
+        List<byte[]> leaves = new ArrayList<>();
+        for (JsonNode n : core.get("notes")) {
+            leaves.add(TornNote.leaf(
+                    hex.parseHex(n.get("noteIdHex").asText()),
+                    hex.parseHex(n.get("aSpkiHex").asText()),
+                    hex.parseHex(n.get("bSpkiHex").asText())));
+        }
+        byte[] root = TornNote.root(leaves);
+        List<byte[]> proof = TornNote.proof(leaves, selectedIndex);
+
+        Map<String, String> payloadFields = new LinkedHashMap<>();
+        wallet.get("payloadFields").fields().forEachRemaining(e -> payloadFields.put(e.getKey(), e.getValue().asText()));
+        TransactionEnvelopeV1 txEnv = new TransactionEnvelopeV1(
+                wallet.get("transactionId").asText(),
+                wallet.get("tenantId").asText(),
+                wallet.get("subjectId").asText(),
+                wallet.get("audience").asText(),
+                wallet.get("actionType").asText(),
+                wallet.get("targetId").asText(),
+                wallet.get("resourceVersion").asText(),
+                wallet.get("policyVersion").asText(),
+                payloadFields,
+                hex.parseHex(wallet.get("nonceHex").asText()),
+                Instant.parse(wallet.get("issuedAt").asText()),
+                Instant.parse(wallet.get("expiresAt").asText()));
+
+        assertArrayEquals(hex.parseHex(wallet.get("transactionCanonicalHex").asText()), txEnv.canonicalBytes());
+        assertArrayEquals(hex.parseHex(wallet.get("transactionDigestHex").asText()), txEnv.digest());
+        assertEquals(wallet.get("idempotencyKey").asText(), txEnv.idempotencyKey());
+
+        var manifest = new InventoryManifest(
+                wallet.get("inventoryId").asText(), noteCount, root, new byte[]{1});
+        var publicNote = new NoteInventoryIssuer.PublicNote(
+                wallet.get("inventoryId").asText(),
+                hex.parseHex(selNote.get("noteIdHex").asText()),
+                pubA, pubB, proof, selectedIndex);
+        var noteEnv = new NoteAuthorizationEnvelopeV1(txEnv, manifest, publicNote, masterPub);
+
+        assertArrayEquals(hex.parseHex(wallet.get("noteAuthorizationCanonicalHex").asText()), noteEnv.canonicalBytes());
+        assertArrayEquals(hex.parseHex(wallet.get("noteAuthorizationDigestHex").asText()), noteEnv.digest());
+
+        byte[] boundDigest = TornNote.boundAuthorizationDigest(
+                root, publicNote.noteId(), publicNote.publicA(), publicNote.publicB(), noteEnv.digest());
+        assertArrayEquals(hex.parseHex(wallet.get("boundAuthorizationDigestHex").asText()), boundDigest);
+
+        var sigs = TornNote.authorizeBound(
+                new TornNote.Keys(new KeyPair(masterPub, masterPriv), "ed25519"),
+                new TornNote.Keys(new KeyPair(pubA, privA), "ed25519"),
+                new TornNote.Keys(new KeyPair(pubB, privB), "ed25519"),
+                root, publicNote.noteId(), publicNote.publicA(), publicNote.publicB(),
+                noteEnv.digest(), proof, noteCount, selectedIndex);
+        assertArrayEquals(hex.parseHex(wallet.get("boundSignatures").get("masterHex").asText()), sigs.master());
+        assertArrayEquals(hex.parseHex(wallet.get("boundSignatures").get("aHex").asText()), sigs.a());
+        assertArrayEquals(hex.parseHex(wallet.get("boundSignatures").get("bHex").asText()), sigs.b());
+        assertTrue(TornNote.verifyBoundAuthorization(
+                masterPub, pubA, pubB, root, publicNote.noteId(), publicNote.publicA(), publicNote.publicB(),
+                noteEnv.digest(), proof, noteCount, selectedIndex, sigs, false));
     }
 }

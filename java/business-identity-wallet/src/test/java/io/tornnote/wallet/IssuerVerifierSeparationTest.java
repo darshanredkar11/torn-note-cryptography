@@ -85,7 +85,7 @@ class IssuerVerifierSeparationTest {
         // but that root is not the issuer-signed inventory root.
         var fakeSignatures = TornNote.authorize(identity, fabricatedA, fabricatedB,
                 fakeRoot, fakeNote.noteId(), fakeNote.publicA(), fakeNote.publicB(),
-                TX, List.of(), 0);
+                TX, List.of(), 1, 0);
         var verifier = new AuthorizationVerifier(issuer.issuerPublicKey(),
                 new AuthorizationVerifier.InMemorySpendStore());
 

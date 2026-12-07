@@ -60,7 +60,7 @@ public final class AuthorizationVerifier {
             return Result.reject("note-index-out-of-range");
         boolean valid = TornNote.verifyAuthorization(identityPublicKey, note.factorA(), note.factorB(),
                 manifest.root(), note.noteId(), note.publicA(), note.publicB(),
-                canonicalTransaction, note.proof(), note.index(), signatures, false);
+                canonicalTransaction, note.proof(), manifest.noteCount(), note.index(), signatures, false);
         return valid ? Result.accept() : Result.reject("signature-or-inventory-proof-invalid");
     }
 
@@ -86,7 +86,7 @@ public final class AuthorizationVerifier {
             return Result.reject("note-authorization-context-mismatch");
         boolean valid = TornNote.verifyBoundAuthorization(identityPublicKey, note.factorA(), note.factorB(),
                 manifest.root(), note.noteId(), note.publicA(), note.publicB(), envelope.digest(),
-                note.proof(), note.index(), signatures, false);
+                note.proof(), manifest.noteCount(), note.index(), signatures, false);
         return valid ? Result.accept() : Result.reject("note-authorization-signature-invalid");
     }
 

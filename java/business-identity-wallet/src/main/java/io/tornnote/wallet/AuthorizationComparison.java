@@ -99,14 +99,14 @@ final class AuthorizationComparison {
         TornNote.SignatureSet authorize(String tx, boolean master, boolean a, boolean b)
                 throws GeneralSecurityException {
             return TornNote.authorizeAvailable(this.master, selected.a(), selected.b(), root,
-                    selected.id(), pubA(), pubB(), tx, proof, selectedIndex, master, a, b);
+                    selected.id(), pubA(), pubB(), tx, proof, notes.size(), selectedIndex, master, a, b);
         }
 
         boolean verify(String tx, TornNote.SignatureSet signatures, boolean spent)
                 throws GeneralSecurityException {
             return TornNote.verifyAuthorization(this.master.pair().getPublic(),
                     selected.a().pair().getPublic(), selected.b().pair().getPublic(),
-                    root, selected.id(), pubA(), pubB(), tx, proof, selectedIndex, signatures, spent);
+                    root, selected.id(), pubA(), pubB(), tx, proof, notes.size(), selectedIndex, signatures, spent);
         }
 
         List<KeyPair> allSignerKeys() {

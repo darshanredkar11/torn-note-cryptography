@@ -4,9 +4,14 @@ include "node_modules/circomlib/circuits/poseidon.circom";
 include "node_modules/circomlib/circuits/babyjub.circom";
 include "node_modules/circomlib/circuits/bitify.circom";
 include "node_modules/circomlib/circuits/compconstant.circom";
+include "node_modules/circomlib/circuits/comparators.circom";
 
 template ValidBabyJubScalar() {
     signal input in;
+    component nonZero = IsZero();
+    nonZero.in <== in;
+    nonZero.out === 0;
+
     component bits = Num2Bits(253);
     bits.in <== in;
 
@@ -51,6 +56,7 @@ template PrivateMerkleMembership(depth) {
 template TornNote(depth) {
     // Public statement.
     signal input root;
+    signal input batch_id;
     signal input nullifier;
     signal input txDigest;
 
@@ -109,20 +115,22 @@ template TornNote(depth) {
     nullifierKey.inputs[2] <== zA;
     nullifierKey.inputs[3] <== zB;
 
-    // eta = Poseidon(NULLIFIER_DOMAIN, K_N, noteId)
-    component eta = Poseidon(3);
+    // eta = Poseidon(NULLIFIER_DOMAIN, K_N, noteId, batch_id)
+    component eta = Poseidon(4);
     eta.inputs[0] <== 3;
     eta.inputs[1] <== nullifierKey.out;
     eta.inputs[2] <== noteId;
+    eta.inputs[3] <== batch_id;
     eta.out === nullifier;
 
-    // txDigest binds the public transaction context to the private message hash.
-    component txWithMessage = Poseidon(4);
+    // txDigest binds the public batch/transaction context to the private message hash.
+    component txWithMessage = Poseidon(5);
     txWithMessage.inputs[0] <== 5;
     txWithMessage.inputs[1] <== root;
-    txWithMessage.inputs[2] <== nullifier;
-    txWithMessage.inputs[3] <== messageHash;
+    txWithMessage.inputs[2] <== batch_id;
+    txWithMessage.inputs[3] <== nullifier;
+    txWithMessage.inputs[4] <== messageHash;
     txWithMessage.out === txDigest;
 }
 
-component main {public [root, nullifier, txDigest]} = TornNote(8);
+component main {public [root, batch_id, nullifier, txDigest]} = TornNote(8);

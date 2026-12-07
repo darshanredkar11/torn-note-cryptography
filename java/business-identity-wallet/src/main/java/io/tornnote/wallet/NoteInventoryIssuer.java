@@ -121,7 +121,7 @@ public final class NoteInventoryIssuer {
                 throw new SecurityException("credential-inventory-mismatch");
             return TornNote.authorize(identityKey, factorA, factorB, manifest.root(),
                     publicNote.noteId(), publicNote.publicA(), publicNote.publicB(),
-                    canonicalTransaction, publicNote.proof(), publicNote.index());
+                    canonicalTransaction, publicNote.proof(), manifest.noteCount(), publicNote.index());
         }
 
         /** Sign the V1 note-binding digest using the domain-separated V1 signature suite. */
@@ -136,7 +136,7 @@ public final class NoteInventoryIssuer {
                 throw new SecurityException("note-authorization-envelope-mismatch");
             return TornNote.authorizeBound(identityKey, factorA, factorB, manifest.root(),
                     publicNote.noteId(), publicNote.publicA(), publicNote.publicB(),
-                    envelope.digest(), publicNote.proof(), publicNote.index());
+                    envelope.digest(), publicNote.proof(), manifest.noteCount(), publicNote.index());
         }
     }
 }

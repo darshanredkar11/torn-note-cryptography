@@ -110,6 +110,6 @@ class AuthorizationComparisonTest {
         // Torn Note rejects the forged leaf against the issuer-pinned root.
         assertThrows(SecurityException.class, () -> TornNote.authorize(f.master, forgedA, forgedB,
                 f.root, forgedId, TornNote.pub(forgedA.pair()), TornNote.pub(forgedB.pair()),
-                fabricated, f.proof, f.selectedIndex));
+                fabricated, f.proof, f.notes.size(), f.selectedIndex));
     }
 }
