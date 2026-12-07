@@ -1,0 +1,336 @@
+{
+  "version": "0.1.0",
+  "generatedAt": "2026-12-07T12:35:02.248Z",
+  "goldenVector": {
+    "version": "v1",
+    "emptyLeafHex": "ad970fbf62b5f32d94e58762ab952964fd83daa06fa6d5de7697aaabeb2405fb",
+    "core": {
+      "noteCount": 3,
+      "expectedDepth": 2,
+      "selectedIndex": 2,
+      "rootHex": "86171fc6275cecc65b8808578b0d32b186f57aefdfbdc9cba091c2e6346c5131",
+      "txDigestHex": "a91a958f02b8043c94328495fa131166c2b305c9315562866ed97df5605c3cbe",
+      "transactionUtf8": "{\"account\":\"XX-4821\",\"amount\":850000,\"currency\":\"INR\",\"noteIndex\":2}",
+      "masterSpkiHex": "302a300506032b6570032100d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737"
+    },
+    "walletV1": {
+      "transactionId": "txn-golden-001",
+      "actionType": "CHANGE_SUPPLIER_BANK_ACCOUNT",
+      "targetId": "supplier-001",
+      "transactionDigestHex": "5d71c0c0f9be6bea22afdfc96c0a98147ba1dbdeae4953893b9e1b79748e6b3d",
+      "noteAuthorizationDigestHex": "576bd8710f14a79430aa06d532f19f42856b5fad18b688c5416c7d4e488efe5f",
+      "boundAuthorizationDigestHex": "f2d539b72defb0a9c6b0ef4d265d017929432be3a35bd67c208513eaad3cb9c2",
+      "idempotencyKey": "tn1_quZbFngmuoef1oOUEbax4a0ccw_0FbSY7Hzoz8OPLps"
+    },
+    "zkReference": {
+      "batchIdUtf8": "golden-batch-2026-11",
+      "nullifierHex": "33d9ef19537fdb8c4ceceec6d36b5bb982e5147401e3ceea9104f68fddb5a81f"
+    }
+  },
+  "lean": {
+    "version": "v4.36.0",
+    "lakeJobs": 16,
+    "sorryCount": 0,
+    "modules": [
+      "Merkle.lean",
+      "Authorization.lean",
+      "SpendStateMachine.lean",
+      "ZKRelation.lean",
+      "ShamirGF256.lean",
+      "TrustLog.lean"
+    ],
+    "axiomAudits": [
+      {
+        "theorem": "TornNoteFormal.Merkle.encodeTuple_injective",
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "raw": "'TornNoteFormal.Merkle.encodeTuple_injective' depends on axioms: [propext, Classical.choice, Quot.sound]"
+      },
+      {
+        "theorem": "TornNoteFormal.Merkle.odd_leaf_duplication_root_collision",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "raw": "'TornNoteFormal.Merkle.odd_leaf_duplication_root_collision' depends on axioms: [propext, Quot.sound]"
+      },
+      {
+        "theorem": "TornNoteFormal.Authorization.strict_subset_insufficiency",
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "raw": "'TornNoteFormal.Authorization.strict_subset_insufficiency' depends on axioms: [propext, Classical.choice, Quot.sound]"
+      },
+      {
+        "theorem": "TornNoteFormal.Authorization.no_out_of_inventory_fabrication",
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "raw": "'TornNoteFormal.Authorization.no_out_of_inventory_fabrication' depends on axioms: [propext, Classical.choice, Quot.sound]"
+      },
+      {
+        "theorem": "TornNoteFormal.SpendStateMachine.reachable_store_invariant",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "raw": "'TornNoteFormal.SpendStateMachine.reachable_store_invariant' depends on axioms: [propext, Quot.sound]"
+      },
+      {
+        "theorem": "TornNoteFormal.ZKRelation.nullifier_uniquely_binds_note_secrets",
+        "axioms": [],
+        "raw": "'TornNoteFormal.ZKRelation.nullifier_uniquely_binds_note_secrets' does not depend on any axioms"
+      },
+      {
+        "theorem": "TornNoteFormal.ShamirGF256.shamir_two_of_three_perfect_secrecy",
+        "axioms": [
+          "propext"
+        ],
+        "raw": "'TornNoteFormal.ShamirGF256.shamir_two_of_three_perfect_secrecy' depends on axioms: [propext]"
+      },
+      {
+        "theorem": "TornNoteFormal.TrustLog.consistency_proof_sound",
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "raw": "'TornNoteFormal.TrustLog.consistency_proof_sound' depends on axioms: [propext, Classical.choice, Quot.sound]"
+      },
+      {
+        "theorem": "TornNoteFormal.TrustLog.witness_quorum_anti_equivocation",
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "raw": "'TornNoteFormal.TrustLog.witness_quorum_anti_equivocation' depends on axioms: [propext, Classical.choice, Quot.sound]"
+      },
+      {
+        "theorem": "TornNoteFormal.TrustLog.delegation_quota_invariant",
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "raw": "'TornNoteFormal.TrustLog.delegation_quota_invariant' depends on axioms: [propext, Classical.choice, Quot.sound]"
+      }
+    ]
+  },
+  "zk": {
+    "circuit": "TornNote.circom (depth=8, pot15)",
+    "curve": "bn128",
+    "protocol": "groth16",
+    "nonLinearConstraints": 16671,
+    "linearConstraints": 4944,
+    "publicInputs": 4,
+    "privateInputs": 22,
+    "wires": 21622,
+    "witnessLatencyMs": 177.416,
+    "proveLatencyMs": 1214.333,
+    "verifyWarmMs": 11.45,
+    "verifyColdMs": 141.215,
+    "tamperedSignalRejected": true,
+    "publicInputOrder": [
+      "root",
+      "batch_id",
+      "nullifier",
+      "txDigest"
+    ],
+    "publicSignals": [
+      "16446113813568148722555747594155326037753902383338372137200258758779355899072",
+      "777001",
+      "16457810365023607951528309787884641226685741212315840691530642990366338804054",
+      "5943874662361758235179470192591892935552202333289582142889015239230603875279"
+    ],
+    "proofPreview": {
+      "pi_a": [
+        "9441587561875943195714375624525261417235502465949496544722456402466445934571",
+        "2226079687722044696504977791366624221094279506255472126318043280335879561791"
+      ],
+      "pi_c": [
+        "913198495070285500794055575380992529219984293712658370560361289558601177383",
+        "83213048241664809816801609413959761430043474539980341460411933957385521718"
+      ],
+      "vkAlpha1": [
+        "16731882147031514221010394798187099794047905674340114979553816181781421871030",
+        "9747669246723874054628168970618458768908651323765586776788595313377673349419"
+      ]
+    }
+  },
+  "evidenceBundle": {
+    "bundleVersion": "torn-note-evidence-v0.1.0",
+    "origin": "torn-note.example/v0.1.0-proof-bundle",
+    "nonce": "nonce-offline-proof-2026",
+    "aud": "aud-treasury-settlement-v1",
+    "rootDid": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+    "delegateDid": "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2",
+    "holderDid": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP",
+    "witnessPolicy": {
+      "n": 4,
+      "k": 3,
+      "f": 1,
+      "maxCheckpointAgeMs": 120000,
+      "witnessSigners": [
+        "witness-node-1",
+        "witness-node-2",
+        "witness-node-3",
+        "witness-node-4"
+      ]
+    },
+    "checkpointTreeSize": 3,
+    "checkpointRootHex": "dbf8bf3e3d90922d371ac95dc27d8fc3c35754f248b85ea07075e9ee2ee485c3",
+    "numShards": 8,
+    "spendReceipt": {
+      "registryId": "global-nullifier-mesh-v1",
+      "shardId": 1,
+      "shardEpoch": 0,
+      "etaHex": "33d9ef19537fdb8c4ceceec6d36b5bb982e5147401e3ceea9104f68fddb5a81f",
+      "txDigestHex": "a91a958f02b8043c94328495fa131166c2b305c9315562866ed97df5605c3cbe",
+      "batchId": "golden-batch-2026-11"
+    },
+    "anchor": {
+      "leafIndex": 2,
+      "shardId": 1,
+      "epoch": 0,
+      "nullifierCount": 1,
+      "nullifierRootHex": "4221e1bded9a9291749ec1f5fe6eb91887296c09cdc20f515d674917f59e606a"
+    },
+    "decodedHeaders": [
+      {
+        "label": "DelegationVc",
+        "tag": 18,
+        "alg": -8,
+        "kid": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+        "content_type": "application/vc+cose",
+        "vds": null,
+        "has_vdp_unprotected": false,
+        "payload_bytes": 3514,
+        "signature_bytes": 64
+      },
+      {
+        "label": "BatchManifestVc",
+        "tag": 18,
+        "alg": -8,
+        "kid": "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2",
+        "content_type": "application/vc+cose",
+        "vds": null,
+        "has_vdp_unprotected": false,
+        "payload_bytes": 3415,
+        "signature_bytes": 64
+      },
+      {
+        "label": "AuthorizationVp",
+        "tag": 18,
+        "alg": -8,
+        "kid": "did:key:z6Mkt6316e2PN3mZdB6N9CrzomJYUd1s5yBZi1XYHmwT9TUP",
+        "content_type": "application/vp+cose",
+        "vds": null,
+        "has_vdp_unprotected": false,
+        "payload_bytes": 16083,
+        "signature_bytes": 64
+      },
+      {
+        "label": "Rfc9942Receipt(Delegation)",
+        "tag": 18,
+        "alg": -8,
+        "kid": "torn-note.example/v0.1.0-proof-bundle",
+        "content_type": null,
+        "vds": 1,
+        "has_vdp_unprotected": true,
+        "payload_bytes": 0,
+        "signature_bytes": 64
+      },
+      {
+        "label": "Rfc9942Receipt(BatchManifest)",
+        "tag": 18,
+        "alg": -8,
+        "kid": "torn-note.example/v0.1.0-proof-bundle",
+        "content_type": null,
+        "vds": 1,
+        "has_vdp_unprotected": true,
+        "payload_bytes": 0,
+        "signature_bytes": 64
+      },
+      {
+        "label": "Rfc9942Receipt(SpendBatchAnchor)",
+        "tag": 18,
+        "alg": -8,
+        "kid": "torn-note.example/v0.1.0-proof-bundle",
+        "content_type": null,
+        "vds": 1,
+        "has_vdp_unprotected": true,
+        "payload_bytes": 0,
+        "signature_bytes": 64
+      }
+    ],
+    "offlineVerifyReleaseMs": 1.517
+  },
+  "benchmarks": {
+    "rustScenarios": [
+      {
+        "id": "breach",
+        "name": "1. AI-Accelerated Endpoint Breach",
+        "assertions": 4,
+        "elapsedMs": 9.506,
+        "summary": "Pre-spend master theft, MITM tamper, honest spend on shard 1, post-spend 409 conflict"
+      },
+      {
+        "id": "treasury",
+        "name": "2. Cross-Device No Blind Signing",
+        "assertions": 2,
+        "elapsedMs": 2.341,
+        "summary": "Coordinator swaps account on Half B; verifier rejects pre-spend (commitCount=0)"
+      },
+      {
+        "id": "byzantine",
+        "name": "3. Rogue Issuer & Witness Fork",
+        "assertions": 2,
+        "elapsedMs": 1.794,
+        "summary": "BatchQuotaExceeded at max_batches + WitnessError::Conflict409 under 2k > n + f"
+      },
+      {
+        "id": "wallet",
+        "name": "4. EUDI / VCDM 2.0 Offline & Revoke",
+        "assertions": 2,
+        "elapsedMs": 3.583,
+        "summary": "Offline verification via cached C2SP tiles + RevocationEvent epoch lock"
+      },
+      {
+        "id": "storm",
+        "name": "5. 8-Shard Spend Storm (1,536 ops)",
+        "assertions": 3,
+        "elapsedMs": 46.759,
+        "throughputOpsSec": 69527.7,
+        "summary": "512 spends + 512 retries + 512 409 conflicts across 8 shards + 8 RFC 9942 anchors"
+      }
+    ],
+    "node": {
+      "ed25519SignMs": 0.141,
+      "ed25519SignTxSec": 7092.4,
+      "ed25519VerifyMs": 0.4825,
+      "ed25519VerifyTxSec": 2072.4,
+      "p256SignMs": 0.1558,
+      "p256SignTxSec": 6419.2,
+      "p256VerifyMs": 0.6975,
+      "p256VerifyTxSec": 1433.8,
+      "vaultBaselineOpsSec": 22933,
+      "vaultTornNoteE2EOpsSec": 1154,
+      "vaultTornNoteE2EMs": 0.8668
+    },
+    "java": {
+      "singleKeyUs": 912.43,
+      "conventional3of3Us": 2639.89,
+      "tornNote3of3Us": 2677.51,
+      "overheadUs": 37.62,
+      "overheadPct": 1.43
+    }
+  }
+}

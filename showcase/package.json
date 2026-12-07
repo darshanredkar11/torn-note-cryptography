@@ -2,7 +2,13 @@
   "name": "torn-note-showcase",
   "version": "0.1.0",
   "private": true,
-  "scripts": { "dev": "next dev", "build": "next build", "start": "next start", "typecheck": "tsc --noEmit" },
+  "scripts": {
+    "artifacts": "node scripts/generate-artifacts.mjs",
+    "dev": "npm run artifacts && next dev",
+    "build": "npm run artifacts && next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit"
+  },
   "dependencies": {
     "@base-ui/react": "^1.0.0",
     "clsx": "^2.1.1",

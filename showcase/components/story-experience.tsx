@@ -7,6 +7,11 @@ import {
   LockKeyhole, RefreshCw, ShieldCheck, ShieldX, Wallet, X,
 } from "lucide-react";
 
+import { ProtocolDiagram } from "@/components/protocol-diagram";
+import { InteractiveSandboxes } from "@/components/interactive-sandboxes";
+import { UseCasesAndBenchmarks } from "@/components/usecases-and-benchmarks";
+import artifacts from "@/lib/artifacts.json";
+
 const rise = {
   hidden: { opacity: 0, y: 28 },
   visible: { opacity: 1, y: 0, transition: { duration: 0.7, ease: [0.22, 1, 0.36, 1] as const } },
@@ -225,8 +230,8 @@ export function StoryExperience() {
   return (
     <main className="story-site">
       <header className="story-header">
-        <a href="#" className="story-brand"><span className="story-brand-mark"><NoteGlyph small /></span><span>TORN <i>NOTE</i></span><span className="v010-badge">v0.1.0</span></a>
-        <nav><a href="#how">How it works</a><a href="identity-wallet/">Identity Wallet</a><a href="#simulations">Simulations</a><a href="#trust-chain">Chain of Trust</a><a href="#research">Research</a></nav>
+        <a href="#" className="story-brand"><span className="story-brand-mark"><NoteGlyph small /></span><span>TORN <i>NOTE</i></span><span className="v010-badge">v{artifacts.version}</span></a>
+        <nav><a href="#protocol">Architecture</a><a href="#sandboxes">Sandboxes</a><a href="#use-cases">Use Cases</a><a href="#benchmarks">Benchmarks</a><a href="#simulations">Proofs</a><a href="identity-wallet/">Identity Wallet</a></nav>
         <a className="story-github" href="https://github.com/darshanredkar11/torn-note-cryptography/releases/tag/v0.1.0" target="_blank" rel="noreferrer">Release v0.1.0 <ArrowUpRight size={14}/></a>
       </header>
 
@@ -234,15 +239,30 @@ export function StoryExperience() {
         <div className="story-hero-grid" />
         <div className="story-container story-hero-inner">
           <motion.div className="story-hero-copy" initial="hidden" animate="visible" variants={rise}>
-            <div className="story-eyebrow"><span className="pulse-dot" /> v0.1.0 RELEASE · FORMALLY VERIFIED IN LEAN 4 · 5-RUNTIME LOCKSTEP</div>
+            <div className="story-eyebrow"><span className="pulse-dot" /> v{artifacts.version} · ZERO-UTILITY-COMPROMISE AUTHORIZATION &amp; TOKENIZATION</div>
             <h1>Not just <em>who</em> you are.<br/>But <span>what you're allowed to do.</span></h1>
-            <p>Logging in proves your identity. But should a login alone be enough to change a supplier's bank account, authorize an AI agent payout, or grant administrator access?</p>
-            <p className="story-hero-answer">Torn Note v0.1.0 delivers single-use, split-custody transaction authorization—verified across 6 Lean 4 proof modules, RFC 9942/9943 witnessed transparency logs, W3C VCDM 2.0 COSE envelopes, and Groth16 zero-knowledge proofs pinned to <code>vectors/v1_golden.json</code>.</p>
-            <a className="story-primary-link" href="#problem">See why it matters <ArrowDown size={16}/></a>
+            <p>Logging in proves your identity. Torn Note formalizes single-use, split-custody authorization and sharded tokenization—verified in Lean 4, proven in Circom Groth16 &amp; Rust, and interoperable with W3C VCDM 2.0 and IETF SCITT (RFC 9942 / RFC 9943).</p>
+            <p className="story-hero-answer">Pinned to <code>vectors/v1_golden.json</code> across 5 runtimes with {artifacts.lean.modules.length} zero-<code>sorry</code> Lean 4 modules, {artifacts.zk.nonLinearConstraints.toLocaleString()} BN128 circuit constraints, and witnessed <code>2k &gt; n + f</code> transparency logs.</p>
+            <div className="doc-pills" style={{ marginTop: 22 }}>
+              <a className="story-primary-link" style={{ marginTop: 0 }} href="#protocol">Explore Protocol &amp; Live Demos <ArrowDown size={16}/></a>
+              <a className="doc-pill" href="identity-wallet/">Open Identity Wallet Lab <ArrowUpRight size={13}/></a>
+            </div>
           </motion.div>
           <HeroAnimation />
         </div>
-        <div className="story-scroll-hint">SCROLL TO UNFOLD THE IDEA <span /></div>
+        <div className="story-scroll-hint">SCROLL TO UNFOLD THE ARCHITECTURE <span /></div>
+      </section>
+
+      <section className="auth-ribbon" aria-label="Cryptographic authenticity badges">
+        <div className="story-container auth-ribbon-inner">
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/tree/main/lean/TornNoteFormal" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> Lean 4: {artifacts.lean.modules.length} Modules · {artifacts.lean.lakeJobs} Jobs · 0 sorry</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/vectors/v1_golden.json" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> vectors/v1_golden.json (5 Runtimes Locked)</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/proofs/evidence_bundle.json" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> proofs/evidence_bundle.json ({artifacts.evidenceBundle.offlineVerifyReleaseMs} ms verify)</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/proofs/groth16_proof.json" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> Groth16 BN128 ({artifacts.zk.verifyWarmMs} ms warm pairing)</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/RESEARCH_WHITEPAPER.md" target="_blank" rel="noreferrer">Whitepaper</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/MATHEMATICAL_OPERABILITY_REFERENCE.md" target="_blank" rel="noreferrer">Math Spec</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/BUSINESS_ARCHITECTURE_AND_USE_CASES.md" target="_blank" rel="noreferrer">Business Arch</a>
+        </div>
       </section>
 
       <section className="story-problem" id="problem">
@@ -353,33 +373,20 @@ export function StoryExperience() {
         </div>
       </section>
 
-      <section className="story-trust-chain" id="trust-chain">
+      <section className="story-protocol-suite">
         <div className="story-container">
           <div className="story-section-heading">
-            <div className="story-eyebrow">PHASE 2 · WITNESSED CHAIN OF TRUST</div>
-            <h2>Blockchain-grade anti-equivocation <span>without a blockchain.</span></h2>
-            <p>v0.1.0 pairs offline-verifiable split-custody notes with a 3-crate Rust transparency and nullifier stack anchored by C2SP <code>tlog-tiles</code>, RFC 9942 COSE receipts, and strict Byzantine witness quorums (<code>2k &gt; n + f</code>).</p>
+            <div className="story-eyebrow">SECTION B · INTERACTIVE ARCHITECTURE &amp; LIVE CRYPTOGRAPHIC SANDBOXES</div>
+            <h2>Step through the protocol. <span>Break it yourself.</span></h2>
+            <p>Inspect all three cryptographic planes with Play/Pause SVG protocol animations, then test partial-host compromise, Byzantine witness forks (<code>2k &gt; n + f</code>), 8-shard nullifier races, and decoded W3C VCDM 2.0 COSE envelopes.</p>
           </div>
-          <div className="benefit-grid">
-            <article><span>01 · TRUST LOG</span><h3>RFC 9942 / 9943 C2SP Tiles</h3><p>Append-only Merkle log emitting COSE_Sign1 inclusion receipts and co-signed checkpoints across a 2k &gt; n + f witness quorum—zero consensus tax or gas fees.</p></article>
-            <article><span>02 · DELEGATION &amp; QUOTAS</span><h3>Bound Batch Manifests</h3><p>Root-anchored <code>DelegationVc</code> bounds each issuer by <code>max_note_count</code>, <code>max_batches</code>, scope, and revocation epoch before any note is minted.</p></article>
-            <article><span>03 · W3C VCDM 2.0</span><h3>Compact COSE Envelopes</h3><p>Interoperable <code>application/vc+cose</code> and OpenID4VP <code>application/vp+cose</code> presentations carry dual Ed25519 proofs, Merkle path, and transparency receipts.</p></article>
-            <article><span>04 · SHARDED MESH</span><h3>Atomic Nullifier Consumption</h3><p>Deterministic <code>u32</code> shard routing persists <code>eta</code> atomically: unseen spends issue a signed <code>SpendReceipt</code>, retries are idempotent, conflicts return <code>409</code>.</p></article>
-          </div>
-          <div className="usecase-band">
-            <div className="usecase-band-head">
-              <h3>High-Stakes Applications Without Consensus Overhead</h3>
-              <span>ZERO-UTILITY COMPROMISE IN PRACTICE</span>
-            </div>
-            <div className="benefit-grid">
-              <article><span>USE CASE A</span><h3>AI Agentic Treasury Guardrails</h3><p>Pre-issue bounded single-use leaves inside an autonomous payout agent's hot memory; stealing the agent yields zero spend capability without co-custody.</p></article>
-              <article><span>USE CASE B</span><h3>Vendor &amp; Bank-Rail Controls</h3><p>Pair WebAuthn WYSIWYS approval with a Torn Note spend to stop supplier-account takeover, inbox compromise, and replay fraud.</p></article>
-              <article><span>USE CASE C</span><h3>Interbank &amp; Offline Settlement</h3><p>Verify offline Merkle and COSE receipts at edge endpoints while synchronizing deterministic nullifier shards on commit.</p></article>
-              <article><span>USE CASE D</span><h3>Privacy-Preserving ZK Spends</h3><p>Prove Merkle membership and leaf ownership via Circom Groth16 without revealing which issued leaf authorized the transaction.</p></article>
-            </div>
-          </div>
+
+          <ProtocolDiagram />
+          <InteractiveSandboxes />
         </div>
       </section>
+
+      <UseCasesAndBenchmarks />
 
       <section className="story-simulations" id="simulations">
         <div className="story-container">

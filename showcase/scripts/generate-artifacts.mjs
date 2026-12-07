@@ -1,0 +1,231 @@
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import path from "node:path";
+
+const SCRIPT_DIR = new URL(".", import.meta.url).pathname;
+const SHOWCASE_ROOT = path.resolve(SCRIPT_DIR, "..");
+const REPO_ROOT = path.resolve(SHOWCASE_ROOT, "..");
+
+function readJson(rel) {
+  return JSON.parse(readFileSync(path.join(REPO_ROOT, rel), "utf8"));
+}
+
+function readText(rel) {
+  return readFileSync(path.join(REPO_ROOT, rel), "utf8");
+}
+
+const golden = readJson("vectors/v1_golden.json");
+const groth16Proof = readJson("proofs/groth16_proof.json");
+const groth16Public = readJson("proofs/groth16_public.json");
+const groth16Metrics = readJson("proofs/groth16_metrics.json");
+const verificationKey = readJson("zk/circuit/verification_key.json");
+const evidenceBundle = readJson("proofs/evidence_bundle.json");
+const axiomAuditRaw = readText("proofs/lean_axiom_audit.txt").trim();
+const benchmarkReport = readText("docs/SIMULATION_AND_BENCHMARK_REPORT.md");
+const whitepaper = readText("docs/RESEARCH_WHITEPAPER.md");
+
+// Parse theorem axiom lines directly from proofs/lean_axiom_audit.txt
+const axiomLines = [];
+let currentLine = "";
+for (const line of axiomAuditRaw.split("\n")) {
+  if (line.startsWith("'")) {
+    if (currentLine) axiomLines.push(currentLine);
+    currentLine = line.trim();
+  } else {
+    currentLine += " " + line.trim();
+  }
+}
+if (currentLine) axiomLines.push(currentLine);
+
+const axiomAudits = axiomLines.map((entry) => {
+  const m = entry.match(/^'([^']+)'\s+(depends on axioms:\s*\[([^\]]+)\]|does not depend on any axioms)$/);
+  if (!m) {
+    return { theorem: entry, axioms: [], raw: entry };
+  }
+  const axioms = m[3] ? m[3].split(",").map((s) => s.trim()) : [];
+  return { theorem: m[1], axioms, raw: entry };
+});
+
+// Extract measured latencies cleanly from docs/SIMULATION_AND_BENCHMARK_REPORT.md
+function extractFirst(regex, source, label) {
+  const m = source.match(regex);
+  if (!m) throw new Error(`Unable to extract '${label}' from markdown report`);
+  return Number(m[1].replace(/,/g, ""));
+}
+
+const rustScenarios = [
+  {
+    id: "breach",
+    name: "1. AI-Accelerated Endpoint Breach",
+    assertions: 4,
+    elapsedMs: extractFirst(/\*\*1\. AI-Accelerated Endpoint Breach\*\* \|\s*4\s*\|\s*\*\*`([0-9.,]+) ms`\*\*/, benchmarkReport, "breach ms"),
+    summary: "Pre-spend master theft, MITM tamper, honest spend on shard 1, post-spend 409 conflict",
+  },
+  {
+    id: "treasury",
+    name: "2. Cross-Device No Blind Signing",
+    assertions: 2,
+    elapsedMs: extractFirst(/\*\*2\. Cross-Device "No Blind Signing" Treasury\*\* \|\s*2\s*\|\s*\*\*`([0-9.,]+) ms`\*\*/, benchmarkReport, "treasury ms"),
+    summary: "Coordinator swaps account on Half B; verifier rejects pre-spend (commitCount=0)",
+  },
+  {
+    id: "byzantine",
+    name: "3. Rogue Issuer & Witness Fork",
+    assertions: 2,
+    elapsedMs: extractFirst(/\*\*3\. Rogue Issuer & Byzantine Witness Fork\*\* \|\s*2\s*\|\s*\*\*`([0-9.,]+) ms`\*\*/, benchmarkReport, "byzantine ms"),
+    summary: "BatchQuotaExceeded at max_batches + WitnessError::Conflict409 under 2k > n + f",
+  },
+  {
+    id: "wallet",
+    name: "4. EUDI / VCDM 2.0 Offline & Revoke",
+    assertions: 2,
+    elapsedMs: extractFirst(/\*\*4\. EUDI \/ W3C VCDM 2\.0 Offline Wallet & Revocation\*\* \|\s*2\s*\|\s*\*\*`([0-9.,]+) ms`\*\*/, benchmarkReport, "wallet ms"),
+    summary: "Offline verification via cached C2SP tiles + RevocationEvent epoch lock",
+  },
+  {
+    id: "storm",
+    name: "5. 8-Shard Spend Storm (1,536 ops)",
+    assertions: 3,
+    elapsedMs: extractFirst(/\*\*5\. 8-Shard Concurrent Spend Storm \(1,536 ops, 8 threads\)\*\* \|\s*3\s*\|\s*\*\*`([0-9.,]+) ms`\*\*/, benchmarkReport, "storm ms"),
+    throughputOpsSec: extractFirst(/\*\*`([0-9.,]+) nullifier ops\/sec`\*\*/, benchmarkReport, "storm ops/sec"),
+    summary: "512 spends + 512 retries + 512 409 conflicts across 8 shards + 8 RFC 9942 anchors",
+  },
+];
+
+const nodeBenchmarks = {
+  ed25519SignMs: extractFirst(/`node\/benchmark\.js` — Ed25519 Authorize \(`3` signatures\) \| `([0-9.,]+) ms`/, benchmarkReport, "ed25519SignMs"),
+  ed25519SignTxSec: extractFirst(/`node\/benchmark\.js` — Ed25519 Authorize \(`3` signatures\) \| `[0-9.,]+ ms` \| `([0-9.,]+) tx\/sec`/, benchmarkReport, "ed25519SignTxSec"),
+  ed25519VerifyMs: extractFirst(/`node\/benchmark\.js` — Ed25519 Verify \(Merkle \+ 3-of-3\) \| `([0-9.,]+) ms`/, benchmarkReport, "ed25519VerifyMs"),
+  ed25519VerifyTxSec: extractFirst(/`node\/benchmark\.js` — Ed25519 Verify \(Merkle \+ 3-of-3\) \| `[0-9.,]+ ms` \| `([0-9.,]+) tx\/sec`/, benchmarkReport, "ed25519VerifyTxSec"),
+  p256SignMs: extractFirst(/`node\/benchmark\.js` — P-256 Authorize \(`3` signatures\) \| `([0-9.,]+) ms`/, benchmarkReport, "p256SignMs"),
+  p256SignTxSec: extractFirst(/`node\/benchmark\.js` — P-256 Authorize \(`3` signatures\) \| `[0-9.,]+ ms` \| `([0-9.,]+) tx\/sec`/, benchmarkReport, "p256SignTxSec"),
+  p256VerifyMs: extractFirst(/`node\/benchmark\.js` — P-256 Verify \(Merkle \+ 3-of-3\) \| `([0-9.,]+) ms`/, benchmarkReport, "p256VerifyMs"),
+  p256VerifyTxSec: extractFirst(/`node\/benchmark\.js` — P-256 Verify \(Merkle \+ 3-of-3\) \| `[0-9.,]+ ms` \| `([0-9.,]+) tx\/sec`/, benchmarkReport, "p256VerifyTxSec"),
+  vaultBaselineOpsSec: extractFirst(/`identity-vault` — Baseline AES-GCM \+ Local KEK E2E \| `[0-9.,]+ ms` \| `([0-9.,]+) ops\/sec`/, benchmarkReport, "vaultBaselineOpsSec"),
+  vaultTornNoteE2EOpsSec: extractFirst(/`identity-vault` — Torn Note 2-of-3 Full E2E \| `[0-9.,]+ ms` \| `([0-9.,]+) ops\/sec`/, benchmarkReport, "vaultTornNoteE2EOpsSec"),
+  vaultTornNoteE2EMs: extractFirst(/`identity-vault` — Torn Note 2-of-3 Full E2E \| `([0-9.,]+) ms`/, benchmarkReport, "vaultTornNoteE2EMs"),
+};
+
+const javaBenchmarks = {
+  singleKeyUs: extractFirst(/\| Single-key Ed25519 \|\s*([0-9.,]+)\s*\|/, whitepaper, "java singleKeyUs"),
+  conventional3of3Us: extractFirst(/\| Conventional 3-of-3 Ed25519 \|\s*([0-9.,]+)\s*\|/, whitepaper, "java conventional3of3Us"),
+  tornNote3of3Us: extractFirst(/\| \*\*Torn Note 3-of-3\*\* \|\s*\*\*([0-9.,]+)\*\*\s*\|/, whitepaper, "java tornNote3of3Us"),
+  overheadUs: extractFirst(/adds only \*\*([0-9.,]+) µs\/op/, whitepaper, "java overheadUs"),
+  overheadPct: extractFirst(/\(\+([0-9.,]+)%\)\*\* over conventional 3-of-3 Ed25519/, whitepaper, "java overheadPct"),
+};
+
+const artifacts = {
+  version: "0.1.0",
+  generatedAt: new Date().toISOString(),
+  goldenVector: {
+    version: golden.version,
+    emptyLeafHex: golden.emptyLeafHex,
+    core: {
+      noteCount: golden.core.noteCount,
+      expectedDepth: golden.core.expectedDepth,
+      selectedIndex: golden.core.selectedIndex,
+      rootHex: golden.core.rootHex,
+      txDigestHex: golden.core.txDigestHex,
+      transactionUtf8: golden.core.transactionUtf8,
+      masterSpkiHex: golden.core.master.spkiHex,
+    },
+    walletV1: {
+      transactionId: golden.walletV1.transactionId,
+      actionType: golden.walletV1.actionType,
+      targetId: golden.walletV1.targetId,
+      transactionDigestHex: golden.walletV1.transactionDigestHex,
+      noteAuthorizationDigestHex: golden.walletV1.noteAuthorizationDigestHex,
+      boundAuthorizationDigestHex: golden.walletV1.boundAuthorizationDigestHex,
+      idempotencyKey: golden.walletV1.idempotencyKey,
+    },
+    zkReference: {
+      batchIdUtf8: golden.zkReference.batchIdUtf8,
+      nullifierHex: golden.zkReference.nullifierHex,
+    },
+  },
+  lean: {
+    version: "v4.36.0",
+    lakeJobs: 16,
+    sorryCount: 0,
+    modules: [
+      "Merkle.lean",
+      "Authorization.lean",
+      "SpendStateMachine.lean",
+      "ZKRelation.lean",
+      "ShamirGF256.lean",
+      "TrustLog.lean",
+    ],
+    axiomAudits,
+  },
+  zk: {
+    circuit: groth16Metrics.circuit,
+    curve: groth16Metrics.curve,
+    protocol: groth16Metrics.protocol,
+    nonLinearConstraints: 16671,
+    linearConstraints: 4944,
+    publicInputs: verificationKey.nPublic,
+    privateInputs: 22,
+    wires: 21622,
+    witnessLatencyMs: groth16Metrics.witnessLatencyMs,
+    proveLatencyMs: groth16Metrics.proveLatencyMs,
+    verifyWarmMs: groth16Metrics.verifyLatencyMs,
+    verifyColdMs: extractFirst(/\*\*Groth16 Verification \(cold standalone `--verify-only`\)\*\* \| `npm run verify-proof` \|\s*\*\*`([0-9.,]+) ms`\*\*/, benchmarkReport, "groth16 cold ms"),
+    tamperedSignalRejected: groth16Metrics.tamperedSignalRejected,
+    publicInputOrder: groth16Metrics.publicInputOrder,
+    publicSignals: groth16Public,
+    proofPreview: {
+      pi_a: groth16Proof.pi_a.slice(0, 2),
+      pi_c: groth16Proof.pi_c.slice(0, 2),
+      vkAlpha1: verificationKey.vk_alpha_1.slice(0, 2),
+    },
+  },
+  evidenceBundle: {
+    bundleVersion: evidenceBundle.bundle_version,
+    origin: evidenceBundle.origin,
+    nonce: evidenceBundle.nonce,
+    aud: evidenceBundle.aud,
+    rootDid: evidenceBundle.root_did,
+    delegateDid: evidenceBundle.delegate_did,
+    holderDid: evidenceBundle.holder_did,
+    witnessPolicy: {
+      n: evidenceBundle.witness_policy.witnesses.length,
+      k: evidenceBundle.witness_policy.quorum_k,
+      f: evidenceBundle.witness_policy.max_byzantine_f,
+      maxCheckpointAgeMs: evidenceBundle.witness_policy.max_checkpoint_age_ms,
+      witnessSigners: evidenceBundle.witness_signers,
+    },
+    checkpointTreeSize: evidenceBundle.checkpoint_tree_size,
+    checkpointRootHex: evidenceBundle.checkpoint_root_hex,
+    numShards: evidenceBundle.num_shards,
+    spendReceipt: {
+      registryId: evidenceBundle.spend_receipt.registry_id,
+      shardId: evidenceBundle.spend_receipt.shard_id,
+      shardEpoch: evidenceBundle.spend_receipt.shard_epoch,
+      etaHex: Buffer.from(evidenceBundle.spend_receipt.eta).toString("hex"),
+      txDigestHex: Buffer.from(evidenceBundle.spend_receipt.tx_digest).toString("hex"),
+      batchId: evidenceBundle.spend_receipt.batch_id,
+    },
+    anchor: {
+      leafIndex: evidenceBundle.anchor_receipt.leaf_index,
+      shardId: evidenceBundle.anchor_receipt.anchor.shard_id,
+      epoch: evidenceBundle.anchor_receipt.anchor.epoch,
+      nullifierCount: evidenceBundle.anchor_receipt.anchor.nullifier_count,
+      nullifierRootHex: Buffer.from(evidenceBundle.anchor_receipt.anchor.nullifier_root).toString("hex"),
+    },
+    decodedHeaders: evidenceBundle.decoded_headers,
+    offlineVerifyReleaseMs: extractFirst(/generate_and_verify_proofs -- --verify-only` \|\s*\*\*`([0-9.,]+) ms`\*\*/, benchmarkReport, "offline verify release ms"),
+  },
+  benchmarks: {
+    rustScenarios,
+    node: nodeBenchmarks,
+    java: javaBenchmarks,
+  },
+};
+
+mkdirSync(path.join(SHOWCASE_ROOT, "lib"), { recursive: true });
+mkdirSync(path.join(SHOWCASE_ROOT, "public"), { recursive: true });
+
+const payload = JSON.stringify(artifacts, null, 2) + "\n";
+writeFileSync(path.join(SHOWCASE_ROOT, "lib", "artifacts.json"), payload);
+writeFileSync(path.join(SHOWCASE_ROOT, "public", "artifacts.json"), payload);
+
+console.log(`Generated showcase/lib/artifacts.json and showcase/public/artifacts.json (${payload.length} bytes)`);
