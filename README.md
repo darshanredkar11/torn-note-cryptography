@@ -118,6 +118,7 @@ See the [Lean-Validated Whitepaper](docs/WHITEPAPER.md), [Threat model and secur
 - `node` — reference prototype, Bound Shamir / identity vault, and experiments
 - `java` — reference implementation, V1 WebAuthn bound authorization, and comparison material
 - `lean` — machine-checked Lean 4 (`v4.36.0`) formal validation of the mathematical model
+- [`rust`](rust/README.md) — Phase 2 Rust workspace (`trust-log`, `nullifier-registry`, `vc-envelope`) implementing RFC 9942/9943 witnessed logs, sharded atomic nullifiers, and W3C VCDM 2.0 COSE envelopes
 - `docs` — whitepaper, protocol, architecture, security, research, benchmark, and WebAuthn notes
 - `zk` — experimental zero-knowledge work (not production and not yet equivalent to the reference suite)
 - `showcase` — explanatory and interactive research experiences
@@ -127,6 +128,7 @@ See the [Lean-Validated Whitepaper](docs/WHITEPAPER.md), [Threat model and secur
 Run tests and formal verification from the relevant project directory:
 
 - **Lean 4 formalization:** `cd lean && lake clean && lake build`
+- **Rust Chain-of-Trust workspace:** `cd rust && cargo test --workspace --all-targets`
 - **Node.js & ZK reference suite:** `cd node && npm test`
 - **Java & showcase:** see `java/` and `showcase/` READMEs
 

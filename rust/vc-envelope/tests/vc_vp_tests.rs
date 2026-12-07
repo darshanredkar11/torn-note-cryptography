@@ -6,12 +6,12 @@ use ed25519_dalek::SigningKey;
 use serde::Deserialize;
 use torn_note_nullifier_registry::registry::NullifierRegistry;
 use torn_note_nullifier_registry::shard::RegistryError;
-use torn_note_trust_log::policy::{BatchManifest, DelegationCert, TrustLogEvent};
+use torn_note_trust_log::policy::{BatchManifest, DelegationCert, RevocationEvent, TrustLogEvent};
 use torn_note_trust_log::service::TrustLog;
 use torn_note_trust_log::witness::{Witness, WitnessPolicy};
 use torn_note_vc_envelope::cose_vcdm::{
     issue_authorization_vp, issue_batch_manifest_vc, issue_delegation_vc, verify_and_spend_vp,
-    VcError,
+    RevocationView, VcError,
 };
 use torn_note_vc_envelope::did::{did_key_to_ed25519_pk, ed25519_pk_to_did_key};
 use torn_note_vc_envelope::models::{
@@ -96,6 +96,8 @@ struct TestEnv {
     delegate_sk: SigningKey,
     holder_sk: SigningKey,
     witness_policy: WitnessPolicy,
+    witnesses: Vec<Witness>,
+    log: TrustLog,
     registry: NullifierRegistry,
     delegation_vc: Vec<u8>,
     batch_vc: Vec<u8>,
@@ -167,6 +169,7 @@ fn setup_env() -> TestEnv {
 
     // Refresh DelegationVc's receipt against latest checkpoint so witnesses & checkpoint stay aligned.
     let del_receipt = log.receipt_for_index(del_appended.leaf_index).unwrap();
+    drop(wrefs);
 
     let delegation_vc = issue_delegation_vc(
         &root_sk,
@@ -251,6 +254,8 @@ fn setup_env() -> TestEnv {
         delegate_sk,
         holder_sk,
         witness_policy,
+        witnesses,
+        log,
         registry,
         delegation_vc,
         batch_vc,
@@ -288,6 +293,7 @@ fn valid_openid4vp_presentation_verifies_and_spends_nullifier() {
         &env.log_pk,
         &env.origin,
         &env.witness_policy,
+        &RevocationView::default(),
         &mut env.registry,
         env.now_ms,
     )
@@ -322,6 +328,7 @@ fn wrong_nonce_or_aud_replay_is_rejected() {
             &env.log_pk,
             &env.origin,
             &env.witness_policy,
+            &RevocationView::default(),
             &mut env.registry,
             env.now_ms,
         ),
@@ -336,6 +343,7 @@ fn wrong_nonce_or_aud_replay_is_rejected() {
             &env.log_pk,
             &env.origin,
             &env.witness_policy,
+            &RevocationView::default(),
             &mut env.registry,
             env.now_ms,
         ),
@@ -392,6 +400,7 @@ fn broken_issuer_to_delegate_key_chain_is_rejected() {
             &env.log_pk,
             &env.origin,
             &env.witness_policy,
+            &RevocationView::default(),
             &mut env.registry,
             env.now_ms,
         ),
@@ -448,6 +457,7 @@ fn tampered_evidence_receipt_is_rejected() {
             &env.log_pk,
             &env.origin,
             &env.witness_policy,
+            &RevocationView::default(),
             &mut env.registry,
             env.now_ms,
         ),
@@ -478,6 +488,7 @@ fn double_spend_through_vp_returns_double_spend_conflict() {
         &env.log_pk,
         &env.origin,
         &env.witness_policy,
+        &RevocationView::default(),
         &mut env.registry,
         env.now_ms,
     )
@@ -520,9 +531,157 @@ fn double_spend_through_vp_returns_double_spend_conflict() {
             &env.log_pk,
             &env.origin,
             &env.witness_policy,
+            &RevocationView::default(),
             &mut env.registry,
             env.now_ms,
         ),
         Err(VcError::Registry(RegistryError::DoubleSpendConflict { .. }))
     ));
+}
+
+#[test]
+fn revoked_delegate_or_batch_is_rejected() {
+    // 1. Verifier minimum revocation_epoch floor rejects older DelegationVc.
+    let mut env_epoch = setup_env();
+    let vp_epoch = issue_authorization_vp(
+        &env_epoch.holder_sk,
+        "nonce-epoch",
+        "https://verifier.example",
+        env_epoch.delegation_vc.clone(),
+        env_epoch.batch_vc.clone(),
+        env_epoch.inner_proof.clone(),
+    )
+    .unwrap();
+    let min_floor = RevocationView {
+        min_revocation_epoch: 2,
+        revocations: Vec::new(),
+    };
+    assert!(matches!(
+        verify_and_spend_vp(
+            &vp_epoch,
+            "nonce-epoch",
+            "https://verifier.example",
+            &env_epoch.root_sk.verifying_key().to_bytes(),
+            &env_epoch.log_pk,
+            &env_epoch.origin,
+            &env_epoch.witness_policy,
+            &min_floor,
+            &mut env_epoch.registry,
+            env_epoch.now_ms,
+        ),
+        Err(VcError::Revoked(_))
+    ));
+    assert_eq!(env_epoch.registry.commit_count(&env_epoch.inner_proof.nullifier), 0);
+
+    // 2. Committed RevocationEvent targeting delegate_id rejects DelegationVc.
+    let mut env_del = setup_env();
+    let rev_del = RevocationEvent::sign(&env_del.root_sk, "delegate-acme", 1, "key rotation");
+    {
+        let mut wrefs: Vec<&mut Witness> = env_del.witnesses.iter_mut().collect();
+        env_del
+            .log
+            .append_with_witnesses(TrustLogEvent::Revoke(rev_del), &mut wrefs, env_del.now_ms)
+            .unwrap();
+    }
+    let del_view = RevocationView::from_trust_log(&env_del.log, 0).unwrap();
+    let vp_del = issue_authorization_vp(
+        &env_del.holder_sk,
+        "nonce-rev-del",
+        "https://verifier.example",
+        env_del.delegation_vc.clone(),
+        env_del.batch_vc.clone(),
+        env_del.inner_proof.clone(),
+    )
+    .unwrap();
+    assert!(matches!(
+        verify_and_spend_vp(
+            &vp_del,
+            "nonce-rev-del",
+            "https://verifier.example",
+            &env_del.root_sk.verifying_key().to_bytes(),
+            &env_del.log_pk,
+            &env_del.origin,
+            &env_del.witness_policy,
+            &del_view,
+            &mut env_del.registry,
+            env_del.now_ms + 1,
+        ),
+        Err(VcError::Revoked(_))
+    ));
+    assert_eq!(env_del.registry.commit_count(&env_del.inner_proof.nullifier), 0);
+
+    // 3. Committed RevocationEvent targeting cert_id rejects DelegationVc.
+    let mut env_cert = setup_env();
+    let rev_cert = RevocationEvent::sign(&env_cert.root_sk, "cert-acme-001", 1, "cert compromised");
+    {
+        let mut wrefs: Vec<&mut Witness> = env_cert.witnesses.iter_mut().collect();
+        env_cert
+            .log
+            .append_with_witnesses(TrustLogEvent::Revoke(rev_cert), &mut wrefs, env_cert.now_ms)
+            .unwrap();
+    }
+    let cert_view = RevocationView::from_trust_log(&env_cert.log, 0).unwrap();
+    let vp_cert = issue_authorization_vp(
+        &env_cert.holder_sk,
+        "nonce-rev-cert",
+        "https://verifier.example",
+        env_cert.delegation_vc.clone(),
+        env_cert.batch_vc.clone(),
+        env_cert.inner_proof.clone(),
+    )
+    .unwrap();
+    assert!(matches!(
+        verify_and_spend_vp(
+            &vp_cert,
+            "nonce-rev-cert",
+            "https://verifier.example",
+            &env_cert.root_sk.verifying_key().to_bytes(),
+            &env_cert.log_pk,
+            &env_cert.origin,
+            &env_cert.witness_policy,
+            &cert_view,
+            &mut env_cert.registry,
+            env_cert.now_ms + 1,
+        ),
+        Err(VcError::Revoked(_))
+    ));
+    assert_eq!(env_cert.registry.commit_count(&env_cert.inner_proof.nullifier), 0);
+
+    // 4. Committed RevocationEvent targeting batch_id rejects BatchManifestVc.
+    let mut env_batch = setup_env();
+    let batch_id = env_batch.inner_proof.batch_id.clone();
+    let rev_batch = RevocationEvent::sign(&env_batch.root_sk, batch_id, 1, "batch recalled");
+    {
+        let mut wrefs: Vec<&mut Witness> = env_batch.witnesses.iter_mut().collect();
+        env_batch
+            .log
+            .append_with_witnesses(TrustLogEvent::Revoke(rev_batch), &mut wrefs, env_batch.now_ms)
+            .unwrap();
+    }
+    let batch_view = RevocationView::from_trust_log(&env_batch.log, 0).unwrap();
+    let vp_batch = issue_authorization_vp(
+        &env_batch.holder_sk,
+        "nonce-rev-batch",
+        "https://verifier.example",
+        env_batch.delegation_vc.clone(),
+        env_batch.batch_vc.clone(),
+        env_batch.inner_proof.clone(),
+    )
+    .unwrap();
+    assert!(matches!(
+        verify_and_spend_vp(
+            &vp_batch,
+            "nonce-rev-batch",
+            "https://verifier.example",
+            &env_batch.root_sk.verifying_key().to_bytes(),
+            &env_batch.log_pk,
+            &env_batch.origin,
+            &env_batch.witness_policy,
+            &batch_view,
+            &mut env_batch.registry,
+            env_batch.now_ms + 1,
+        ),
+        Err(VcError::Revoked(_))
+    ));
+    assert_eq!(env_batch.registry.commit_count(&env_batch.inner_proof.nullifier), 0);
 }

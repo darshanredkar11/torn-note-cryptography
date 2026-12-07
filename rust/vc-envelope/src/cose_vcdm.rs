@@ -6,6 +6,7 @@ use torn_note_nullifier_registry::registry::NullifierRegistry;
 use torn_note_nullifier_registry::shard::{RegistryError, SpendReceipt};
 use torn_note_trust_log::cose::{verify_inclusion_receipt, CoseError};
 use torn_note_trust_log::policy::{PolicyError, TrustLogEvent};
+use torn_note_trust_log::service::{ServiceError, TrustLog};
 use torn_note_trust_log::witness::WitnessPolicy;
 
 use crate::did::{did_key_to_ed25519_pk, ed25519_pk_to_did_key, DidKeyError};
@@ -42,8 +43,12 @@ pub enum VcError {
     BrokenKeyChain(String),
     #[error("transparency evidence invalid: {0}")]
     InvalidEvidence(String),
+    #[error("credential or batch revoked: {0}")]
+    Revoked(String),
     #[error("TrustLog receipt verification failed: {0}")]
     TrustLogReceipt(#[from] CoseError),
+    #[error("TrustLog service error: {0}")]
+    TrustLogService(#[from] ServiceError),
     #[error("TrustLog event decoding failed: {0}")]
     TrustLogPolicy(#[from] PolicyError),
     #[error("inner Torn Note verification failed: {0}")]
@@ -265,11 +270,43 @@ fn verify_ed25519_spki_or_raw_sig(
         .map_err(|_| VcError::InvalidInnerProof("spend_proof signature verification failed".to_string()))
 }
 
+/// Verifier-side revocation state combining a minimum revocation epoch floor and
+/// RFC 9942 COSE-receipted `RevocationEvent` entries committed in `TrustLog`.
+#[derive(Debug, Clone, Default)]
+pub struct RevocationView {
+    pub min_revocation_epoch: u64,
+    pub revocations: Vec<RevocationReceiptEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevocationReceiptEntry {
+    pub statement_bytes: Vec<u8>,
+    pub receipt_cbor: Vec<u8>,
+}
+
+impl RevocationView {
+    pub fn from_trust_log(log: &TrustLog, min_revocation_epoch: u64) -> Result<Self, VcError> {
+        let revocations = log
+            .committed_revocation_receipts()?
+            .into_iter()
+            .map(|(statement_bytes, receipt_cbor)| RevocationReceiptEntry {
+                statement_bytes,
+                receipt_cbor,
+            })
+            .collect();
+        Ok(Self {
+            min_revocation_epoch,
+            revocations,
+        })
+    }
+}
+
 /// Complete OpenID4VP + W3C VCDM 2.0 + RFC 9942 + Torn Note + NullifierRegistry pipeline:
 /// 1. Verify `AuthorizationVp` COSE_Sign1 signature, `nonce`, and `aud`.
 /// 2. Verify `DelegationVc` (against `trusted_root_pk`) & `BatchManifestVc` (against chained `delegate_pk`).
 /// 3. Verify both RFC 9942 COSE Receipts against `trusted_log_pk` + `witness_policy` ($2k > n + f$) + freshness,
-///    and confirm `TrustLogEvent` payloads match VC `credentialSubject` claims.
+///    confirm `TrustLogEvent` payloads match VC `credentialSubject` claims, and reject any delegation or batch
+///    matching a committed `RevocationEvent` (for `cert_id`, `delegate_id`, or `batch_id`) or below `min_revocation_epoch`.
 /// 4. Verify inner Torn Note Merkle inclusion path and `batch_id` against `BatchManifestVc.credentialSubject.merkle_root`.
 /// 5. Atomically commit `nullifier` in `NullifierRegistry` and return `(SpendReceipt, VerifiedPresentationSummary)`.
 #[allow(clippy::too_many_arguments)]
@@ -281,6 +318,7 @@ pub fn verify_and_spend_vp(
     trusted_log_pk: &[u8; 32],
     trusted_log_origin: &str,
     witness_policy: &WitnessPolicy,
+    revocation_view: &RevocationView,
     registry: &mut NullifierRegistry,
     now_ms: u64,
 ) -> Result<(SpendReceipt, VerifiedPresentationSummary), VcError> {
@@ -434,6 +472,68 @@ pub fn verify_and_spend_vp(
             return Err(VcError::InvalidEvidence(
                 "BatchManifestVc evidence statement is not a Batch event".to_string(),
             ))
+        }
+    }
+
+    // 4b. Enforce verifier minimum revocation epoch and committed TrustLog RevocationEvents
+    // targeting cert_id, delegate_id, or batch_id up to the verified TrustLog checkpoint.
+    if del_vc.credential_subject.revocation_epoch < revocation_view.min_revocation_epoch {
+        return Err(VcError::Revoked(format!(
+            "DelegationVc revocation_epoch {} is below verifier minimum {}",
+            del_vc.credential_subject.revocation_epoch, revocation_view.min_revocation_epoch
+        )));
+    }
+    let root_vk = VerifyingKey::from_bytes(trusted_root_pk)
+        .map_err(|_| VcError::InvalidSignature("invalid trusted Root Anchor key".to_string()))?;
+    for entry in &revocation_view.revocations {
+        let rev_vdp = verify_inclusion_receipt(
+            &entry.receipt_cbor,
+            &entry.statement_bytes,
+            trusted_log_origin,
+            trusted_log_pk,
+            witness_policy,
+            now_ms,
+        )?;
+        match TrustLogEvent::from_canonical_bytes(&entry.statement_bytes)? {
+            TrustLogEvent::Revoke(ev) => {
+                let sig = Signature::from_slice(&ev.root_signature).map_err(|_| {
+                    VcError::InvalidEvidence("malformed RevocationEvent signature".to_string())
+                })?;
+                root_vk
+                    .verify(&ev.canonical_signing_bytes(), &sig)
+                    .map_err(|_| {
+                        VcError::InvalidEvidence("invalid RevocationEvent root signature".to_string())
+                    })?;
+
+                let cert_epoch = del_vc.credential_subject.revocation_epoch;
+                if ev.delegate_id == del_vc.credential_subject.delegate_id
+                    && cert_epoch <= ev.revocation_epoch
+                {
+                    return Err(VcError::Revoked(format!(
+                        "delegate '{}' revoked at epoch {} (checkpoint tree_size={}, reason='{}')",
+                        ev.delegate_id, ev.revocation_epoch, rev_vdp.checkpoint.tree_size, ev.reason
+                    )));
+                }
+                if ev.delegate_id == del_vc.credential_subject.cert_id
+                    && cert_epoch <= ev.revocation_epoch
+                {
+                    return Err(VcError::Revoked(format!(
+                        "delegation cert '{}' revoked at epoch {} (checkpoint tree_size={}, reason='{}')",
+                        ev.delegate_id, ev.revocation_epoch, rev_vdp.checkpoint.tree_size, ev.reason
+                    )));
+                }
+                if ev.delegate_id == batch_vc.credential_subject.batch_id {
+                    return Err(VcError::Revoked(format!(
+                        "batch '{}' revoked at epoch {} (checkpoint tree_size={}, reason='{}')",
+                        ev.delegate_id, ev.revocation_epoch, rev_vdp.checkpoint.tree_size, ev.reason
+                    )));
+                }
+            }
+            _ => {
+                return Err(VcError::InvalidEvidence(
+                    "revocation view entry statement is not a Revoke event".to_string(),
+                ))
+            }
         }
     }
 

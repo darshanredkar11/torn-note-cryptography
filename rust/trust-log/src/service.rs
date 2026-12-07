@@ -99,6 +99,19 @@ impl TrustLog {
         self.statements.get(index).map(|v| v.as_slice())
     }
 
+    /// Return `(statement_bytes, receipt_cbor)` pairs for every `RevocationEvent`
+    /// committed in the log up to the current witnessed checkpoint.
+    pub fn committed_revocation_receipts(&self) -> Result<Vec<(Vec<u8>, Vec<u8>)>, ServiceError> {
+        let mut out = Vec::new();
+        for (idx, ev) in self.events.iter().enumerate() {
+            if matches!(ev, TrustLogEvent::Revoke(_)) {
+                let rcpt = self.receipt_for_index(idx)?;
+                out.push((self.statements[idx].clone(), rcpt));
+            }
+        }
+        Ok(out)
+    }
+
     /// Admit an event via `RegistrationPolicy`, append to the `LogCRHF` tree, obtain
     /// witness co-signatures satisfying `2k > n + f`, and emit an RFC 9942 COSE receipt.
     pub fn append_with_witnesses(
