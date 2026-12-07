@@ -1,0 +1,492 @@
+use coset::iana;
+use coset::{CoseSign1, CoseSign1Builder, HeaderBuilder, TaggedCborSerializable};
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use thiserror::Error;
+use torn_note_nullifier_registry::registry::NullifierRegistry;
+use torn_note_nullifier_registry::shard::{RegistryError, SpendReceipt};
+use torn_note_trust_log::cose::{verify_inclusion_receipt, CoseError};
+use torn_note_trust_log::policy::{PolicyError, TrustLogEvent};
+use torn_note_trust_log::witness::WitnessPolicy;
+
+use crate::did::{did_key_to_ed25519_pk, ed25519_pk_to_did_key, DidKeyError};
+use crate::models::{
+    verify_core_merkle_strict, hash_core_leaf, AuthorizationVpPayload, BatchManifestSubjectClaims,
+    BatchManifestVcPayload, CoreSpendProof, DelegationSubjectClaims, DelegationVcPayload,
+    InnerTornNoteProof, TransparencyLogEvidence, VerifiedPresentationSummary,
+    EVIDENCE_TYPE_TRANSPARENCY_RECEIPT, VCDM2_CONTEXT, VC_COSE_CONTENT_TYPE,
+    VC_TYPE_BASE, VC_TYPE_BATCH_MANIFEST, VC_TYPE_DELEGATION, VP_COSE_CONTENT_TYPE,
+    VP_TYPE_AUTHORIZATION, VP_TYPE_BASE,
+};
+
+#[derive(Debug, Error)]
+pub enum VcError {
+    #[error("COSE error: {0}")]
+    Cose(String),
+    #[error("CBOR payload error: {0}")]
+    Cbor(String),
+    #[error("DID key error: {0}")]
+    DidKey(#[from] DidKeyError),
+    #[error("invalid COSE signature or header: {0}")]
+    InvalidSignature(String),
+    #[error("unexpected VCDM type or context: {0}")]
+    InvalidSchema(String),
+    #[error("OpenID4VP challenge mismatch: {0}")]
+    ChallengeMismatch(String),
+    #[error("credential validity window violated: valid_from={valid_from}, valid_until={valid_until}, now={now_ms}")]
+    ValidityWindow {
+        valid_from: u64,
+        valid_until: u64,
+        now_ms: u64,
+    },
+    #[error("key chaining failed: {0}")]
+    BrokenKeyChain(String),
+    #[error("transparency evidence invalid: {0}")]
+    InvalidEvidence(String),
+    #[error("TrustLog receipt verification failed: {0}")]
+    TrustLogReceipt(#[from] CoseError),
+    #[error("TrustLog event decoding failed: {0}")]
+    TrustLogPolicy(#[from] PolicyError),
+    #[error("inner Torn Note verification failed: {0}")]
+    InvalidInnerProof(String),
+    #[error("nullifier commit failed: {0}")]
+    Registry(#[from] RegistryError),
+}
+
+fn cbor_serialize<T: serde::Serialize>(val: &T) -> Result<Vec<u8>, VcError> {
+    let mut out = Vec::new();
+    ciborium::ser::into_writer(val, &mut out).map_err(|e| VcError::Cbor(e.to_string()))?;
+    Ok(out)
+}
+
+fn cbor_deserialize<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, VcError> {
+    ciborium::de::from_reader(bytes).map_err(|e| VcError::Cbor(e.to_string()))
+}
+
+fn sign_vcdm_cose<T: serde::Serialize>(
+    signing_key: &SigningKey,
+    content_type: &str,
+    issuer_did: &str,
+    payload: &T,
+) -> Result<Vec<u8>, VcError> {
+    let payload_bytes = cbor_serialize(payload)?;
+    let protected = HeaderBuilder::new()
+        .algorithm(iana::Algorithm::EdDSA)
+        .key_id(issuer_did.as_bytes().to_vec())
+        .content_type(content_type.to_string())
+        .build();
+
+    let sign1 = CoseSign1Builder::new()
+        .protected(protected)
+        .payload(payload_bytes)
+        .create_signature(b"", |tbs| signing_key.sign(tbs).to_bytes().to_vec())
+        .build();
+
+    sign1
+        .to_tagged_vec()
+        .map_err(|e| VcError::Cose(e.to_string()))
+}
+
+fn verify_vcdm_cose<T: serde::de::DeserializeOwned>(
+    cose_bytes: &[u8],
+    expected_content_type: &str,
+    expected_pk: &[u8; 32],
+) -> Result<(T, String), VcError> {
+    let sign1 = CoseSign1::from_tagged_slice(cose_bytes).map_err(|e| VcError::Cose(e.to_string()))?;
+
+    let alg = sign1
+        .protected
+        .header
+        .alg
+        .as_ref()
+        .ok_or_else(|| VcError::InvalidSignature("missing COSE alg".to_string()))?;
+    if *alg != coset::RegisteredLabelWithPrivate::Assigned(iana::Algorithm::EdDSA) {
+        return Err(VcError::InvalidSignature(
+            "expected COSE algorithm EdDSA (-8)".to_string(),
+        ));
+    }
+    let cty = sign1
+        .protected
+        .header
+        .content_type
+        .as_ref()
+        .ok_or_else(|| VcError::InvalidSchema("missing COSE content_type".to_string()))?;
+    if *cty != coset::ContentType::Text(expected_content_type.to_string()) {
+        return Err(VcError::InvalidSchema(format!(
+            "unexpected content_type: expected {expected_content_type}"
+        )));
+    }
+    let kid_str = std::str::from_utf8(&sign1.protected.header.key_id)
+        .map_err(|_| VcError::InvalidSignature("COSE kid must be UTF-8".to_string()))?
+        .to_string();
+
+    let vk = VerifyingKey::from_bytes(expected_pk)
+        .map_err(|_| VcError::InvalidSignature("invalid Ed25519 verifying key".to_string()))?;
+    sign1
+        .verify_signature(b"", |sig_bytes, tbs| {
+            let sig = Signature::from_slice(sig_bytes)
+                .map_err(|_| VcError::InvalidSignature("malformed Ed25519 signature".to_string()))?;
+            vk.verify(tbs, &sig)
+                .map_err(|_| VcError::InvalidSignature("Ed25519 verification failed".to_string()))
+        })?;
+
+    let payload_bytes = sign1
+        .payload
+        .as_deref()
+        .ok_or_else(|| VcError::InvalidSchema("missing COSE payload".to_string()))?;
+    let payload: T = cbor_deserialize(payload_bytes)?;
+    Ok((payload, kid_str))
+}
+
+fn check_validity_window(valid_from: u64, valid_until: u64, now_ms: u64) -> Result<(), VcError> {
+    if now_ms < valid_from || now_ms > valid_until || valid_from > valid_until {
+        return Err(VcError::ValidityWindow {
+            valid_from,
+            valid_until,
+            now_ms,
+        });
+    }
+    Ok(())
+}
+
+/// Issue a W3C VCDM 2.0 `TornNoteDelegationCredential` (`application/vc+cose`).
+pub fn issue_delegation_vc(
+    root_signing_key: &SigningKey,
+    valid_from: u64,
+    valid_until: u64,
+    subject: DelegationSubjectClaims,
+    evidence: Vec<TransparencyLogEvidence>,
+) -> Result<Vec<u8>, VcError> {
+    let issuer = ed25519_pk_to_did_key(&root_signing_key.verifying_key().to_bytes());
+    let payload = DelegationVcPayload {
+        context: vec![VCDM2_CONTEXT.to_string()],
+        kinds: vec![VC_TYPE_BASE.to_string(), VC_TYPE_DELEGATION.to_string()],
+        issuer: issuer.clone(),
+        valid_from,
+        valid_until,
+        credential_subject: subject,
+        evidence,
+    };
+    sign_vcdm_cose(root_signing_key, VC_COSE_CONTENT_TYPE, &issuer, &payload)
+}
+
+/// Issue a W3C VCDM 2.0 `TornNoteBatchManifestCredential` (`application/vc+cose`).
+pub fn issue_batch_manifest_vc(
+    delegate_signing_key: &SigningKey,
+    valid_from: u64,
+    valid_until: u64,
+    subject: BatchManifestSubjectClaims,
+    evidence: Vec<TransparencyLogEvidence>,
+) -> Result<Vec<u8>, VcError> {
+    let issuer = ed25519_pk_to_did_key(&delegate_signing_key.verifying_key().to_bytes());
+    let payload = BatchManifestVcPayload {
+        context: vec![VCDM2_CONTEXT.to_string()],
+        kinds: vec![VC_TYPE_BASE.to_string(), VC_TYPE_BATCH_MANIFEST.to_string()],
+        issuer: issuer.clone(),
+        valid_from,
+        valid_until,
+        credential_subject: subject,
+        evidence,
+    };
+    sign_vcdm_cose(delegate_signing_key, VC_COSE_CONTENT_TYPE, &issuer, &payload)
+}
+
+/// Issue an OpenID4VP-compatible W3C VCDM 2.0 `TornNoteAuthorizationPresentation` (`application/vp+cose`).
+pub fn issue_authorization_vp(
+    holder_signing_key: &SigningKey,
+    nonce: impl Into<String>,
+    aud: impl Into<String>,
+    delegation_vc_cose: Vec<u8>,
+    batch_manifest_vc_cose: Vec<u8>,
+    torn_note_authorization: InnerTornNoteProof,
+) -> Result<Vec<u8>, VcError> {
+    let holder = ed25519_pk_to_did_key(&holder_signing_key.verifying_key().to_bytes());
+    let payload = AuthorizationVpPayload {
+        context: vec![VCDM2_CONTEXT.to_string()],
+        kinds: vec![VP_TYPE_BASE.to_string(), VP_TYPE_AUTHORIZATION.to_string()],
+        holder: holder.clone(),
+        nonce: nonce.into(),
+        aud: aud.into(),
+        verifiable_credential: vec![delegation_vc_cose, batch_manifest_vc_cose],
+        torn_note_authorization,
+    };
+    sign_vcdm_cose(holder_signing_key, VP_COSE_CONTENT_TYPE, &holder, &payload)
+}
+
+fn find_receipt_evidence<'a>(
+    evidence: &'a [TransparencyLogEvidence],
+    expected_origin: &str,
+) -> Result<&'a TransparencyLogEvidence, VcError> {
+    evidence
+        .iter()
+        .find(|e| e.kind == EVIDENCE_TYPE_TRANSPARENCY_RECEIPT && e.origin == expected_origin)
+        .ok_or_else(|| {
+            VcError::InvalidEvidence(format!(
+                "missing {EVIDENCE_TYPE_TRANSPARENCY_RECEIPT} evidence for origin {expected_origin}"
+            ))
+        })
+}
+
+fn decode_unverified_vp_holder(vp_cose: &[u8]) -> Result<(AuthorizationVpPayload, [u8; 32]), VcError> {
+    let sign1 = CoseSign1::from_tagged_slice(vp_cose).map_err(|e| VcError::Cose(e.to_string()))?;
+    let payload_bytes = sign1
+        .payload
+        .as_deref()
+        .ok_or_else(|| VcError::InvalidSchema("missing VP payload".to_string()))?;
+    let vp: AuthorizationVpPayload = cbor_deserialize(payload_bytes)?;
+    let holder_pk = did_key_to_ed25519_pk(&vp.holder)?;
+    Ok((vp, holder_pk))
+}
+
+fn verify_ed25519_spki_or_raw_sig(
+    spki_or_raw: &[u8],
+    message: &[u8],
+    sig_bytes: &[u8],
+) -> Result<(), VcError> {
+    // Standard Ed25519 X.509 SPKI DER is 44 bytes (12-byte prefix + 32-byte key), or raw 32 bytes.
+    let key_bytes: &[u8; 32] = if spki_or_raw.len() == 44 {
+        spki_or_raw[12..44]
+            .try_into()
+            .map_err(|_| VcError::InvalidInnerProof("bad SPKI length".to_string()))?
+    } else if spki_or_raw.len() == 32 {
+        spki_or_raw
+            .try_into()
+            .map_err(|_| VcError::InvalidInnerProof("bad raw key length".to_string()))?
+    } else {
+        return Err(VcError::InvalidInnerProof(format!(
+            "unsupported Ed25519 key byte length {}",
+            spki_or_raw.len()
+        )));
+    };
+    let vk = VerifyingKey::from_bytes(key_bytes)
+        .map_err(|_| VcError::InvalidInnerProof("invalid Ed25519 key in spend_proof".to_string()))?;
+    let sig = Signature::from_slice(sig_bytes)
+        .map_err(|_| VcError::InvalidInnerProof("invalid Ed25519 signature in spend_proof".to_string()))?;
+    vk.verify(message, &sig)
+        .map_err(|_| VcError::InvalidInnerProof("spend_proof signature verification failed".to_string()))
+}
+
+/// Complete OpenID4VP + W3C VCDM 2.0 + RFC 9942 + Torn Note + NullifierRegistry pipeline:
+/// 1. Verify `AuthorizationVp` COSE_Sign1 signature, `nonce`, and `aud`.
+/// 2. Verify `DelegationVc` (against `trusted_root_pk`) & `BatchManifestVc` (against chained `delegate_pk`).
+/// 3. Verify both RFC 9942 COSE Receipts against `trusted_log_pk` + `witness_policy` ($2k > n + f$) + freshness,
+///    and confirm `TrustLogEvent` payloads match VC `credentialSubject` claims.
+/// 4. Verify inner Torn Note Merkle inclusion path and `batch_id` against `BatchManifestVc.credentialSubject.merkle_root`.
+/// 5. Atomically commit `nullifier` in `NullifierRegistry` and return `(SpendReceipt, VerifiedPresentationSummary)`.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_and_spend_vp(
+    vp_cose: &[u8],
+    expected_nonce: &str,
+    expected_aud: &str,
+    trusted_root_pk: &[u8; 32],
+    trusted_log_pk: &[u8; 32],
+    trusted_log_origin: &str,
+    witness_policy: &WitnessPolicy,
+    registry: &mut NullifierRegistry,
+    now_ms: u64,
+) -> Result<(SpendReceipt, VerifiedPresentationSummary), VcError> {
+    // 1. Decode holder key from VP, verify outer COSE_Sign1 signature, schema, nonce, and aud.
+    let (_, holder_pk) = decode_unverified_vp_holder(vp_cose)?;
+    let (vp, vp_kid): (AuthorizationVpPayload, String) =
+        verify_vcdm_cose(vp_cose, VP_COSE_CONTENT_TYPE, &holder_pk)?;
+    if vp_kid != vp.holder {
+        return Err(VcError::InvalidSignature(
+            "VP protected kid does not match holder".to_string(),
+        ));
+    }
+    if !vp.context.iter().any(|c| c == VCDM2_CONTEXT)
+        || !vp.kinds.iter().any(|k| k == VP_TYPE_BASE)
+        || !vp.kinds.iter().any(|k| k == VP_TYPE_AUTHORIZATION)
+    {
+        return Err(VcError::InvalidSchema(
+            "VP missing required VCDM 2.0 TornNoteAuthorizationPresentation types".to_string(),
+        ));
+    }
+    if vp.nonce != expected_nonce {
+        return Err(VcError::ChallengeMismatch(format!(
+            "nonce mismatch: expected '{expected_nonce}', got '{}'",
+            vp.nonce
+        )));
+    }
+    if vp.aud != expected_aud {
+        return Err(VcError::ChallengeMismatch(format!(
+            "aud mismatch: expected '{expected_aud}', got '{}'",
+            vp.aud
+        )));
+    }
+    if vp.verifiable_credential.len() != 2 {
+        return Err(VcError::InvalidSchema(
+            "VP must carry exactly [DelegationVc, BatchManifestVc]".to_string(),
+        ));
+    }
+
+    // 2. Verify DelegationVc signed by trusted Root Anchor.
+    let root_did = ed25519_pk_to_did_key(trusted_root_pk);
+    let (del_vc, del_kid): (DelegationVcPayload, String) =
+        verify_vcdm_cose(&vp.verifiable_credential[0], VC_COSE_CONTENT_TYPE, trusted_root_pk)?;
+    if del_vc.issuer != root_did || del_kid != del_vc.issuer {
+        return Err(VcError::BrokenKeyChain(
+            "DelegationVc issuer does not match trusted Root Anchor".to_string(),
+        ));
+    }
+    if !del_vc.context.iter().any(|c| c == VCDM2_CONTEXT)
+        || !del_vc.kinds.iter().any(|k| k == VC_TYPE_BASE)
+        || !del_vc.kinds.iter().any(|k| k == VC_TYPE_DELEGATION)
+    {
+        return Err(VcError::InvalidSchema(
+            "DelegationVc missing required TornNoteDelegationCredential types".to_string(),
+        ));
+    }
+    check_validity_window(del_vc.valid_from, del_vc.valid_until, now_ms)?;
+
+    // 3. Verify BatchManifestVc signed by chained delegate_pk from DelegationVc.
+    let delegate_pk = del_vc.credential_subject.delegate_pk;
+    let (batch_vc, batch_kid): (BatchManifestVcPayload, String) =
+        verify_vcdm_cose(&vp.verifiable_credential[1], VC_COSE_CONTENT_TYPE, &delegate_pk)?;
+    let batch_issuer_pk = did_key_to_ed25519_pk(&batch_vc.issuer).map_err(|e| {
+        VcError::BrokenKeyChain(format!("BatchManifestVc issuer invalid did:key: {e}"))
+    })?;
+    if batch_issuer_pk != delegate_pk || batch_kid != batch_vc.issuer {
+        return Err(VcError::BrokenKeyChain(
+            "DelegationVc.credentialSubject.delegate_pk != BatchManifestVc.issuer".to_string(),
+        ));
+    }
+    if batch_vc.credential_subject.delegation_cert_id != del_vc.credential_subject.cert_id
+        || batch_vc.credential_subject.delegate_id != del_vc.credential_subject.delegate_id
+    {
+        return Err(VcError::BrokenKeyChain(
+            "BatchManifestVc delegation reference mismatch".to_string(),
+        ));
+    }
+    if !batch_vc.context.iter().any(|c| c == VCDM2_CONTEXT)
+        || !batch_vc.kinds.iter().any(|k| k == VC_TYPE_BASE)
+        || !batch_vc.kinds.iter().any(|k| k == VC_TYPE_BATCH_MANIFEST)
+    {
+        return Err(VcError::InvalidSchema(
+            "BatchManifestVc missing required TornNoteBatchManifestCredential types".to_string(),
+        ));
+    }
+    check_validity_window(batch_vc.valid_from, batch_vc.valid_until, now_ms)?;
+    if batch_vc.credential_subject.note_count == 0
+        || batch_vc.credential_subject.note_count > del_vc.credential_subject.max_note_count
+        || batch_vc.credential_subject.batch_seq >= del_vc.credential_subject.max_batches
+    {
+        return Err(VcError::InvalidSchema(
+            "BatchManifestVc exceeds DelegationVc bounds".to_string(),
+        ));
+    }
+
+    // 4. Verify RFC 9942 COSE receipts in both VCs & bind statement payloads to credentialSubjects.
+    let del_ev = find_receipt_evidence(&del_vc.evidence, trusted_log_origin)?;
+    verify_inclusion_receipt(
+        &del_ev.receipt_cbor,
+        &del_ev.statement_bytes,
+        trusted_log_origin,
+        trusted_log_pk,
+        witness_policy,
+        now_ms,
+    )?;
+    match TrustLogEvent::from_canonical_bytes(&del_ev.statement_bytes)? {
+        TrustLogEvent::Delegate(cert) => {
+            let subj = &del_vc.credential_subject;
+            if cert.delegate_id != subj.delegate_id
+                || cert.delegate_pk != subj.delegate_pk
+                || cert.max_note_count != subj.max_note_count
+                || cert.max_batches != subj.max_batches
+                || cert.asset_scope != subj.scope
+                || cert.revocation_epoch != subj.revocation_epoch
+            {
+                return Err(VcError::InvalidEvidence(
+                    "DelegationVc claims diverge from TransparencyLog statement".to_string(),
+                ));
+            }
+        }
+        _ => {
+            return Err(VcError::InvalidEvidence(
+                "DelegationVc evidence statement is not a Delegate event".to_string(),
+            ))
+        }
+    }
+
+    let batch_ev = find_receipt_evidence(&batch_vc.evidence, trusted_log_origin)?;
+    verify_inclusion_receipt(
+        &batch_ev.receipt_cbor,
+        &batch_ev.statement_bytes,
+        trusted_log_origin,
+        trusted_log_pk,
+        witness_policy,
+        now_ms,
+    )?;
+    match TrustLogEvent::from_canonical_bytes(&batch_ev.statement_bytes)? {
+        TrustLogEvent::Batch(manifest) => {
+            let subj = &batch_vc.credential_subject;
+            if manifest.delegate_id != subj.delegate_id
+                || manifest.batch_id != subj.batch_id
+                || manifest.batch_seq != subj.batch_seq
+                || manifest.note_count != subj.note_count
+                || manifest.merkle_root != subj.merkle_root
+            {
+                return Err(VcError::InvalidEvidence(
+                    "BatchManifestVc claims diverge from TransparencyLog statement".to_string(),
+                ));
+            }
+        }
+        _ => {
+            return Err(VcError::InvalidEvidence(
+                "BatchManifestVc evidence statement is not a Batch event".to_string(),
+            ))
+        }
+    }
+
+    // 5. Verify inner Torn Note inclusion path and batch_id against BatchManifestVc.
+    let inner = &vp.torn_note_authorization;
+    if inner.batch_id != batch_vc.credential_subject.batch_id {
+        return Err(VcError::InvalidInnerProof(format!(
+            "batch_id mismatch: inner '{}', manifest '{}'",
+            inner.batch_id, batch_vc.credential_subject.batch_id
+        )));
+    }
+    let spend_proof: CoreSpendProof = ciborium::de::from_reader(inner.spend_proof.as_slice())
+        .map_err(|e| VcError::InvalidInnerProof(format!("malformed spend_proof CBOR: {e}")))?;
+    let leaf_hash = hash_core_leaf(
+        &spend_proof.note_id,
+        &spend_proof.pub_a_spki,
+        &spend_proof.pub_b_spki,
+    );
+    if !verify_core_merkle_strict(
+        &leaf_hash,
+        &inner.merkle_proof,
+        &batch_vc.credential_subject.merkle_root,
+        batch_vc.credential_subject.note_count,
+        inner.note_index,
+    ) {
+        return Err(VcError::InvalidInnerProof(
+            "inner Torn Note Merkle inclusion path failed against BatchManifestVc.merkle_root"
+                .to_string(),
+        ));
+    }
+
+    // If factor A/B signatures are embedded in spend_proof, verify them over inner.tx_digest.
+    if let Some(a_sig) = &spend_proof.a_sig {
+        verify_ed25519_spki_or_raw_sig(&spend_proof.pub_a_spki, &inner.tx_digest, a_sig)?;
+    }
+    if let Some(b_sig) = &spend_proof.b_sig {
+        verify_ed25519_spki_or_raw_sig(&spend_proof.pub_b_spki, &inner.tx_digest, b_sig)?;
+    }
+
+    // 6. Commit nullifier atomically in NullifierRegistry.
+    let receipt = registry.commit(inner.nullifier, inner.tx_digest, &inner.batch_id)?;
+    let summary = VerifiedPresentationSummary {
+        holder: vp.holder,
+        root_issuer: del_vc.issuer,
+        delegate_issuer: batch_vc.issuer,
+        delegation_cert_id: del_vc.credential_subject.cert_id,
+        batch_id: inner.batch_id.clone(),
+        batch_seq: batch_vc.credential_subject.batch_seq,
+        note_count: batch_vc.credential_subject.note_count,
+        note_index: inner.note_index,
+        nullifier: inner.nullifier,
+        tx_digest: inner.tx_digest,
+        shard_id: receipt.shard_id,
+    };
+    Ok((receipt, summary))
+}

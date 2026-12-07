@@ -1,0 +1,528 @@
+use std::fs;
+use std::path::Path;
+
+use ciborium::value::Value;
+use ed25519_dalek::SigningKey;
+use serde::Deserialize;
+use torn_note_nullifier_registry::registry::NullifierRegistry;
+use torn_note_nullifier_registry::shard::RegistryError;
+use torn_note_trust_log::policy::{BatchManifest, DelegationCert, TrustLogEvent};
+use torn_note_trust_log::service::TrustLog;
+use torn_note_trust_log::witness::{Witness, WitnessPolicy};
+use torn_note_vc_envelope::cose_vcdm::{
+    issue_authorization_vp, issue_batch_manifest_vc, issue_delegation_vc, verify_and_spend_vp,
+    VcError,
+};
+use torn_note_vc_envelope::did::{did_key_to_ed25519_pk, ed25519_pk_to_did_key};
+use torn_note_vc_envelope::models::{
+    BatchManifestSubjectClaims, BatchManifestVcPayload, CoreSpendProof, DelegationSubjectClaims,
+    InnerTornNoteProof, TransparencyLogEvidence, EVIDENCE_TYPE_TRANSPARENCY_RECEIPT,
+};
+
+#[derive(Deserialize)]
+struct GoldenFile {
+    core: GoldenCore,
+    #[serde(rename = "zkReference")]
+    zk_reference: GoldenZk,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenCore {
+    note_count: u64,
+    selected_index: usize,
+    notes: Vec<GoldenCoreNote>,
+    root_hex: String,
+    proof_for_selected_index: Vec<GoldenProofStep>,
+    tx_digest_hex: String,
+    signatures: GoldenCoreSignatures,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenCoreNote {
+    note_id_hex: String,
+    a_spki_hex: String,
+    b_spki_hex: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenProofStep {
+    hash_hex: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenCoreSignatures {
+    master_hex: String,
+    a_hex: String,
+    b_hex: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenZk {
+    batch_id_utf8: String,
+    nullifier_hex: String,
+}
+
+fn key(seed: u8) -> SigningKey {
+    SigningKey::from_bytes(&[seed; 32])
+}
+
+fn decode_32(hex_str: &str) -> [u8; 32] {
+    let raw = hex::decode(hex_str).expect("valid hex");
+    <[u8; 32]>::try_from(raw.as_slice()).expect("32 bytes")
+}
+
+fn load_golden() -> GoldenFile {
+    let path = [
+        Path::new("../vectors/v1_golden.json"),
+        Path::new("../../vectors/v1_golden.json"),
+        Path::new("vectors/v1_golden.json"),
+    ]
+    .into_iter()
+    .find(|p| p.exists())
+    .expect("vectors/v1_golden.json not found");
+    let raw = fs::read_to_string(path).expect("read golden file");
+    serde_json::from_str(&raw).expect("parse golden file")
+}
+
+struct TestEnv {
+    origin: String,
+    root_sk: SigningKey,
+    log_pk: [u8; 32],
+    delegate_sk: SigningKey,
+    holder_sk: SigningKey,
+    witness_policy: WitnessPolicy,
+    registry: NullifierRegistry,
+    delegation_vc: Vec<u8>,
+    batch_vc: Vec<u8>,
+    inner_proof: InnerTornNoteProof,
+    now_ms: u64,
+}
+
+fn setup_env() -> TestEnv {
+    let golden = load_golden();
+    let origin = "torn-note.example/vc-e2e".to_string();
+    let root_sk = key(1);
+    let log_sk = key(2);
+    let log_pk = log_sk.verifying_key().to_bytes();
+    let delegate_sk = key(3);
+    let holder_sk = key(4);
+    let now_ms = 1_780_000_000_000u64;
+
+    let mut witnesses: Vec<Witness> = [10u8, 11, 12, 13]
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| {
+            let mut w = Witness::new(format!("w{i}"), key(s));
+            w.register_log(&origin, log_pk);
+            w
+        })
+        .collect();
+    let witness_policy = WitnessPolicy {
+        witnesses: witnesses.iter().map(Witness::info).collect(),
+        quorum_k: 3,
+        max_byzantine_f: 1,
+        max_checkpoint_age_ms: 60_000,
+    };
+    let mut log = TrustLog::new(
+        &origin,
+        log_sk,
+        root_sk.verifying_key().to_bytes(),
+        witness_policy.clone(),
+    )
+    .unwrap();
+    let mut wrefs: Vec<&mut Witness> = witnesses.iter_mut().collect();
+
+    let cert = DelegationCert::sign(
+        &root_sk,
+        "delegate-acme",
+        delegate_sk.verifying_key().to_bytes(),
+        10,
+        4,
+        "inr:payouts-v1",
+        now_ms + 3_600_000,
+        1,
+    );
+    let del_appended = log
+        .append_with_witnesses(TrustLogEvent::Delegate(cert.clone()), &mut wrefs, now_ms)
+        .unwrap();
+
+    let core_root = decode_32(&golden.core.root_hex);
+    let batch_id = golden.zk_reference.batch_id_utf8.clone();
+    let batch = BatchManifest::sign(
+        &delegate_sk,
+        "delegate-acme",
+        &batch_id,
+        0,
+        golden.core.note_count,
+        core_root,
+    );
+    let batch_appended = log
+        .append_with_witnesses(TrustLogEvent::Batch(batch.clone()), &mut wrefs, now_ms + 10)
+        .unwrap();
+
+    // Refresh DelegationVc's receipt against latest checkpoint so witnesses & checkpoint stay aligned.
+    let del_receipt = log.receipt_for_index(del_appended.leaf_index).unwrap();
+
+    let delegation_vc = issue_delegation_vc(
+        &root_sk,
+        now_ms,
+        now_ms + 3_600_000,
+        DelegationSubjectClaims {
+            cert_id: "cert-acme-001".to_string(),
+            delegate_id: cert.delegate_id,
+            delegate_pk: cert.delegate_pk,
+            max_note_count: cert.max_note_count,
+            max_batches: cert.max_batches,
+            scope: cert.asset_scope,
+            revocation_epoch: cert.revocation_epoch,
+        },
+        vec![TransparencyLogEvidence {
+            kind: EVIDENCE_TYPE_TRANSPARENCY_RECEIPT.to_string(),
+            origin: origin.clone(),
+            receipt_cbor: del_receipt,
+            statement_bytes: del_appended.statement_bytes,
+        }],
+    )
+    .unwrap();
+
+    let batch_vc = issue_batch_manifest_vc(
+        &delegate_sk,
+        now_ms,
+        now_ms + 3_600_000,
+        BatchManifestSubjectClaims {
+            batch_id: batch.batch_id.clone(),
+            batch_seq: batch.batch_seq,
+            merkle_root: batch.merkle_root,
+            note_count: batch.note_count,
+            delegation_cert_id: "cert-acme-001".to_string(),
+            delegate_id: batch.delegate_id,
+        },
+        vec![TransparencyLogEvidence {
+            kind: EVIDENCE_TYPE_TRANSPARENCY_RECEIPT.to_string(),
+            origin: origin.clone(),
+            receipt_cbor: batch_appended.receipt_cbor,
+            statement_bytes: batch_appended.statement_bytes,
+        }],
+    )
+    .unwrap();
+
+    let sel = &golden.core.notes[golden.core.selected_index];
+    let spend_proof_struct = CoreSpendProof {
+        note_id: hex::decode(&sel.note_id_hex).unwrap(),
+        pub_a_spki: hex::decode(&sel.a_spki_hex).unwrap(),
+        pub_b_spki: hex::decode(&sel.b_spki_hex).unwrap(),
+        master_sig: Some(hex::decode(&golden.core.signatures.master_hex).unwrap()),
+        a_sig: Some(hex::decode(&golden.core.signatures.a_hex).unwrap()),
+        b_sig: Some(hex::decode(&golden.core.signatures.b_hex).unwrap()),
+    };
+    let mut spend_proof = Vec::new();
+    ciborium::ser::into_writer(&spend_proof_struct, &mut spend_proof).unwrap();
+
+    let merkle_proof = golden
+        .core
+        .proof_for_selected_index
+        .iter()
+        .map(|s| decode_32(&s.hash_hex))
+        .collect();
+    let inner_proof = InnerTornNoteProof {
+        tx_digest: decode_32(&golden.core.tx_digest_hex),
+        batch_id,
+        note_index: golden.core.selected_index,
+        merkle_proof,
+        nullifier: decode_32(&golden.zk_reference.nullifier_hex),
+        spend_proof,
+    };
+
+    let registry = NullifierRegistry::new(
+        "vc-e2e-registry",
+        (0..4u8).map(|i| key(80 + i)).collect(),
+    )
+    .unwrap();
+
+    TestEnv {
+        origin,
+        root_sk,
+        log_pk,
+        delegate_sk,
+        holder_sk,
+        witness_policy,
+        registry,
+        delegation_vc,
+        batch_vc,
+        inner_proof,
+        now_ms: now_ms + 20,
+    }
+}
+
+#[test]
+fn did_key_round_trips_ed25519() {
+    let pk = key(9).verifying_key().to_bytes();
+    let did = ed25519_pk_to_did_key(&pk);
+    assert!(did.starts_with("did:key:z6Mk"));
+    assert_eq!(did_key_to_ed25519_pk(&did).unwrap(), pk);
+}
+
+#[test]
+fn valid_openid4vp_presentation_verifies_and_spends_nullifier() {
+    let mut env = setup_env();
+    let vp = issue_authorization_vp(
+        &env.holder_sk,
+        "nonce-oid4vp-9981",
+        "https://verifier.merchant.example",
+        env.delegation_vc.clone(),
+        env.batch_vc.clone(),
+        env.inner_proof.clone(),
+    )
+    .unwrap();
+
+    let (spend_receipt, summary) = verify_and_spend_vp(
+        &vp,
+        "nonce-oid4vp-9981",
+        "https://verifier.merchant.example",
+        &env.root_sk.verifying_key().to_bytes(),
+        &env.log_pk,
+        &env.origin,
+        &env.witness_policy,
+        &mut env.registry,
+        env.now_ms,
+    )
+    .unwrap();
+
+    spend_receipt.verify().unwrap();
+    assert_eq!(summary.batch_id, env.inner_proof.batch_id);
+    assert_eq!(summary.note_index, 2);
+    assert_eq!(summary.nullifier, env.inner_proof.nullifier);
+    assert_eq!(env.registry.commit_count(&env.inner_proof.nullifier), 1);
+}
+
+#[test]
+fn wrong_nonce_or_aud_replay_is_rejected() {
+    let mut env = setup_env();
+    let vp = issue_authorization_vp(
+        &env.holder_sk,
+        "nonce-good",
+        "https://verifier-a.example",
+        env.delegation_vc.clone(),
+        env.batch_vc.clone(),
+        env.inner_proof.clone(),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        verify_and_spend_vp(
+            &vp,
+            "nonce-wrong",
+            "https://verifier-a.example",
+            &env.root_sk.verifying_key().to_bytes(),
+            &env.log_pk,
+            &env.origin,
+            &env.witness_policy,
+            &mut env.registry,
+            env.now_ms,
+        ),
+        Err(VcError::ChallengeMismatch(_))
+    ));
+    assert!(matches!(
+        verify_and_spend_vp(
+            &vp,
+            "nonce-good",
+            "https://verifier-b.example",
+            &env.root_sk.verifying_key().to_bytes(),
+            &env.log_pk,
+            &env.origin,
+            &env.witness_policy,
+            &mut env.registry,
+            env.now_ms,
+        ),
+        Err(VcError::ChallengeMismatch(_))
+    ));
+    assert_eq!(env.registry.commit_count(&env.inner_proof.nullifier), 0);
+}
+
+#[test]
+fn broken_issuer_to_delegate_key_chain_is_rejected() {
+    let mut env = setup_env();
+    let rogue_delegate_sk = key(99);
+
+    // Extract original BatchManifestVc payload/claims & re-sign with rogue delegate key.
+    let orig_cose: Value = ciborium::de::from_reader(env.batch_vc.as_slice()).unwrap();
+    let payload_bytes = match orig_cose {
+        Value::Tag(18, inner) => match *inner {
+            Value::Array(arr) => match &arr[2] {
+                Value::Bytes(b) => b.clone(),
+                _ => panic!("expected payload bytes"),
+            },
+            _ => panic!("expected array"),
+        },
+        _ => panic!("expected COSE_Sign1"),
+    };
+    let batch_payload: BatchManifestVcPayload =
+        ciborium::de::from_reader(payload_bytes.as_slice()).unwrap();
+
+    let forged_batch_vc = issue_batch_manifest_vc(
+        &rogue_delegate_sk,
+        batch_payload.valid_from,
+        batch_payload.valid_until,
+        batch_payload.credential_subject,
+        batch_payload.evidence,
+    )
+    .unwrap();
+
+    let vp = issue_authorization_vp(
+        &env.holder_sk,
+        "nonce-chain",
+        "https://verifier.example",
+        env.delegation_vc.clone(),
+        forged_batch_vc,
+        env.inner_proof.clone(),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        verify_and_spend_vp(
+            &vp,
+            "nonce-chain",
+            "https://verifier.example",
+            &env.root_sk.verifying_key().to_bytes(),
+            &env.log_pk,
+            &env.origin,
+            &env.witness_policy,
+            &mut env.registry,
+            env.now_ms,
+        ),
+        Err(VcError::InvalidSignature(_)) | Err(VcError::BrokenKeyChain(_))
+    ));
+    assert_eq!(env.registry.commit_count(&env.inner_proof.nullifier), 0);
+}
+
+#[test]
+fn tampered_evidence_receipt_is_rejected() {
+    let mut env = setup_env();
+
+    let orig_cose: Value = ciborium::de::from_reader(env.batch_vc.as_slice()).unwrap();
+    let payload_bytes = match orig_cose {
+        Value::Tag(18, inner) => match *inner {
+            Value::Array(arr) => match &arr[2] {
+                Value::Bytes(b) => b.clone(),
+                _ => panic!("expected payload bytes"),
+            },
+            _ => panic!("expected array"),
+        },
+        _ => panic!("expected COSE_Sign1"),
+    };
+    let mut batch_payload: BatchManifestVcPayload =
+        ciborium::de::from_reader(payload_bytes.as_slice()).unwrap();
+    let last_idx = batch_payload.evidence[0].receipt_cbor.len() - 1;
+    batch_payload.evidence[0].receipt_cbor[last_idx] ^= 0xff;
+
+    let tampered_batch_vc = issue_batch_manifest_vc(
+        &env.delegate_sk,
+        batch_payload.valid_from,
+        batch_payload.valid_until,
+        batch_payload.credential_subject,
+        batch_payload.evidence,
+    )
+    .unwrap();
+
+    let vp = issue_authorization_vp(
+        &env.holder_sk,
+        "nonce-ev",
+        "https://verifier.example",
+        env.delegation_vc.clone(),
+        tampered_batch_vc,
+        env.inner_proof.clone(),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        verify_and_spend_vp(
+            &vp,
+            "nonce-ev",
+            "https://verifier.example",
+            &env.root_sk.verifying_key().to_bytes(),
+            &env.log_pk,
+            &env.origin,
+            &env.witness_policy,
+            &mut env.registry,
+            env.now_ms,
+        ),
+        Err(VcError::TrustLogReceipt(_))
+    ));
+    assert_eq!(env.registry.commit_count(&env.inner_proof.nullifier), 0);
+}
+
+#[test]
+fn double_spend_through_vp_returns_double_spend_conflict() {
+    let mut env = setup_env();
+
+    let vp1 = issue_authorization_vp(
+        &env.holder_sk,
+        "nonce-1",
+        "https://verifier.example",
+        env.delegation_vc.clone(),
+        env.batch_vc.clone(),
+        env.inner_proof.clone(),
+    )
+    .unwrap();
+
+    verify_and_spend_vp(
+        &vp1,
+        "nonce-1",
+        "https://verifier.example",
+        &env.root_sk.verifying_key().to_bytes(),
+        &env.log_pk,
+        &env.origin,
+        &env.witness_policy,
+        &mut env.registry,
+        env.now_ms,
+    )
+    .unwrap();
+
+    // Second VP presents a different tx_digest for the same nullifier (same preimage without signatures).
+    let sel_proof: CoreSpendProof =
+        ciborium::de::from_reader(env.inner_proof.spend_proof.as_slice()).unwrap();
+    let unsigned_spend = CoreSpendProof {
+        note_id: sel_proof.note_id,
+        pub_a_spki: sel_proof.pub_a_spki,
+        pub_b_spki: sel_proof.pub_b_spki,
+        master_sig: None,
+        a_sig: None,
+        b_sig: None,
+    };
+    let mut unsigned_bytes = Vec::new();
+    ciborium::ser::into_writer(&unsigned_spend, &mut unsigned_bytes).unwrap();
+
+    let mut second_inner = env.inner_proof.clone();
+    second_inner.tx_digest[0] ^= 0x01;
+    second_inner.spend_proof = unsigned_bytes;
+
+    let vp2 = issue_authorization_vp(
+        &env.holder_sk,
+        "nonce-2",
+        "https://verifier.example",
+        env.delegation_vc.clone(),
+        env.batch_vc.clone(),
+        second_inner,
+    )
+    .unwrap();
+
+    assert!(matches!(
+        verify_and_spend_vp(
+            &vp2,
+            "nonce-2",
+            "https://verifier.example",
+            &env.root_sk.verifying_key().to_bytes(),
+            &env.log_pk,
+            &env.origin,
+            &env.witness_policy,
+            &mut env.registry,
+            env.now_ms,
+        ),
+        Err(VcError::Registry(RegistryError::DoubleSpendConflict { .. }))
+    ));
+}

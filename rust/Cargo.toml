@@ -3,4 +3,5 @@ resolver = "2"
 members = [
   "trust-log",
   "nullifier-registry",
+  "vc-envelope",
 ]
