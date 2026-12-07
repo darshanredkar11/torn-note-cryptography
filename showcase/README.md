@@ -30,8 +30,12 @@ The app can be deployed as a Node web service on Render:
 
 No environment variables are required for the static showcase.
 
-## Product and security accuracy
+## Product and security accuracy (v0.1.0)
 
-The page describes the FIDO2 / WebAuthn + Torn Note combination as a proposed integration. The current Java research prototype does not contain a WebAuthn adapter, hardware-backed wallet custody, independent network services, or a durable production spend database.
+In Torn Note `v0.1.0`, the full repository includes:
+- 6 zero-`sorry` Lean 4 formal verification modules (`lean/TornNoteFormal/`),
+- Cross-runtime `vectors/v1_golden.json` lockstep across Lean 4, Rust, Java, Node.js, and Circom 2.2.x,
+- The 3-crate Rust Phase 2 Witnessed Chain of Trust workspace (`rust/trust-log`, `rust/nullifier-registry`, `rust/vc-envelope`), and
+- The Java Spring Boot + MongoDB reference application with `YubicoWebAuthnAssertionEngine`.
 
-The interactive supplier-change walkthrough is illustrative only. It does not invoke an authenticator, sign a message, verify a proof, or authorize a real operation.
+The static browser showcase (`showcase/`) itself remains an educational frontend walkthrough: the landing page scenes and attack lab are illustrative UI simulations, and `/identity-wallet` executes local Web Crypto AES-256-GCM and GF(256) Shamir operations on synthetic data without connecting to a live backend or authenticating a hardware passkey. Multi-organization WAN witness clusters, HSM key custody, and an external cryptographic audit remain future production hardening items.

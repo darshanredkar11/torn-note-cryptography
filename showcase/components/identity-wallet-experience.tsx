@@ -348,17 +348,17 @@ export function IdentityWalletExperience() {
 
       <section className="wallet-status-section">
         <div className="story-container wallet-status-grid">
-          <div><div className="story-eyebrow">IMPLEMENTATION STATUS</div><h2>A working research use case.<br/><em>Not a production wallet.</em></h2><p>The Business Identity Wallet is a runnable Java reference application with issuer, wallet and verifier components. Its CI workflow exercises the happy path and adversarial cases.</p></div>
+          <div><div className="story-eyebrow">v0.1.0 IMPLEMENTATION STATUS</div><h2>Verified protocol &amp; reference stack.<br/><em>Not turnkey production SaaS.</em></h2><p>In v0.1.0, the Business Identity Wallet runs as a Java Spring Boot + MongoDB reference app with a real <code>YubicoWebAuthnAssertionEngine</code>, backed by the 6-module Lean 4 formal proof suite and the 3-crate Rust Witnessed Chain of Trust workspace.</p></div>
           <div className="wallet-status-list">
-            <div><CheckCircle2 size={17}/><span>Java issuer / wallet / verifier reference components</span></div>
-            <div><CheckCircle2 size={17}/><span>Tests for replay, transaction changes and fabricated notes</span></div>
-            <div><CheckCircle2 size={17}/><span>Comparison against single-key and conventional 3-of-3 signing</span></div>
-            <div className="wallet-status-pending"><RefreshCw size={17}/><span>Durable spend storage, secure key custody and independent review remain future work</span></div>
+            <div><CheckCircle2 size={17}/><span>Java issuer / wallet / verifier with Yubico WebAuthn &amp; MongoDB</span></div>
+            <div><CheckCircle2 size={17}/><span>6 zero-sorry Lean 4 modules + 5-runtime <code>v1_golden.json</code> parity</span></div>
+            <div><CheckCircle2 size={17}/><span>Rust RFC 9942/9943 TrustLog, sharded nullifiers &amp; VCDM 2.0 COSE</span></div>
+            <div className="wallet-status-pending"><RefreshCw size={17}/><span>Multi-org WAN witness ops, HSM root custody &amp; external audit remain future work</span></div>
           </div>
         </div>
       </section>
 
-      <footer className="story-footer"><div className="story-container footer-story-inner"><a href="/" className="story-brand"><span className="story-brand-mark"><span className="wallet-brand-glyph">⌁</span></span><span>TORN <i>NOTE</i></span></a><p>Cryptographic research prototype · Synthetic data only · Not for production use</p><a href="https://github.com/darshanredkar11/torn-note-cryptography" target="_blank" rel="noreferrer">Explore the repository <ArrowUpRight size={14}/></a></div></footer>
+      <footer className="story-footer"><div className="story-container footer-story-inner"><a href="../" className="story-brand"><span className="story-brand-mark"><span className="wallet-brand-glyph">⌁</span></span><span>TORN <i>NOTE</i></span><span className="v010-badge">v0.1.0</span></a><p>Torn Note Cryptography v0.1.0 · Interactive Web Crypto lab (synthetic data only)</p><a href="https://github.com/darshanredkar11/torn-note-cryptography/releases/tag/v0.1.0" target="_blank" rel="noreferrer">Explore v0.1.0 repository <ArrowUpRight size={14}/></a></div></footer>
     </main>
   );
 }

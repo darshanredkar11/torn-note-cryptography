@@ -20,9 +20,10 @@ const stages = [
 ];
 
 const attacks = [
-  { id: "replay", title: "Replay an old approval", attempt: "Someone copies a previously accepted note and submits it again.", result: "Already spent", detail: "The verifier checks the note's spent state. A second use is rejected when consumption is enforced atomically.", icon: RefreshCw },
-  { id: "change", title: "Change the bank account", attempt: "A valid approval was for account ending 4821. An attacker swaps in account 9137.", result: "Transaction mismatch", detail: "The authorization proofs must refer to the same canonical transaction. Changing the destination changes what was approved.", icon: Wallet },
-  { id: "forge", title: "Invent a fake note", attempt: "An attacker creates a note-shaped object that was never issued.", result: "No issuer proof", detail: "The verifier checks the note against the issuer's signed inventory commitment and its inclusion proof.", icon: ShieldX },
+  { id: "replay", title: "Replay an old approval", attempt: "Someone copies a previously accepted note and submits it again.", result: "Already spent (409 Conflict)", detail: "The deterministic sharded nullifier registry maps eta = H(sk_leaf || batch_id || tx_digest) onto a persistent shard and enforces commitCount <= 1, rejecting any duplicate spend.", icon: RefreshCw },
+  { id: "change", title: "Change the bank account", attempt: "A valid approval was for account ending 4821. An attacker swaps in account 9137.", result: "Transaction mismatch", detail: "Master and leaf proofs—along with batch_id and WebAuthn clientDataJSON—must bind to the exact same canonical transaction digest D_tx.", icon: Wallet },
+  { id: "forge", title: "Invent a fake note", attempt: "An attacker creates a note-shaped object that was never issued.", result: "No issuer proof", detail: "Verifiers check the RFC 9942 witnessed transparency receipt, root-anchored DelegationVc, BatchManifestVc, and the EMPTY_LEAF-padded SHA-256 Merkle inclusion proof.", icon: ShieldX },
+  { id: "split", title: "Split-view log or over-quota issuer", attempt: "A compromised delegate mints beyond max_batches/max_note_count or serves a forked log.", result: "Quorum & quota rejected", detail: "RFC 9943 witnessed checkpoints require strict quorum (2k > n + f) across independent witnesses, while delegation policy enforces max_note_count and max_batches invariants.", icon: ShieldX },
 ];
 
 function NoteGlyph({ small = false }: { small?: boolean }) {
@@ -83,19 +84,19 @@ export function StoryExperience() {
   return (
     <main className="story-site">
       <header className="story-header">
-        <a href="#" className="story-brand"><span className="story-brand-mark"><NoteGlyph small /></span><span>TORN <i>NOTE</i></span></a>
-        <nav><a href="#how">How it works</a><a href="/identity-wallet">Identity Wallet</a><a href="#protection">What it protects</a><a href="#research">Research</a></nav>
-        <a className="story-github" href="https://github.com/darshanredkar11/torn-note-cryptography" target="_blank" rel="noreferrer">View research <ArrowUpRight size={14}/></a>
+        <a href="#" className="story-brand"><span className="story-brand-mark"><NoteGlyph small /></span><span>TORN <i>NOTE</i></span><span className="v010-badge">v0.1.0</span></a>
+        <nav><a href="#how">How it works</a><a href="identity-wallet/">Identity Wallet</a><a href="#trust-chain">Chain of Trust</a><a href="#protection">What it protects</a><a href="#research">Research</a></nav>
+        <a className="story-github" href="https://github.com/darshanredkar11/torn-note-cryptography/releases/tag/v0.1.0" target="_blank" rel="noreferrer">Release v0.1.0 <ArrowUpRight size={14}/></a>
       </header>
 
       <section className="story-hero">
         <div className="story-hero-grid" />
         <div className="story-container story-hero-inner">
           <motion.div className="story-hero-copy" initial="hidden" animate="visible" variants={rise}>
-            <div className="story-eyebrow"><span className="pulse-dot" /> A NEW WAY TO THINK ABOUT AUTHORIZATION</div>
+            <div className="story-eyebrow"><span className="pulse-dot" /> v0.1.0 RELEASE · FORMALLY VERIFIED IN LEAN 4 · 5-RUNTIME LOCKSTEP</div>
             <h1>Not just <em>who</em> you are.<br/>But <span>what you're allowed to do.</span></h1>
-            <p>Logging in proves your identity. But should a login alone be enough to change a supplier's bank account, move money, or grant someone administrator access?</p>
-            <p className="story-hero-answer">Torn Note explores a better way to authorize high-impact actions: with a specific, verifiable capability that can be used only once.</p>
+            <p>Logging in proves your identity. But should a login alone be enough to change a supplier's bank account, authorize an AI agent payout, or grant administrator access?</p>
+            <p className="story-hero-answer">Torn Note v0.1.0 delivers single-use, split-custody transaction authorization—verified across 6 Lean 4 proof modules, RFC 9942/9943 witnessed transparency logs, W3C VCDM 2.0 COSE envelopes, and Groth16 zero-knowledge proofs pinned to <code>vectors/v1_golden.json</code>.</p>
             <a className="story-primary-link" href="#problem">See why it matters <ArrowDown size={16}/></a>
           </motion.div>
           <HeroAnimation />
@@ -164,7 +165,7 @@ export function StoryExperience() {
           </div>
           <div className="attack-lab">
             <div className="attack-options">
-              {attacks.map((item) => <button key={item.id} onClick={() => setAttack(item.id)} className={attack === item.id ? "attack-option selected" : "attack-option"}><span>{item.id === "replay" ? "01" : item.id === "change" ? "02" : "03"}</span>{item.title}<ArrowRight size={15}/></button>)}
+              {attacks.map((item) => <button key={item.id} onClick={() => setAttack(item.id)} className={attack === item.id ? "attack-option selected" : "attack-option"}><span>{item.id === "replay" ? "01" : item.id === "change" ? "02" : item.id === "forge" ? "03" : "04"}</span>{item.title}<ArrowRight size={15}/></button>)}
             </div>
             <div className="attack-result" aria-live="polite">
               <AnimatePresence mode="wait">
@@ -211,31 +212,78 @@ export function StoryExperience() {
         </div>
       </section>
 
+      <section className="story-trust-chain" id="trust-chain">
+        <div className="story-container">
+          <div className="story-section-heading">
+            <div className="story-eyebrow">PHASE 2 · WITNESSED CHAIN OF TRUST</div>
+            <h2>Blockchain-grade anti-equivocation <span>without a blockchain.</span></h2>
+            <p>v0.1.0 pairs offline-verifiable split-custody notes with a 3-crate Rust transparency and nullifier stack anchored by C2SP <code>tlog-tiles</code>, RFC 9942 COSE receipts, and strict Byzantine witness quorums (<code>2k &gt; n + f</code>).</p>
+          </div>
+          <div className="benefit-grid">
+            <article><span>01 · TRUST LOG</span><h3>RFC 9942 / 9943 C2SP Tiles</h3><p>Append-only Merkle log emitting COSE_Sign1 inclusion receipts and co-signed checkpoints across a 2k &gt; n + f witness quorum—zero consensus tax or gas fees.</p></article>
+            <article><span>02 · DELEGATION &amp; QUOTAS</span><h3>Bound Batch Manifests</h3><p>Root-anchored <code>DelegationVc</code> bounds each issuer by <code>max_note_count</code>, <code>max_batches</code>, scope, and revocation epoch before any note is minted.</p></article>
+            <article><span>03 · W3C VCDM 2.0</span><h3>Compact COSE Envelopes</h3><p>Interoperable <code>application/vc+cose</code> and OpenID4VP <code>application/vp+cose</code> presentations carry dual Ed25519 proofs, Merkle path, and transparency receipts.</p></article>
+            <article><span>04 · SHARDED MESH</span><h3>Atomic Nullifier Consumption</h3><p>Deterministic <code>u32</code> shard routing persists <code>eta</code> atomically: unseen spends issue a signed <code>SpendReceipt</code>, retries are idempotent, conflicts return <code>409</code>.</p></article>
+          </div>
+          <div className="usecase-band">
+            <div className="usecase-band-head">
+              <h3>High-Stakes Applications Without Consensus Overhead</h3>
+              <span>ZERO-UTILITY COMPROMISE IN PRACTICE</span>
+            </div>
+            <div className="benefit-grid">
+              <article><span>USE CASE A</span><h3>AI Agentic Treasury Guardrails</h3><p>Pre-issue bounded single-use leaves inside an autonomous payout agent's hot memory; stealing the agent yields zero spend capability without co-custody.</p></article>
+              <article><span>USE CASE B</span><h3>Vendor &amp; Bank-Rail Controls</h3><p>Pair WebAuthn WYSIWYS approval with a Torn Note spend to stop supplier-account takeover, inbox compromise, and replay fraud.</p></article>
+              <article><span>USE CASE C</span><h3>Interbank &amp; Offline Settlement</h3><p>Verify offline Merkle and COSE receipts at edge endpoints while synchronizing deterministic nullifier shards on commit.</p></article>
+              <article><span>USE CASE D</span><h3>Privacy-Preserving ZK Spends</h3><p>Prove Merkle membership and leaf ownership via Circom Groth16 without revealing which issued leaf authorized the transaction.</p></article>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section className="story-research" id="research">
         <div className="story-container research-grid">
-          <div><div className="story-eyebrow">FOR THE CURIOUS</div><h2>There's serious cryptography underneath the simple story.</h2><p>The current Java research prototype uses established primitives rather than claiming a new signature algorithm.</p><a className="story-primary-link" href="https://github.com/darshanredkar11/torn-note-cryptography" target="_blank" rel="noreferrer">Explore the code <ArrowUpRight size={16}/></a></div>
+          <div>
+            <div className="story-eyebrow">v0.1.0 FORMAL VERIFICATION &amp; DOCS</div>
+            <h2>Machine-checked math. Five runtimes in strict lockstep.</h2>
+            <p>All six Lean 4 formal modules compile with zero <code>sorry</code> placeholders—catching five real protocol flaws (including the <code>2k &gt; n + f</code> witness quorum bound and delegation quota loopholes)—and pin Lean 4, Rust, Java, Node.js, and Circom 2.2.x to <code>vectors/v1_golden.json</code>.</p>
+            <div className="lean-meta-strip">
+              <span>Merkle.lean</span>
+              <span>Authorization.lean</span>
+              <span>SpendStateMachine.lean</span>
+              <span>ZKRelation.lean</span>
+              <span>ShamirGF256.lean</span>
+              <span>TrustLog.lean</span>
+            </div>
+            <div className="doc-pills">
+              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/v0.1.0/docs/RESEARCH_WHITEPAPER.md" target="_blank" rel="noreferrer">Research Whitepaper <ArrowUpRight size={13}/></a>
+              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/v0.1.0/docs/MATHEMATICAL_OPERABILITY_REFERENCE.md" target="_blank" rel="noreferrer">12-Chapter Math Spec <ArrowUpRight size={13}/></a>
+              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/v0.1.0/docs/BUSINESS_ARCHITECTURE_AND_USE_CASES.md" target="_blank" rel="noreferrer">Business Architecture <ArrowUpRight size={13}/></a>
+              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/v0.1.0/CHANGELOG.md" target="_blank" rel="noreferrer">v0.1.0 Changelog <ArrowUpRight size={13}/></a>
+              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/v0.1.0/rust/README.md" target="_blank" rel="noreferrer">Rust Workspace <ArrowUpRight size={13}/></a>
+            </div>
+          </div>
           <div className="research-facts">
-            <div><span>01</span><strong>Ed25519 signatures</strong><small>Independent note-specific signing factors.</small></div>
-            <div><span>02</span><strong>SHA-256 Merkle commitment</strong><small>Proof that a note belongs to the committed inventory.</small></div>
-            <div><span>03</span><strong>Issuer trust and manifest</strong><small>Signed inventory provenance checked by the verifier.</small></div>
-            <div><span>04</span><strong>Spent-note state</strong><small>Replay control demonstrated with an in-memory store.</small></div>
+            <div><span>01</span><strong>Lean 4 Proof Suite (6 Modules, Zero <code>sorry</code>)</strong><small>Proves Merkle depth/uniqueness, strict dual-key + epoch non-interference, shard atomic at-most-once spend, ZK domain binding, GF(256) Shamir secret secrecy, and <code>2k &gt; n + f</code> split-view exclusion.</small></div>
+            <div><span>02</span><strong>Track 1 Cross-Runtime Lockstep</strong><small>Fixed <code>EMPTY_LEAF</code> padding, domain prefixes <code>0x00..0x02</code>, zero-scalar ZK guards, and <code>batch_id</code> binding shared identically across Lean 4, Rust, Java, Node.js, and Circom.</small></div>
+            <div><span>03</span><strong>Rust Phase 2 Workspace (3 Crates)</strong><small><code>torn-note-trust-log</code>, <code>torn-note-nullifier-registry</code>, and <code>torn-note-vc-envelope</code> implementing RFC 9942/9943 COSE receipts, sharded nullifiers, and W3C VCDM 2.0 envelopes with revocation enforcement.</small></div>
+            <div><span>04</span><strong>Java, Node.js &amp; Circom 2.2.x Toolchains</strong><small>Java Spring Boot + <code>YubicoWebAuthnAssertionEngine</code> + MongoDB identity wallet, Node.js WebCrypto/Shamir reference &amp; benchmarks, and Groth16 Circom R1CS verified with <code>--sanity_check 2</code>.</small></div>
           </div>
         </div>
       </section>
 
       <section className="story-status">
         <div className="story-container">
-          <div className="story-eyebrow">HONEST ABOUT THE STAGE</div>
-          <h2>A research prototype, <span>not a finished security product.</span></h2>
+          <div className="story-eyebrow">HONEST ABOUT v0.1.0</div>
+          <h2>Verified protocol &amp; reference stack, <span>not a turnkey SaaS product.</span></h2>
           <div className="status-columns">
-            <div><div className="status-column-label done"><Check size={15}/> IMPLEMENTED IN THE JAVA PROTOTYPE</div><ul><li>Issuer-created finite inventory and signed Merkle-root manifest</li><li>Two independent note signing factors</li><li>Issuer trust, note membership and transaction-signature checks</li><li>Replay and concurrent-consumption tests</li></ul></div>
-            <div><div className="status-column-label planned">NEXT ENGINEERING WORK</div><ul><li>Real FIDO2 / WebAuthn validation adapter</li><li>Durable, atomic spent-note database</li><li>Independent issuer, wallet and verifier deployments</li><li>Secure factor custody, recovery and external security review</li></ul></div>
+            <div><div className="status-column-label done"><Check size={15}/> VERIFIED &amp; IMPLEMENTED IN v0.1.0</div><ul><li>6 zero-<code>sorry</code> Lean 4 formal modules with 5 machine-checked counterexamples</li><li>Cross-runtime <code>v1_golden.json</code> parity across Lean 4, Rust, Java, Node.js, and Circom 2.2.x</li><li>Rust 3-crate Witnessed Chain of Trust (C2SP <code>tlog-tiles</code>, RFC 9942/9943, VCDM 2.0 COSE, sharded nullifiers)</li><li>Java Spring Boot identity wallet (<code>YubicoWebAuthnAssertionEngine</code>), Node.js Shamir lab, and Next.js showcase</li></ul></div>
+            <div><div className="status-column-label planned">NEXT ENGINEERING WORK</div><ul><li>Multi-organization WAN witness &amp; sharded nullifier Raft cluster operations</li><li>Hardware-backed HSM/KMS root-anchor and guardian key custody</li><li>External cryptographic audit of Rust crates, Circom trusted setup, and Lean axioms</li><li>Hyperswitch 4-model planned payout latency &amp; chaos benchmark lab</li></ul></div>
           </div>
-          <p className="status-disclaimer">The animated scenes and attack lab are educational simulations. They do not execute real cryptography, authenticate a passkey or authorize a payment. The current prototype's spend store is in-memory and is not production-grade.</p>
+          <p className="status-disclaimer">The animated scenes and attack lab on this page are educational browser simulations; the Identity Wallet page executes local browser Web Crypto (AES-256-GCM &amp; GF(256) Shamir) on synthetic data only. For runnable tests and full specifications, inspect the verified Lean 4, Rust, Java, Node.js, and Circom suites in the v0.1.0 repository.</p>
         </div>
       </section>
 
-      <footer className="story-footer"><div className="story-container footer-story-inner"><a href="#" className="story-brand"><span className="story-brand-mark"><NoteGlyph small/></span><span>TORN <i>NOTE</i></span></a><p>Authorization should be as specific as the action it protects.</p><a href="https://github.com/darshanredkar11/torn-note-cryptography" target="_blank" rel="noreferrer">Open research repository <ArrowUpRight size={14}/></a></div></footer>
+      <footer className="story-footer"><div className="story-container footer-story-inner"><a href="#" className="story-brand"><span className="story-brand-mark"><NoteGlyph small/></span><span>TORN <i>NOTE</i></span></a><p>Torn Note Cryptography v0.1.0 · Authorization should be as specific as the action it protects.</p><a href="https://github.com/darshanredkar11/torn-note-cryptography/releases/tag/v0.1.0" target="_blank" rel="noreferrer">Open v0.1.0 release <ArrowUpRight size={14}/></a></div></footer>
     </main>
   );
 }

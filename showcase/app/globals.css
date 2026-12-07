@@ -510,3 +510,88 @@ button { font: inherit; }
   .wallet-lab { grid-template-columns: 1fr; }.wallet-lab-input,.wallet-lab-results,.wallet-recovery-card,.wallet-lab-feedback { padding: 18px; }.wallet-lab-feedback { grid-column: auto; }.wallet-recovery-card > p { min-height: 0; }.wallet-key-chain { font-size: 7px; }.wallet-status-grid { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .wallet-page *, .wallet-page *::before, .wallet-page *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
+
+/* --------------------------------------------------------------------------
+   v0.1.0 Release — Witnessed Chain of Trust, Lean 4 proofs & Doc links
+   -------------------------------------------------------------------------- */
+.v010-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border: 1px solid rgba(155, 241, 212, 0.34);
+  border-radius: 99px;
+  background: rgba(155, 241, 212, 0.09);
+  color: #9bf1d4;
+  font: 700 10px ui-monospace, monospace;
+  letter-spacing: 0.08em;
+  text-transform: none;
+}
+.story-trust-chain {
+  padding: 115px 0;
+  background: radial-gradient(ellipse at 20% 10%, rgba(44, 118, 108, 0.14), transparent 40%), #0a121a;
+  border-block: 1px solid rgba(178, 214, 207, 0.08);
+}
+.doc-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+}
+.doc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 13px;
+  border: 1px solid rgba(155, 241, 212, 0.24);
+  border-radius: 99px;
+  background: rgba(155, 241, 212, 0.05);
+  color: #c8f8e8;
+  font-size: 11px;
+  transition: transform 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+}
+.doc-pill:hover {
+  transform: translateY(-1px);
+  background: rgba(155, 241, 212, 0.12);
+  border-color: rgba(155, 241, 212, 0.45);
+}
+.usecase-band {
+  margin-top: 48px;
+  padding-top: 38px;
+  border-top: 1px solid var(--story-line);
+}
+.usecase-band-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 20px;
+  margin-bottom: 22px;
+}
+.usecase-band-head h3 {
+  margin: 0;
+  color: #e9f4f0;
+  font-size: 20px;
+  letter-spacing: -0.025em;
+}
+.usecase-band-head span {
+  color: #829b9b;
+  font: 10px ui-monospace, monospace;
+  letter-spacing: 0.12em;
+}
+.lean-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+.lean-meta-strip span {
+  padding: 6px 10px;
+  border: 1px solid rgba(178, 214, 207, 0.16);
+  border-radius: 8px;
+  background: rgba(16, 26, 36, 0.8);
+  color: #b7ded3;
+  font: 10px ui-monospace, monospace;
+}
+@media (max-width: 720px) {
+  .story-trust-chain { padding: 78px 0; }
+  .usecase-band-head { flex-direction: column; gap: 6px; }
+}

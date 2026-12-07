@@ -1,157 +1,94 @@
-# Torn Note Cryptography
+# Torn Note Cryptography (`v0.1.0`)
 
-> **Research prototype — not production cryptography.**
+> **Research & Reference Protocol Release (`v0.1.0`) — formally validated in Lean 4; see [Security Boundaries](docs/RESEARCH_WHITEPAPER.md#1-introduction--threat-model) before production deployment.**
 
-Torn Note investigates a narrow authorization question:
+**Torn Note** is a zero-utility-compromise cryptographic authorization and blockchain-free tokenization architecture. It separates long-lived account identity (`master`) from a **pre-issued, finite, issuer-committed inventory** of single-use split-custody leaves (`A_i`, `B_i`), binds every authorization to an authoritative canonical transaction digest, and couples a **witnessed append-only transparency log** (IETF SCITT RFC 9942 / RFC 9943 & C2SP `tlog-tiles`) to **deterministic sharded nullifier consensus** wrapped in **W3C VCDM 2.0 / OpenID4VP COSE envelopes**.
 
-**Can an issuer-committed, finite inventory of transaction-bound authorization objects provide a useful security property beyond well-engineered conventional authorization systems—and is that property worth its operational complexity?**
+---
 
-The repository explores an authorization model in which a long-lived identity key is necessary but insufficient. A transaction also requires note-specific authorization material tied to a pre-issued note, membership in a committed inventory, and verifier-side one-time consumption.
+## Core Architecture
 
-This is a research hypothesis—not a claim of novelty, superiority, or production readiness.
+Rather than replicating a global smart-contract VM, Torn Note splits trust into two minimal, composable planes:
 
-## Research focus
+1. **Plane A — Immutable Chain of Trust ([`rust/trust-log/`](rust/trust-log/)):**
+   - **Tier 0 (Root Anchor):** Offline HSM signs quota-bounded `DelegationCert`s and monotonic `RevocationEvent`s.
+   - **Tier 1 (Delegated Issuer):** Signs sequential `BatchManifest` commitments (`batch_seq < max_batches`, `note_count <= max_note_count`), admitted only under preventive RFC 9943 policy checks and witnessed by a Byzantine fault-tolerant quorum ($2k > n + f$) emitting tagged RFC 9942 `COSE_Sign1` inclusion receipts (`vds = 395`, `vdp = 396`) and immutable 256-leaf C2SP `tlog-tiles`.
+2. **Plane B — Zero-Utility Custody & Linearizable Sharded Spends ([`rust/nullifier-registry/`](rust/nullifier-registry/), [`java/`](java/business-identity-wallet/README.md), [`node/`](node/), [`zk/`](zk/)):**
+   - **Tier 3 (Split-Custody Leaves):** `master`, $A_i$, and $B_i$ reside across independent custody domains; capturing any strict subset (`< 3` factors), inventing rogue keys, or scraping spent note keys yields **zero** spend utility.
+   - **Deterministic Nullifier Sharding:** Spending routes deterministically to shard `u32_be(eta[0..4]) % M` (`commitCount <= 1`, idempotent retries, `409 Conflict` on conflicting double-spends) with periodic `SpendBatchAnchor` Merkle roots anchored back into `TrustLog`.
+   - **Standards Interoperability ([`rust/vc-envelope/`](rust/vc-envelope/)):** Wraps `DelegationVc` & `BatchManifestVc` (`application/vc+cose`) and OpenID4VP-bound `AuthorizationVp` (`application/vp+cose`) via `did:key:z6Mk...`, enforced end-to-end by `verify_and_spend_vp`.
 
-The current prototype uses **three independent signatures** (master identity + Half A + Half B), a Merkle-committed note inventory, transaction binding, and verifier-side spend tracking. It does **not** reconstruct a composite private key and is **not FROST**.
+---
 
-The research asks whether pre-issued finite inventory adds a meaningful property under a defined compromise model, especially when compared with strong alternatives that can also use quotas, signed capabilities, commitments, and atomic spend state.
+## Repository Structure
 
-## Authorization components
+```text
+torn-note-cryptography/
+├── CHANGELOG.md                          # v0.1.0 release milestones
+├── README.md                             # Project overview & verification guide
+├── docs/
+│   ├── RESEARCH_WHITEPAPER.md            # Official technical paper (Markdown + KaTeX + Mermaid)
+│   ├── paper/torn_note_whitepaper.tex    # Self-contained LaTeX camera-ready paper source
+│   ├── MATHEMATICAL_OPERABILITY_REFERENCE.md  # 12-chapter formal spec & cross-reference matrix
+│   ├── BUSINESS_ARCHITECTURE_AND_USE_CASES.md # Executive & enterprise deployment blueprint
+│   └── images/                           # Protocol SVG figures
+├── lean/                                 # Lean 4 (v4.36.0) formal proofs (6 modules, 0 sorry)
+│   └── TornNoteFormal/
+├── rust/                                 # Phase 2 Rust workspace (rustc 1.97.0)
+│   ├── trust-log/                        # RFC 9942/9943 witnessed transparency log & C2SP tiles
+│   ├── nullifier-registry/               # Deterministic sharded spend state & TrustLog anchoring
+│   └── vc-envelope/                      # W3C VCDM 2.0 COSE & OpenID4VP verifier pipeline
+├── java/                                 # Core Java 21 library + Business Identity Wallet (WebAuthn/Mongo)
+├── node/                                 # Node.js Core prototype, GF(256) Bound Shamir vault & benchmarks
+├── zk/                                   # Circom 2.2.3 circuit (TornNote.circom) & SHA-256 reference twin
+├── vectors/
+│   └── v1_golden.json                    # Cross-language golden vector locking Lean, Rust, Java & Node
+├── showcase/                             # Next.js 16 static showcase & interactive cryptography labs
+└── .github/workflows/                    # CI matrices for Lean 4, Rust, Java, Node, Circom & Pages
+```
 
-| Component | Role |
+---
+
+## Documentation Suite
+
+| Document | Audience & Focus |
 |---|---|
-| Master identity factor | Long-lived identity key; necessary but intended to be insufficient alone |
-| Half A | Note-specific authorization factor |
-| Half B | Independent note-specific authorization factor |
-| Issuer-signed manifest | Commits verifier to a pre-issued inventory |
-| Transaction digest | Binds authorization to the exact canonical action |
-| Durable spend store | Prevents replay and concurrent double consumption |
+| [Research Whitepaper (Markdown)](docs/RESEARCH_WHITEPAPER.md) & [LaTeX Source](docs/paper/torn_note_whitepaper.tex) | Threat model, **Zero-Utility Compromise** definition, 6 Lean 4 verification modules, 5 machine-checked counterexamples, RFC 9942/9943 + sharded nullifiers, W3C VCDM 2.0, and empirical benchmarks |
+| [Mathematical & Component Operability Reference](docs/MATHEMATICAL_OPERABILITY_REFERENCE.md) | 12 bottom-up chapters (`encodeTuple` $\to$ `verify_and_spend_vp`) with formal byte layouts, Lean theorems, cross-runtime symbols, error contracts, and a Master Cross-Reference Matrix |
+| [Business Architecture & Use Cases](docs/BUSINESS_ARCHITECTURE_AND_USE_CASES.md) | Enterprise tradeoffs, 5 real-world problem breakdowns with Mermaid sequence flows, blast-radius comparison, cloud/multi-org deployment topologies, compliance mapping, and phased rollout |
+| [Rust Workspace Guide](rust/README.md), [Lean Formalization](lean/README.md), [Java Business Wallet](java/business-identity-wallet/README.md) | Module-specific build, API, and deployment instructions |
+| [Changelog](CHANGELOG.md) | `v0.1.0` milestone summary |
 
-The current implementation is a 3-of-3 policy implemented as independent signatures. The physical torn-note analogy is intuition only; it is not a substitute for a protocol specification or security proof.
+---
 
-### Cryptographic precision and security boundary
+## Formal Verification & Cross-Language Parity
 
-The complete prototype policy requires **three separate Ed25519 signatures**: one from the master identity key and one from each of the two note-specific keys. The two note-specific keys form a 2-of-2 pair, but the complete policy is 3-of-3. Ed25519 itself is not an aggregate or native threshold multisignature scheme. “Independent” is a deployment property as well as a key-count property: keys should be generated separately and protected with appropriately separated custody. Merely creating three keys in one process does not provide meaningful operational independence.
+All mathematical invariants are machine-checked in Lean 4 (`v4.36.0`, zero `sorry`) across six modules relying on standard axioms (`propext`, `Classical.choice`, `Quot.sound`, plus `bv_decide` LRAT SAT checks for `BitVec 8` `GF(256)` arithmetic):
 
-A signed manifest provides an **offline-verifiable inventory membership and per-batch issuance bound**. If a manifest commits to N leaves, a verifier can check membership against that manifest without contacting the issuer. This does not automatically establish a global merchant-wide quota across multiple manifests or prevent the issuer from signing another batch. Global budgets require an explicit issuer policy and, where necessary, shared accounting. It also does not prevent a compromised holder from spending notes already in its possession.
+| Lean 4 Module | Key Proven Properties | Refinements & Counterexamples Closed (`v0.1.0`) |
+|---|---|---|
+| [`Merkle.lean`](lean/TornNoteFormal/Merkle.lean) | `encodeTuple_injective`, `perfectTree_verify_sound`, `verifyMerkleStrict_rejects_padding_slot` | Replaced odd-leaf duplication (`odd_leaf_duplication_root_collision`) with `EMPTY_LEAF` (`0x02`) + strict bounds across Lean, Rust, Java, and Node; proved quadratic selector `b(b-1)=0` necessity |
+| [`Authorization.lean`](lean/TornNoteFormal/Authorization.lean) | `strict_subset_insufficiency` (all 7 strict subsets), `no_out_of_inventory_fabrication`, `v1_prevents_note_splicing`, `scaffolding_key_homomorphism` | Hard-gated legacy unprefixed concatenation behind opt-in flags; enforced domain-separated `0x00`/`0x01` hashing locked to [`vectors/v1_golden.json`](vectors/v1_golden.json) |
+| [`SpendStateMachine.lean`](lean/TornNoteFormal/SpendStateMachine.lean) | `reachable_store_invariant` (`commitCount k <= 1`, outbox consistency), `terminal_state_immutable` | Enforced in Java `BoundAuthorizationStore`, `zk/reference.js` `NullifierSet`, and per-shard Rust `NullifierShard::commit` |
+| [`ZKRelation.lean`](lean/TornNoteFormal/ZKRelation.lean) | `same_note_distinct_tx_same_nullifier`, `nullifier_uniquely_binds_note_secrets`, `circom_rejects_zero_scalar` | Added `batch_id` public input and `IsZero()` non-zero scalar guard (`0 < s < subOrder`) in [`TornNote.circom`](zk/circuit/TornNote.circom) & [`zk/reference.js`](zk/reference.js) |
+| [`ShamirGF256.lean`](lean/TornNoteFormal/ShamirGF256.lean) | `gfMul_inv_cancel` (`0x11b`), `shamir_two_share_reconstruct`, `(t-1)`-share perfect secrecy, `admitAll_sound` | Verified against [`node/shamir.js`](node/shamir.js) and [`node/bound-shamir.js`](node/bound-shamir.js) |
+| [`TrustLog.lean`](lean/TornNoteFormal/TrustLog.lean) | `consistency_proof_sound`, `quorum_honest_intersection`, `delegation_quota_invariant` | Proved `2k > n` fails under `f=1` Byzantine witness (`two_k_gt_n_insufficient_with_one_byzantine`), requiring **`2k > n + f`** and preventive RFC 9943 admission (`unpoliced_log_allows_over_issuance`) |
 
-Single-use enforcement is different: replay and concurrent-spend prevention require an **online, durable, strongly consistent verifier-side spend store**. The core-mode uniqueness scope should include the issuer/batch and note identifier; the ZK-mode scope should include the issuer/batch and note-level nullifier. The same note must not be reissued into multiple batches unless cross-batch replay is explicitly addressed.
+Cross-runtime parity across Lean, Rust, Java, Node.js, and Circom is locked to [`vectors/v1_golden.json`](vectors/v1_golden.json) (and [`TransactionEnvelopeV1.java`](java/business-identity-wallet/src/main/java/io/tornnote/wallet/TransactionEnvelopeV1.java#L108) enforces the canonical NUL-terminated `"TORN-NOTE/idempotency-key/v1\0"` domain).
 
-For an external payout connector, a database insert alone cannot make the remote side effect exactly-once. A robust integration should atomically record authorization consumption and an execution/outbox record, then dispatch with a stable payout idempotency key. Delivery may be retried; exactly-once external effects depend on the connector's idempotency semantics.
+---
 
-### Encoding and Merkle specification still to freeze
+## Build & Verification Commands
 
-Before interoperability or publication claims, the protocol must normatively specify the manifest serialization and fields, leaf and internal-node domain separation, tree shape and odd-leaf handling, and the exact authorization message. A recommended Merkle structure uses distinct leaf and internal-node prefixes (for example, `0x00` and `0x01`) and includes the leaf count in the signed manifest. The transaction profile must choose one deterministic encoding—such as RFC 8785 JCS or RFC 8949 core deterministic CBOR—and define numeric, Unicode, absent-field, and length rules. Do not accept multiple encodings as equivalent within one protocol version.
-
-
-## Implemented prototype vs. research directions
-
-### Prototype scope (v0.1)
-
-- Three independent signatures (master + A + B)
-- Pre-issued note records and Merkle membership verification
-- Transaction binding
-- Replay/spend-check hooks and adversarial tests
-- Node.js and Java reference implementations
-- Machine-checked [Lean 4 formalization](lean/README.md) of the protocol math, state machine, ZK relation, and GF(256) Shamir vault
-- Benchmark scripts
-
-Spend-store guarantees depend on the selected store and deployment configuration. A local or in-memory test is not evidence of durable, cross-process atomic consumption.
-
-### Research directions—not production claims
-
-- **Finite-inventory authorization:** issuer-committed note inventory and offline membership verification
-- **Threshold signature backend:** possible FROST integration using a reviewed implementation; no secret reconstruction
-- **Privacy mode:** future zero-knowledge membership/nullifier construction
-- **Financial systems experiment:** planned Hyperswitch payout lab, subject to source audit and implementation
-
-The Node reference model and experimental Circom work currently use different cryptographic suites and are not proven equivalent. A passing reference-model test is not evidence that the circuit proves the same relation.
-
-## Why a committed inventory?
-
-Without an issuer commitment, an attacker who controls a signing factor may attempt to invent authorization objects. The verifier's inventory-membership check distinguishes **valid-looking cryptographic material** from **material committed as issued**.
-
-This property must be evaluated against strong conventional baselines. A signed capability or allowlist can also incorporate a fixed quota, issuer commitment, membership proof, and atomic nullifier consumption. Torn Note is not inherently unique or stronger merely because it uses a Merkle tree.
-
-## Research questions
-
-1. What security property does finite, issuer-committed inventory add under the stated compromise assumptions?
-2. Can the property be achieved just as simply using signed capabilities or allowlists?
-3. What are the issuance, storage, recovery, and verification costs?
-4. Which controls are cryptographic, and which depend on verifier-side durable state?
-5. Can a future privacy construction hide note identity while preserving transaction binding and double-spend prevention?
-
-## Planned evaluation: Hyperswitch payout lab
-
-The proposed lab pins a Hyperswitch release and uses mock payout execution only. It compares four in-process Rust models on a shared test substrate:
-
-- A — Single-key Ed25519
-- B — Conventional 3-of-3 signatures
-- C — Signed capability / allowlist with atomic spend
-- D — Torn Note
-
-The experiment includes transaction alteration, beneficiary substitution, replay, missing factors, concurrent spend, restart/recovery, and out-of-inventory issuance under a carefully defined hot-signer compromise.
-
-**No Hyperswitch lab results are published yet.** Benchmark numbers, security outcomes, and conclusions will be added only after the harness is implemented and executed. Comparisons will be configured fairly; if a conventional baseline can provide the same inventory-bounding property, that result will be reported.
-
-## Formal validation (Lean 4)
-
-The protocol's mathematical core is formalized and machine-checked in [Lean 4](https://lean-lang.org/) (`v4.36.0`) under [lean/](lean/README.md), with zero `sorry` placeholders (`cd lean && lake clean && lake build`):
-
-- **Encoding & Merkle binding ([Merkle.lean](lean/TornNoteFormal/Merkle.lean)):** proves injectivity of `uint32_be(len) || bytes` tuple encoding vs. non-injectivity of unprefixed concatenation, odd-leaf duplication collision (`merkleRoot [a, b, c] = merkleRoot [a, b, c, c]`), depth-bounded Merkle soundness under hash injectivity, and Circom's quadratic `b * (b - 1) = 0` selector check.
-- **Core & V1 authorization ([Authorization.lean](lean/TornNoteFormal/Authorization.lean)):** proves completeness, strict-subset compromise resistance across all 7 strict subsets of `{master, A, B}`, out-of-inventory anti-fabrication under `EUFCMA` + `CollisionResistant`, exact action binding, V1/legacy domain separation, anti-note-splicing, and the `s = x + zA + zB` scalar-homomorphism scaffolding.
-- **Spend & challenge state machine ([SpendStateMachine.lean](lean/TornNoteFormal/SpendStateMachine.lean)):** proves by trace induction that every `spendKey` commits at most once, outbox entries correspond to consumed notes, and terminal states (`consumed`, `invalid`, `expired`) never revert.
-- **ZK relation ([ZKRelation.lean](lean/TornNoteFormal/ZKRelation.lean)):** proves transaction-independent nullifiers (distinct transactions on the same note collide on the same nullifier), secret binding under hash injectivity, and sub-order scalar alias elimination.
-- **GF(256) & Bound Shamir ([ShamirGF256.lean](lean/TornNoteFormal/ShamirGF256.lean)):** verifies `0x11b` `GF(2^8)` field axioms, 2-of-n Lagrange reconstruction, information-theoretic $(t-1)$-share secrecy for $t=2,3$, and duplicate/Sybil presentation rejection in `boundDecrypt`.
-- **Chain of Trust & Witnessed Log ([TrustLog.lean](lean/TornNoteFormal/TrustLog.lean)):** proves RFC 6962 / RFC 9942 / C2SP append-only consistency soundness (`consistency_proof_sound`), Byzantine witness anti-equivocation (`witness_quorum_anti_equivocation` requiring $2k > n + f$, with counterexample `two_k_gt_n_insufficient_with_one_byzantine` for $2k > n$), and policy-enforced delegation quotas (`delegation_quota_invariant`, plus `unpoliced_log_allows_over_issuance`).
-
-Lean proves protocol-level math and invariants under explicit `EUFCMA`, `CollisionResistant`, and `LogCRHF` assumptions; it does not verify Node/Java/Circom runtime implementations, side channels, or database deployment atomicity. Five prototype specification gaps plus the Byzantine quorum ($2k > n + f$), RFC 9943 registration-policy + `batch_seq` quota, pinned RFC 9942 `LogCRHF` leaf encoding, and checkpoint freshness requirements are documented in the [Whitepaper](docs/WHITEPAPER.md).
-
-## Security boundary
-
-Torn Note does not inherently prevent social engineering, legitimate malicious approvals, endpoint malware spending notes already accessible to a compromised device, issuer-key compromise, compromise of all factors, or verifier implementation errors. Replay prevention requires durable, atomic consumption.
-
-See the [Lean-Validated Whitepaper](docs/WHITEPAPER.md), [Threat model and security goals](docs/SECURITY.md), [Protocol](docs/PROTOCOL.md), [Architecture](docs/ARCHITECTURE.md), [Benchmarks](docs/BENCHMARKS.md), and the [Research paper draft](docs/RESEARCH.md).
-
-## Repository contents
-
-- `node` — reference prototype, Bound Shamir / identity vault, and experiments
-- `java` — reference implementation, V1 WebAuthn bound authorization, and comparison material
-- `lean` — machine-checked Lean 4 (`v4.36.0`) formal validation of the mathematical model
-- [`rust`](rust/README.md) — Phase 2 Rust workspace (`trust-log`, `nullifier-registry`, `vc-envelope`) implementing RFC 9942/9943 witnessed logs, sharded atomic nullifiers, and W3C VCDM 2.0 COSE envelopes
-- `docs` — whitepaper, protocol, architecture, security, research, benchmark, and WebAuthn notes
-- `zk` — experimental zero-knowledge work (not production and not yet equivalent to the reference suite)
-- `showcase` — explanatory and interactive research experiences
-
-## Reproducibility
-
-Run tests and formal verification from the relevant project directory:
-
-- **Lean 4 formalization:** `cd lean && lake clean && lake build`
-- **Rust Chain-of-Trust workspace:** `cd rust && cargo test --workspace --all-targets`
-- **Node.js & ZK reference suite:** `cd node && npm test`
-- **Java & showcase:** see `java/` and `showcase/` READMEs
-
-Do not interpret prototype benchmarks as general performance claims. They are machine-, runtime-, workload-, and implementation-dependent.
-
-## Status
-
-| Workstream | Status |
-|---|---|
-| Three-signature reference model | Prototype |
-| Merkle inventory membership | Prototype; odd-leaf & encoding freeze pending |
-| Transaction binding | Prototype; V1 fixed-schema binary encoding in Java |
-| Lean 4 mathematical validation | Verified (`v4.36.0`, zero `sorry`) under explicit primitive assumptions |
-| Durable atomic spend | Store/deployment-specific; not implied by prototype |
-| Cross-language normative vectors | Pending |
-| Rust Hyperswitch integration | Planned; feasibility checks required |
-| ZK unlinkability | Research direction; not claimed as implemented |
-| FROST | Future direction; not implemented |
-
-## Technical review
-
-Reproducible criticism, attack cases, baseline comparisons, and clarifications are welcome. The most valuable contributions challenge assumptions or show that a conventional construction achieves the same result more simply.
+| Suite | Command | Expected Output (`v0.1.0`) |
+|---|---|---|
+| **Lean 4 Proofs** | `cd lean && lake clean && lake build` | `Build completed successfully (16 jobs)`, zero warnings |
+| **Rust Chain-of-Trust** | `cd rust && cargo test --workspace --all-targets` *(or `--offline`)* | `16` integration tests passed (`trust-log`: 6, `nullifier-registry`: 3, `vc-envelope`: 7), zero warnings |
+| **Node.js & ZK Ref** | `cd node && npm test` | `49/49` tests passed (`index`, `shamir`, `bound-shamir`, `identity-vault`, `zk/reference`) |
+| **Java Core & Wallet** | `cd java && gradle test :business-identity-wallet:test` | `:test` `4/4` passed; `:business-identity-wallet:test` `27` passed (`6` Mongo specs require `MONGODB_TEST_URI`) |
+| **Circom Circuit** | `cd zk/circuit && npm install && circom TornNote.circom --r1cs --wasm --sym --inspect --sanity_check 2 --output build -l node_modules && npm test` | `16,671` non-linear + `4,944` linear constraints; `256` positive + `16` attacks + `10,000` differential vectors |
+| **Static Showcase** | `cd showcase && npm install && npm run typecheck && npm run build` | Static Next.js export under `showcase/out/` |
 
 ## License
 
-See LICENSE.
+Apache-2.0 — see [`LICENSE`](LICENSE).

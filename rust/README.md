@@ -1,6 +1,6 @@
 # Torn Note Rust Chain-of-Trust Workspace
 
-This Cargo workspace implements the Phase 2 decentralized Chain-of-Trust infrastructure specified in [`docs/WHITEPAPER.md`](../docs/WHITEPAPER.md) and formally checked in [`lean/TornNoteFormal/TrustLog.lean`](../lean/TornNoteFormal/TrustLog.lean) and [`lean/TornNoteFormal/SpendStateMachine.lean`](../lean/TornNoteFormal/SpendStateMachine.lean).
+This Cargo workspace implements the Phase 2 decentralized Chain-of-Trust infrastructure specified in [`docs/RESEARCH_WHITEPAPER.md`](../docs/RESEARCH_WHITEPAPER.md) and formally checked in [`lean/TornNoteFormal/TrustLog.lean`](../lean/TornNoteFormal/TrustLog.lean) and [`lean/TornNoteFormal/SpendStateMachine.lean`](../lean/TornNoteFormal/SpendStateMachine.lean).
 
 ## Workspace Crates
 

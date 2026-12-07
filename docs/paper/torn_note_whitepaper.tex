@@ -1,0 +1,283 @@
+\documentclass[10pt,twocolumn]{article}
+
+\usepackage[margin=0.72in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[hidelinks]{hyperref}
+
+\newtheorem{definition}{Definition}
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\hash}[1]{\mathsf{#1}}
+\newcommand{\enc}[1]{\mathsf{encodeTuple}(#1)}
+\newcommand{\depthexp}{\mathsf{expectedDepth}}
+\newcommand{\subord}{\ell_{\mathrm{BJ}}}
+
+\title{\textbf{Torn Note: Zero-Utility Compromise Authorization and Witnessed Sharded Tokenization Under Machine-Checked Formal Verification}}
+
+\author{
+  Darshan Govind Redkar\\
+  \small Repository: \href{https://github.com/darshanredkar11/torn-note-cryptography}{\texttt{github.com/darshanredkar11/torn-note-cryptography}}
+}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Conventional authorization systems bind operational authority to long-lived identities, bearer sessions, or persistent hot signing keys whose compromise grants unbounded future capability. \textbf{Torn Note} separates long-lived identity (\code{master}) from a finite, issuer-committed inventory of single-use, split-custody authorization objects (notes with independent keys $A_i, B_i$), binds every authorization to an authoritative canonical transaction digest, and replaces global blockchain VM replication with a witnessed append-only transparency log (IETF SCITT RFC 9942 / RFC 9943 and C2SP \code{tlog-tiles}) coupled to linearizable sharded nullifier consensus.
+
+Our design enforces a \emph{zero-utility compromise} guarantee: partial factor breaches, intercepted authorizations, post-spend key extractions, unlogged batch manifests, split-view log checkpoints below Byzantine quorum, and attacker-invented keypairs leave an adversary with mathematically non-actionable material. We validate the complete protocol core, Circom 2.2.3 zero-knowledge relation, $\mathrm{GF}(2^8)$ Shamir vault, and Chain-of-Trust transparency log in Lean~4 (\code{v4.36.0}) across six modules compiled with zero \code{sorry} placeholders. Formal verification surfaced five concrete specification and runtime flaws---odd-leaf Merkle duplication ambiguity, non-injective raw byte concatenation, unconstrained selector malleability, $s=0$ BabyJubjub identity-point acceptance, and an insufficient $2k > n$ Byzantine witness bound---each closed across four synchronized toolchains (Lean~4, Rust, Java~21, and Node.js + Circom) locked to a shared cross-language golden vector (\code{vectors/v1\_golden.json}) and wrapped in standard W3C VCDM~2.0 COSE envelopes (\code{application/vc+cose}, \code{application/vp+cose}) for OpenID4VP presentation.
+\end{abstract}
+
+\noindent\textbf{Keywords:} authorization capabilities, finite inventory, zero-utility compromise, Lean~4 formal verification, IETF SCITT, C2SP transparency log, sharded nullifiers, W3C VCDM~2.0, OpenID4VP.
+
+\section{Introduction \& Threat Model}
+
+High-impact operational transitions---treasury payouts, supplier bank-account changes, custody releases, and delegated machine payments---commonly fail when runtime hot credentials or sessions are exfiltrated. Perimeter defenses aim to prevent all endpoint breaches; once a long-lived credential leaks, containment fails until post-hoc audits intervene. Torn Note instead addresses the post-compromise boundary:
+\begin{quote}\itshape
+Can a pre-issued, finite, issuer-committed inventory of single-use split-custody objects---paired with witnessed transparency logs, sharded atomic nullifiers, and canonical action binding---drive the operational utility of partial or post-spend compromise to zero without global blockchain execution overhead?
+\end{quote}
+
+\noindent\textbf{Contributions.} This work makes four contributions:
+\begin{enumerate}[leftmargin=*,nosep]
+  \item \textbf{Zero-Utility Compromise Authorization:} A 3-of-3 split-custody note inventory and canonical transaction-binding protocol proven resistant against all seven strict-subset compromises and out-of-inventory key fabrication.
+  \item \textbf{Machine-Checked Lean~4 Formalization:} Six verified Lean~4 modules proving core security invariants, $\mathrm{GF}(2^8)$ Shamir algebra, ZK nullifier soundness, and witnessed log consistency, alongside five explicit counterexamples proving why naive constructions fail.
+  \item \textbf{Blockchain-Free Witnessed Chain of Trust:} Decoupling immutable delegation, issuance, and revocation history (RFC~9942/9943 + C2SP \code{tlog} with $2k > n + f$ witness co-signing) from deterministic sharded nullifier consensus ($\text{shard} = \mathrm{BE}_{32}(\eta[0..4]) \bmod M$) with periodic \code{SpendBatchAnchor} log checkpoints.
+  \item \textbf{Cross-Language Implementation \& Evaluation:} Parity-verified Lean~4, Rust 3-crate workspace (\code{trust-log}, \code{nullifier-registry}, \code{vc-envelope}), Java~21 WebAuthn wallet, Node.js reference, and Circom~2.2.3 R1CS circuit evaluated with concrete constraint counts and microbenchmarks.
+\end{enumerate}
+
+\subsection{Adversary \& Compromise Model}
+
+We evaluate a probabilistic polynomial-time (PPT) adversary $\mathcal{A}$ across five threat vectors:
+\begin{itemize}[leftmargin=*,nosep]
+  \item \textbf{Partial Host Compromise:} $\mathcal{A}$ compromises any strict subset of $\{\text{master}, A_i, B_i\}$ across separated devices, but not all three custody factors of an unspent note simultaneously.
+  \item \textbf{Runtime Memory Exfiltration:} $\mathcal{A}$ scrapes memory during or after execution to recover $(sk_{A,i}, sk_{B,i})$ or intercepts valid authorization tuples in transit.
+  \item \textbf{Malicious Coordinator / Relayer:} $\mathcal{A}$ replays presentations, mutates transaction fields, or splices note credentials across manifests or envelopes.
+  \item \textbf{Byzantine Log Witnesses:} Up to $f$ of $n$ configured witnesses collude to co-sign split-view forks or stale checkpoints.
+  \item \textbf{Compromised Delegated Issuers:} A Tier~1 issuer attempts secret unlogged minting, over-quota batches, or post-revocation issuance.
+\end{itemize}
+Compromise of the Tier~0 Root Anchor, simultaneous compromise of all three active custody factors, social engineering against legitimate human approvers, hardware side channels, and non-atomic deployment storage remain explicitly out of scope.
+
+\subsection{AI-Accelerated Exploitation vs.\ Quantum Breaks}
+
+Recent applied-security discussions often conflate AI-assisted offensive tooling with mathematical cryptanalysis of elliptic curves. Neither AI nor classical compute breaks the discrete logarithm hardness of Ed25519 or P-256; directly breaking those curves requires fault-tolerant quantum computing via Shor's algorithm, under which \code{EUFCMA} would likewise fail for issuer manifests. What AI \emph{does} accelerate is automated vulnerability discovery, memory-scraping exploit synthesis, and endpoint credential harvesting. Torn Note counters these classical/AI-driven attacks structurally: (i)~cross-device custody ensures single-host scraping yields a useless strict subset; (ii)~single-use lifetimes on $(sk_{A,i}, sk_{B,i})$ eliminate multi-signature nonce-leakage across transactions; and (iii)~abstract signature parameterization (\code{CryptoSpec}) enables drop-in migration to post-quantum schemes (e.g., ML-DSA) without modifying inventory or spend invariants.
+
+\subsection{Formal Definition of Zero-Utility Compromise}
+
+\begin{definition}[Zero-Utility Compromise]
+Let $\Pi$ be an authorization and spend protocol with committed issuer state $R$, verifier policy $\mathcal{P}$, and atomic spend store $\mathcal{S}$. $\Pi$ satisfies \emph{zero-utility compromise} for attack class $\mathcal{C}$ if every PPT adversary $\mathcal{A} \in \mathcal{C}$ achieves at most negligible advantage over \code{EUFCMA} and \code{CRHF} reductions in: (1) getting any fabricated or captured authorization accepted by an honest verifier; (2) mutating action or note bindings of an intercepted signature; and (3) extracting $>0$ Shannon information about an encrypted vault's DEK from $<t$ threshold shares.
+\end{definition}
+
+\section{Cryptographic Primitives \& Protocol Construction}
+
+\subsection{Canonical Injective Serialization}
+
+To eliminate concatenation ambiguities across variable-length fields, all Core and V1 preimages use 4-byte big-endian length prefixes:
+\[
+\mathsf{encodePart}(x) = \mathrm{BE}_{32}(|x|) \parallel x, \quad
+\enc{x_1,\dots,x_m} = \parallel_{j=1}^m \mathsf{encodePart}(x_j),
+\]
+requiring $|x_j| < 2^{32}$. Legacy unprefixed concatenation in \code{node/index.js} and \code{TornNote.java} is hard-gated behind an explicit opt-in flag (\code{allowLegacyRawConcat}) disabled by default.
+
+\subsection{Domain-Separated Padded Merkle Inventory}
+
+For $N \ge 1$ notes $(\mathrm{id}_i, \mathrm{pk}_{A,i}, \mathrm{pk}_{B,i})$, leaf, internal node, and empty-padding digests use disjoint single-byte domain tags:
+\begin{align*}
+L_i &= \mathrm{SHA\text{-}256}\big(\code{0x00} \parallel \enc{\code{"TORN-NOTE/leaf/v1"}, \mathrm{id}_i, \mathrm{pk}_{A,i}, \mathrm{pk}_{B,i}}\big),\\
+E &= \mathrm{SHA\text{-}256}\big(\code{0x02} \parallel \code{"TORN-NOTE/empty-leaf/v1"}\big),\\
+H_{\mathrm{node}}(u,v) &= \mathrm{SHA\text{-}256}\big(\code{0x01} \parallel u \parallel v\big).
+\end{align*}
+Leaves are padded with $E$ to $2^d$ where $d = \depthexp(N) = 0$ for $N=1$ and $\lceil \log_2 N \rceil$ otherwise. Every verifier enforces
+\[
+N \ge 1, \quad 0 \le \mathrm{idx} < N, \quad |\pi| = \depthexp(N), \quad (\mathrm{idx} \ggg |\pi|) = 0,
+\]
+and direction-bit consistency at every level.
+
+\subsection{3-of-3 Split Custody \& Action Binding}
+
+An issuer signs \code{InventoryManifest(inventoryId, N, R)} under $\text{sk}_I$. Execution requires independent Ed25519 or P-256 signatures $\Sigma = (\sigma_M, \sigma_A, \sigma_B)$ over the action digest. For future threshold aggregation (e.g., FROST), our model also formalizes additive module scaffolding $s = x + z_A + z_B \implies sG_0 = X + Z_A + Z_B$ over any commutative $\mathbb{Z}$-module.
+
+In the V1 WebAuthn profile, \code{TransactionEnvelopeV1} serializes a fixed schema $(1, \mathrm{txnId}, \mathrm{tenantId}, \dots, \mathrm{expiresAt})$ into $H_{\mathrm{tx}}$ under \code{"TORN-NOTE/transaction/v1\textbackslash 0"} (with idempotency keys using a fixed NUL byte \code{"TORN-NOTE/idempotency-key/v1\textbackslash 0"}), \code{NoteAuthorizationEnvelopeV1} binds $H_{\mathrm{tx}}$ to $(\mathrm{inventoryId}, R, \mathrm{id}_i, \mathrm{pk}_M, \mathrm{pk}_A, \mathrm{pk}_B)$ as $D_{\mathrm{note}}$, and \code{boundAuthorizationDigest} hashes \code{"TORN-NOTE/bound-authorization/v1\textbackslash 0"} $\parallel \enc{R, \mathrm{id}_i, \mathrm{pk}_A, \mathrm{pk}_B, D_{\mathrm{note}}}$.
+
+\subsection{Experimental Circom Zero-Knowledge Relation}
+
+In \code{zk/circuit/TornNote.circom} (depth 8, Poseidon + BabyJubjub over BN254), the circuit takes public statement $(\mathrm{root}, \code{batch\_id}, \eta, D_{\mathrm{tx}})$ and private witness $(x, z_A, z_B, \mathrm{noteId}, r, \mathrm{siblings}[8], \mathrm{pathBits}[8], \mathrm{messageHash})$:
+\begin{enumerate}[leftmargin=*,nosep]
+  \item \code{ValidBabyJubScalar} checks \code{IsZero()(s) === 0}, \code{Num2Bits(253)}, and \code{CompConstant(}$\subord - 1$\code{)} so $0 < s < \subord$ for $s \in \{x, z_A, z_B\}$ ($\subord = 27360\dots 73041$).
+  \item \code{BabyPbk} derives $(X, Z_A, Z_B)$ internally; $L = \mathrm{Poseidon}_9(1, \mathrm{noteId}, X, Z_A, Z_B, r)$.
+  \item \code{PrivateMerkleMembership} checks $b_i(b_i-1) = 0$ and quadratic left/right swaps up to $\mathrm{root}$.
+  \item $K_N = \mathrm{Poseidon}_4(2, x, z_A, z_B)$ and $\eta = \mathrm{Poseidon}_4(3, K_N, \mathrm{noteId}, \code{batch\_id})$, ensuring $\eta$ is independent of $\mathrm{messageHash}$.
+  \item $D_{\mathrm{tx}} = \mathrm{Poseidon}_5(5, \mathrm{root}, \code{batch\_id}, \eta, \mathrm{messageHash})$.
+\end{enumerate}
+
+\section{Machine-Checked Formal Verification in Lean~4}
+
+All protocol invariants are formalized in Lean~4 (\code{v4.36.0}) across six modules compiled with zero \code{sorry} placeholders (\code{lake clean \&\& lake build}, 16 jobs).
+
+\subsection{Verified Security Theorems}
+
+\begin{theorem}[Encode Injectivity \& Strict Merkle Bounds]
+In \code{Merkle.lean}, \code{encodeTuple\_injective} proves injectivity of fixed-arity $\mathrm{BE}_{32}$ length-prefixed tuples ($<2^{32}$), \code{perfectTree\_verify\_sound} proves unique leaf recovery under \code{HashInjective}, and \code{verifyMerkleStrict\_rejects\_padding\_slot} / \code{verifyMerkleStrict\_rejects\_high\_bits} prove unconditional rejection whenever $\mathrm{idx} \ge N$ or $(\mathrm{idx} \ggg |\pi|) \ne 0$.
+\end{theorem}
+
+\begin{theorem}[Split-Custody & Anti-Fabrication Security]
+In \code{Authorization.lean}, under \code{EUFCMA} and \code{CollisionResistant}: \code{strict\_subset\_insufficiency} proves rejection across all 7 strict subsets of $\{M, A, B\}$; \code{no\_out\_of\_inventory\_fabrication} proves even a compromised $\mathrm{pk}_M$ paired with invented $(sk'_A, sk'_B)$ fails verification outside the issuer's committed tree; \code{exact\_action\_binding\_legacy} and \code{v1\_prevents\_note\_splicing} establish action and note non-malleability.
+\end{theorem}
+
+\begin{theorem}[At-Most-Once Spend State Machine]
+In \code{SpendStateMachine.lean}, \code{reachable\_store\_invariant} proves by trace induction over arbitrary claim, commit, and invalidation interleavings that every reachable store state satisfies $\forall k,\, \mathrm{commitCount}(k) \le 1$, $\mathrm{spentNotes}(k) = \mathrm{true} \iff \mathrm{commitCount}(k) = 1$, and outbox entries strictly reference spent notes. \code{terminal\_state\_immutable} proves terminal challenge states never revert.
+\end{theorem}
+
+\begin{theorem}[ZK Nullifier Soundness & Shamir Secrecy]
+In \code{ZKRelation.lean}, \code{same\_note\_distinct\_tx\_same\_nullifier} proves distinct transactions on the same note and \code{batchId} produce identical $\eta$, while \code{nullifier\_uniquely\_binds\_note\_secrets} proves injective recovery of $(x, z_A, z_B, \mathrm{noteId}, \mathrm{batchId})$. In \code{ShamirGF256.lean}, \code{gfMul\_inv\_cancel}, \code{shamir\_two\_share\_reconstruct}, and \code{shamir\_single\_share\_perfect\_secrecy} / \code{shamir\_two\_of\_three\_perfect\_secrecy} prove exact $\mathrm{GF}(2^8)$ (\code{0x11b}) reconstruction and $(t-1)$-share information-theoretic secrecy.
+\end{theorem}
+
+\begin{theorem}[Witnessed Log Consistency, Quorum \& Quotas]
+In \code{TrustLog.lean}, under \code{LogCRHF} (\code{leaf\_inj}, \code{node\_inj}, \code{disjoint}), \code{consistency\_proof\_sound} proves any verified \code{verifyCProof} forces exact prefix inclusion $xs \prec ys$. Under $2k > n + f$ with $\le f$ Byzantine witnesses, \code{quorum\_honest\_intersection} and \code{witness\_quorum\_anti\_equivocation} prove every pair of $k$-of-$n$ quorums shares an honest witness. Finally, \code{delegation\_quota\_invariant} proves every \code{PolicyAdmittedLog} bounds issued batches and notes by $\mathrm{capBatches} \times \mathrm{capNotes}$.
+\end{theorem}
+
+\subsection{Axiom Audit}
+
+All theorems in \code{Merkle}, \code{Authorization}, \code{SpendStateMachine}, \code{ZKRelation}, \code{TrustLog}, and generic theorems in \code{ShamirGF256} depend solely on standard Lean axioms (\code{propext}, \code{Classical.choice}, \code{Quot.sound}). Concrete \code{BitVec 8} $\mathrm{GF}(256)$ lemmas additionally invoke Lean's \code{bv\_decide} LRAT certificate axiom (\code{\_native.bv\_decide.ax\_*}).
+
+\subsection{Five Machine-Checked Counterexamples}
+
+\begin{enumerate}[leftmargin=*,nosep]
+  \item \textbf{Odd-Leaf Duplication (\code{odd\_leaf\_duplication\_root\_collision}):} Duplicating trailing odd leaves yields $\mathrm{merkleRoot}[a,b,c] = \mathrm{merkleRoot}[a,b,c,c]$; resolved by domain-separated $E$ padding (\code{padded\_tail\_distinct\_from\_dup}) and strict bounds.
+  \item \textbf{Selector Malleability (\code{selector\_malleable\_without\_boolean\_constraint}):} Omitting $b(b-1)=0$ lets $b=2$ ($\mathrm{cur} \ne \mathrm{sib}$) synthesize non-leaf values $2\mathrm{sib} - \mathrm{cur}$.
+  \item \textbf{Zero-Scalar Boundary (\code{circom\_rejects\_zero\_scalar}):} Tightened \code{ValidBabyJubScalar} with \code{IsZero} so $s=0$ (identity point $(0,1)$) is rejected equally in Circom and \code{zk/reference.js}.
+  \item \textbf{Naive Byzantine Quorum (\code{two\_k\_gt\_n\_insufficient\_with\_one\_byzantine}):} Proves for $n=3, k=2, f=1$ that $2k > n$ ($4>3$) allows disjoint honest halves $Q_1=\{0,2\}, Q_2=\{1,2\}$ intersecting solely at Byzantine witness $2$; requires $2k > n + f$.
+  \item \textbf{Unpoliced Over-Issuance (\code{unpoliced\_log\_allows\_over\_issuance}):} Shows an append-only log without admission checks permits two valid-looking batches ($20 > 10 \times 1$ notes); resolved via RFC~9943 \code{RegistrationPolicy} + verifier \code{batch\_seq < max\_batches} slot checks.
+\end{enumerate}
+
+\section{Witnessed Chain of Trust \& Sharded Nullifiers}
+
+Stripping a tokenization platform to its minimal trust requirements leaves two orthogonal planes: (A)~verifiable supply/delegation rules and (B)~at-most-once spend exclusion.
+
+\subsection{4-Tier Chain of Trust \& RFC 9942 / 9943 Log}
+
+Authority flows downward: Tier~0 (Offline Root Anchor) $\to$ Tier~1 (Quota-Bounded Delegated Issuer) $\to$ Tier~2 (\code{BatchManifest}) $\to$ Tier~3 (Single-Use Notes). In \code{rust/trust-log/}, statements use deterministic CBOR and pinned \code{LogCRHF} hashing ($\code{0x00}\parallel \mathrm{payload}$ leaves, $\code{0x01}\parallel L \parallel R$ internal nodes) over RFC~6962 \code{largestPow2Lt} splits and immutable 256-leaf C2SP \code{tlog-tiles}. Inclusion receipts use tagged \code{COSE\_Sign1} (tag~18) with protected \code{alg} ($-8$, EdDSA), \code{kid}, and \code{vds} ($395 \to 1$), and unprotected \code{vdp} ($396$) carrying inclusion path, checkpoint, and witness co-signatures. Witnesses validate \code{POST /add-checkpoint} consistency proofs, returning HTTP \code{409 Conflict} on rollback or split-view equivocation, while verifiers check $2k > n + f$ and \code{max\_checkpoint\_age\_ms}.
+
+\subsection{Deterministic Nullifier Shards \& Epoch Anchoring}
+
+Because Merkle proofs, signatures, and RFC~9942 receipts are stateless, only spend mutual exclusion requires consensus, partitioned deterministically across $M \ge 1$ shards in \code{rust/nullifier-registry/}:
+\[
+\mathrm{shard\_id}(\eta) = \mathrm{u32::from\_be\_bytes}(\eta[0..4]) \bmod M.
+\]
+Each \code{NullifierShard::commit($\eta$, $D_{\mathrm{tx}}$, $\mathrm{batch\_id}$)} enforces $\mathrm{commit\_count} \le 1$: unseen $\eta$ persists \code{Consumed} and returns an Ed25519-signed \code{SpendReceipt}; identical retries return the original receipt idempotently; conflicting $D_{\mathrm{tx}}$ returns \code{DoubleSpendConflict} (HTTP \code{409 Conflict}). Periodically, \code{anchor\_spend\_batch(shard\_id)} hashes unanchored epoch nullifiers via \code{LogCRHF} and appends \code{SpendBatchAnchor(shard\_id, epoch, nullifier\_root)} into \code{TrustLog} via \code{append\_with\_witnesses}.
+
+\section{W3C VCDM~2.0 \& OpenID4VP Interoperability}
+
+Crate \code{rust/vc-envelope/} wraps Tier~0--2 artifacts into standard W3C VCDM~2.0 COSE envelopes (\code{application/vc+cose}, \code{application/vp+cose}) using \code{coset} and \code{did:key:z6Mk...} identifiers:
+\begin{itemize}[leftmargin=*,nosep]
+  \item \code{DelegationVc}: \code{TornNoteDelegationCredential} issued by Root Anchor with quota claims and RFC~9942 \code{TransparencyLogReceipt} in \code{evidence}.
+  \item \code{BatchManifestVc}: \code{TornNoteBatchManifestCredential} issued by chained \code{delegate\_pk} with manifest claims and \code{TransparencyLogReceipt} in \code{evidence}.
+  \item \code{AuthorizationVp}: Holder-signed \code{TornNoteAuthorizationPresentation} binding \code{nonce}, \code{aud}, $[ \code{DelegationVc}, \code{BatchManifestVc} ]$, and inner \code{tornNoteAuthorization}.
+\end{itemize}
+
+\begin{algorithm}[t]
+\caption{\code{verify\_and\_spend\_vp}}
+\small
+\begin{algorithmic}[1]
+\Require \code{vp\_cose}, \code{expected\_nonce}, \code{expected\_aud}, \code{root\_pk}, \code{log\_pk}, \code{origin}, \code{witness\_policy}, \code{revocation\_view}, \code{registry}, \code{now\_ms}
+\State Verify holder \code{COSE\_Sign1} on \code{AuthorizationVp}; assert \code{nonce == expected\_nonce} and \code{aud == expected\_aud}.
+\State Verify \code{DelegationVc} under \code{root\_pk} and validity window; extract \code{delegate\_pk}.
+\State Verify \code{BatchManifestVc} under \code{delegate\_pk}; assert \code{did\_key(issuer) == delegate\_pk}, \code{delegation\_cert\_id} match, and quota bounds.
+\State Verify both RFC~9942 \code{evidence} receipts under \code{witness\_policy} ($2k > n+f$) and freshness; check \code{TrustLogEvent} claims equal \code{credentialSubject}.
+\State Reject if \code{DelegationVc.revocation\_epoch < min\_revocation\_epoch} or any verified \code{RevocationEvent} targets \code{cert\_id}, \code{delegate\_id}, or \code{batch\_id}.
+\State Verify inner Torn Note Merkle path (\code{0x00}/\code{0x01}, strict bounds) and embedded factor signatures against \code{BatchManifestVc.merkle\_root}.
+\State Atomically commit $(\eta, D_{\mathrm{tx}}, \mathrm{batch\_id})$ in \code{registry}; return $(\mathrm{SpendReceipt}, \mathrm{Summary})$.
+\end{algorithmic}
+\end{algorithm}
+
+\section{Implementation, Cross-Language Parity \& Evaluation}
+
+All four runtime families are parity-locked against \code{vectors/v1\_golden.json} (odd-leaf 3-note tree, V1 envelopes, Ed25519 signatures, and ZK reference vectors):
+\begin{itemize}[leftmargin=*,nosep]
+  \item \textbf{Lean~4 (\code{v4.36.0}):} \code{lake clean \&\& lake build} passed (\code{16} jobs, \code{0} warnings).
+  \item \textbf{Rust (\code{rustc 1.97.0}):} \code{cargo test --offline --workspace --all-targets} passed \textbf{16/16} tests (\code{trust-log}: 6, \code{nullifier-registry}: 3, \code{vc-envelope}: 7), \code{0} warnings.
+  \item \textbf{Java~21 (Gradle~9.2.0):} \code{:test} passed \textbf{4/4}; \code{:business-identity-wallet:test} passed \textbf{27} with \textbf{6} Mongo integration specs skipped offline.
+  \item \textbf{Node.js (\code{v24.5.0}):} \code{npm test} passed \textbf{49/49}.
+  \item \textbf{Circom (\code{2.2.3}):} \code{--inspect --sanity\_check 2} compiled \code{TornNote(8)} with \textbf{16,671} non-linear constraints, \textbf{4,944} linear constraints, \textbf{4} public inputs, \textbf{22} private inputs, and \textbf{21,622} wires; witness tests passed \textbf{256} positive witnesses, \textbf{16} adversarial rejections, and \textbf{10,000} differential vectors.
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\caption{Measured Java Authorization Latency (OpenJDK~21.0.3, 3 rounds $\times$ 1,000 ops, 150 warm-up/round)}
+\footnotesize
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Model & Median ($\mu$s/op) & Sigs & Extra State \\
+\midrule
+Single-key Ed25519 & 912.43 & 1 & Replay store \\
+Conventional 3-of-3 Ed25519 & 2,639.89 & 3 & Policy + replay \\
+\textbf{Torn Note 3-of-3} & \textbf{2,677.51} & 3 & Merkle + spent set \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Measured Node.js Benchmarks (Node v24.5.0, darwin arm64)}
+\footnotesize
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Workload & Latency (ms/op) & Throughput & Size \\
+\midrule
+Ed25519 Sign (32 notes, 500 ops) & 0.1269 & 7,879.7 tx/s & 192 B \\
+Ed25519 Verify (32 notes, 500 ops) & 0.2662 & 3,755.9 tx/s & 192 B \\
+P-256 Sign (32 notes, 500 ops) & 0.0725 & 13,792.3 tx/s & 214 B \\
+P-256 Verify (32 notes, 500 ops) & 0.1689 & 5,921.5 tx/s & 214 B \\
+Vault Baseline E2E (512 B, 300 ops) & 0.0190 & 52,709 ops/s & --- \\
+Vault Torn Note E2E (2-of-3, 300 ops) & 0.3807 & 2,627 ops/s & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+As shown in Tables~1--2, dual Merkle inclusion checks add only \textbf{37.62~$\mu$s/op (+1.43\%)} over conventional 3-of-3 Ed25519 in Java. Wide-area network RTT, distributed Raft shard consensus, HSM delays, and Hyperswitch connector execution remain unmeasured; analytically, shard spend throughput scales linearly with independent shard count $M$ due to zero cross-shard coordination.
+
+\section{Related Work \& Conclusion}
+
+\begin{table*}[t]
+\centering
+\caption{Architectural Comparison Across Authorization and Tokenization Paradigms}
+\footnotesize
+\begin{tabular}{@{}lllll@{}}
+\toprule
+System / Paradigm & Issuance Auditability & Double-Spend Control & Partial Compromise Effect & State / Execution Cost \\
+\midrule
+Blockchains (Fabric / EVM) & On-chain smart contracts & Global replicated ordering & Key theft drains account & High (VM + global state) \\
+Hyperledger Indy / Aries & Ledger DID + accumulators & Accumulator updates & Single master secret & Medium \\
+CT / Sigstore / IETF SCITT & Witnessed append-only log & None (issuance only) & Valid until revoked & Low (CDN tiles) \\
+Zcash / Semaphore & Global shielded Merkle tree & Global nullifier tree & Single spend key & High (global state sync) \\
+FROST / MuSig2 & None natively & External replay store & Unbounded if quorum hot & Low (interactive rounds) \\
+TEE Enclaves (SGX / TDX) & Attestation quote & Enclave DB / monotonic ctr & TCB / side-channel exposure & Low--Medium (vendor lock) \\
+\textbf{Torn Note} & \textbf{Witnessed RFC~9942/9943 log} & \textbf{Sharded nullifier ($O(1)$)} & \textbf{Zero-utility ($<3$ factors)} & \textbf{Low (tiles + shards)} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Blockchains provide supply auditability and double-spend protection at the cost of global VM execution. Transparency logs (CT, Sigstore, SCITT) provide efficient verifiable issuance without single-spend mutual exclusion. Shielded pools (Zcash, Semaphore) synchronize global commitment/nullifier sets. Torn Note composes witnessed SCITT logs ($2k > n + f$) with sharded nullifiers and split-custody leaves wrapped in VCDM~2.0 COSE envelopes, achieving formal machine-checked guarantees without global ledger replication.
+
+\begin{thebibliography}{9}\small
+\bibitem{ct} B.~Laurie, A.~Langley, and E.~Kasper, ``Certificate Transparency (RFC 6962 / RFC 9162),'' IETF.
+\bibitem{scitt} H.~Birkholz, A.~Delignat-Lavaud, C.~Fournet, et al., ``An Architecture for SCITT (RFC 9943) and COSE Receipts (RFC 9942),'' IETF, 2026.
+\bibitem{c2sp} C2SP Specification, ``Signed Checkpoints, \texttt{tlog-tiles}, and \texttt{tlog-witness},'' \url{https://c2sp.org/}.
+\bibitem{vcdm} M.~Sporny, D.~Longley, and D.~Chadwick, ``Verifiable Credentials Data Model v2.0,'' W3C Recommendation.
+\bibitem{oid4vp} O.~Terbu, T.~Lodderstedt, K.~Yasuda, and T.~Looker, ``OpenID for Verifiable Presentations,'' OpenID Foundation.
+\bibitem{cose} J.~Schaad, ``CBOR Object Signing and Encryption (COSE): Structures and Process (RFC 9052),'' IETF.
+\bibitem{frost} C.~Komlo and I.~Goldberg, ``FROST: Flexible Round-Optimized Schnorr Threshold Signatures,'' SAC 2020.
+\bibitem{repo} D.~G.~Redkar, ``Torn Note Cryptography Repository, Lean~4 Formalization, and Golden Test Vectors,'' \url{https://github.com/darshanredkar11/torn-note-cryptography}.
+\end{thebibliography}
+
+\end{document}
