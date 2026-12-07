@@ -5,6 +5,7 @@ java/.gradle/
 java/build/
 java/business-identity-wallet/build/
 lean/.lake/
+rust/target/
 *.class
 .idea/
 .vscode/
