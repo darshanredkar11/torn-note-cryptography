@@ -9,6 +9,7 @@ use crate::merkle::Digest;
 const DELEGATE_DOMAIN: &[u8] = b"TORN-TRUSTLOG/delegate/v1\0";
 const BATCH_DOMAIN: &[u8] = b"TORN-TRUSTLOG/batch/v1\0";
 const REVOKE_DOMAIN: &[u8] = b"TORN-TRUSTLOG/revoke/v1\0";
+const SPEND_ANCHOR_DOMAIN: &[u8] = b"TORN-TRUSTLOG/spend-batch-anchor/v1\0";
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum PolicyError {
@@ -45,6 +46,16 @@ pub enum PolicyError {
         last_epoch: u64,
         new_epoch: u64,
     },
+    #[error("spend batch anchor must commit to at least one nullifier")]
+    EmptySpendAnchor,
+    #[error("unexpected spend anchor epoch for shard {shard_id}: expected {expected}, got {got}")]
+    NonMonotonicAnchorEpoch {
+        shard_id: u32,
+        expected: u64,
+        got: u64,
+    },
+    #[error("shard public key mismatch for registry '{registry_id}' shard {shard_id}")]
+    ShardKeyMismatch { registry_id: String, shard_id: u32 },
     #[error("canonical serialization failed")]
     SerializationFailed,
 }
@@ -80,11 +91,23 @@ pub struct RevocationEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpendBatchAnchor {
+    pub registry_id: String,
+    pub shard_id: u32,
+    pub epoch: u64,
+    pub nullifier_count: u64,
+    pub nullifier_root: Digest,
+    pub shard_pk: [u8; 32],
+    pub signature: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TrustLogEvent {
     Delegate(DelegationCert),
     Batch(BatchManifest),
     Revoke(RevocationEvent),
+    SpendBatchAnchor(SpendBatchAnchor),
 }
 
 fn push_len_prefixed(buf: &mut Vec<u8>, bytes: &[u8]) {
@@ -192,6 +215,41 @@ impl RevocationEvent {
     }
 }
 
+impl SpendBatchAnchor {
+    pub fn canonical_signing_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::from(SPEND_ANCHOR_DOMAIN);
+        push_len_prefixed(&mut out, self.registry_id.as_bytes());
+        out.extend_from_slice(&self.shard_id.to_be_bytes());
+        out.extend_from_slice(&self.epoch.to_be_bytes());
+        out.extend_from_slice(&self.nullifier_count.to_be_bytes());
+        push_len_prefixed(&mut out, &self.nullifier_root);
+        push_len_prefixed(&mut out, &self.shard_pk);
+        out
+    }
+
+    pub fn sign(
+        shard_key: &SigningKey,
+        registry_id: impl Into<String>,
+        shard_id: u32,
+        epoch: u64,
+        nullifier_count: u64,
+        nullifier_root: Digest,
+    ) -> Self {
+        let mut anchor = Self {
+            registry_id: registry_id.into(),
+            shard_id,
+            epoch,
+            nullifier_count,
+            nullifier_root,
+            shard_pk: shard_key.verifying_key().to_bytes(),
+            signature: Vec::new(),
+        };
+        let sig = shard_key.sign(&anchor.canonical_signing_bytes());
+        anchor.signature = sig.to_bytes().to_vec();
+        anchor
+    }
+}
+
 impl TrustLogEvent {
     /// Deterministic CBOR encoding hashed directly into `LogCRHF` (`0x00 || payload`).
     pub fn to_canonical_bytes(&self) -> Result<Vec<u8>, PolicyError> {
@@ -223,6 +281,8 @@ pub struct RegistrationPolicy {
     issued_batches: HashMap<String, u64>,
     issued_notes: HashMap<String, u64>,
     seen_batch_ids: HashSet<String>,
+    next_anchor_epoch: HashMap<(String, u32), u64>,
+    shard_keys: HashMap<(String, u32), [u8; 32]>,
 }
 
 impl RegistrationPolicy {
@@ -234,6 +294,8 @@ impl RegistrationPolicy {
             issued_batches: HashMap::new(),
             issued_notes: HashMap::new(),
             seen_batch_ids: HashSet::new(),
+            next_anchor_epoch: HashMap::new(),
+            shard_keys: HashMap::new(),
         }
     }
 
@@ -359,6 +421,36 @@ impl RegistrationPolicy {
                 self.seen_batch_ids.insert(batch.batch_id.clone());
                 *self.issued_batches.entry(batch.delegate_id.clone()).or_insert(0) += 1;
                 *self.issued_notes.entry(batch.delegate_id.clone()).or_insert(0) += batch.note_count;
+                Ok(())
+            }
+            TrustLogEvent::SpendBatchAnchor(anchor) => {
+                if anchor.nullifier_count == 0 {
+                    return Err(PolicyError::EmptySpendAnchor);
+                }
+                verify_ed25519(
+                    &anchor.shard_pk,
+                    &anchor.canonical_signing_bytes(),
+                    &anchor.signature,
+                )?;
+                let key = (anchor.registry_id.clone(), anchor.shard_id);
+                if let Some(&expected_pk) = self.shard_keys.get(&key) {
+                    if expected_pk != anchor.shard_pk {
+                        return Err(PolicyError::ShardKeyMismatch {
+                            registry_id: anchor.registry_id.clone(),
+                            shard_id: anchor.shard_id,
+                        });
+                    }
+                }
+                let expected_epoch = self.next_anchor_epoch.get(&key).copied().unwrap_or(0);
+                if anchor.epoch != expected_epoch {
+                    return Err(PolicyError::NonMonotonicAnchorEpoch {
+                        shard_id: anchor.shard_id,
+                        expected: expected_epoch,
+                        got: anchor.epoch,
+                    });
+                }
+                self.shard_keys.entry(key.clone()).or_insert(anchor.shard_pk);
+                self.next_anchor_epoch.insert(key, expected_epoch + 1);
                 Ok(())
             }
         }
