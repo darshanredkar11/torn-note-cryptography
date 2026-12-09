@@ -1,6 +1,6 @@
 [package]
 name = "torn-note-vc-envelope"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
 description = "W3C VCDM 2.0 COSE envelopes (vc+cose / vp+cose) and OpenID4VP verifier pipeline for Torn Note"
@@ -15,4 +15,6 @@ serde_json = "1"
 sha2 = "0.10"
 thiserror = "2"
 torn-note-nullifier-registry = { path = "../nullifier-registry" }
+torn-note-oblivious-relay = { path = "../oblivious-relay" }
 torn-note-trust-log = { path = "../trust-log" }
+torn-note-zk-stark = { path = "../zk-stark" }

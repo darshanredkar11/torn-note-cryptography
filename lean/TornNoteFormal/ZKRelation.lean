@@ -1,6 +1,6 @@
 /-
   TornNoteFormal.ZKRelation
-  Formal mathematical validation of the ZK Torn Note relation (`docs/RESEARCH_WHITEPAPER.md`,
+  Formal mathematical validation of the ZK Torn Note relation (`docs/releases/v0.1.0/RESEARCH_WHITEPAPER_V0_1.md`,
   `zk/reference.js`, and `zk/circuit/TornNote.circom`), aligned under Track 1:
 
   1. Complete ZK relation soundness with `batchId` bound into both `η` and `txDigest`.
@@ -53,7 +53,7 @@ def merkleEval {C : ZKConfig} (leaf : C.Field)
 def zkNullifier {C : ZKConfig} (batchId : C.Field) (w : ZKWitness C) : C.Field :=
   C.hashNullifier (C.hashNullKey w.x w.zA w.zB) w.noteId batchId
 
-/-- Complete ZK relation matching `zk/circuit/TornNote.circom`, `zk/reference.js`, and `docs/RESEARCH_WHITEPAPER.md` (§2.5). -/
+/-- Complete ZK relation matching `zk/circuit/TornNote.circom`, `zk/reference.js`, and `docs/releases/v0.1.0/RESEARCH_WHITEPAPER_V0_1.md` (§2.5). -/
 def zkRelation {C : ZKConfig} (depth : Nat) (pub : ZKPublicStatement C) (w : ZKWitness C) : Prop :=
   C.validScalar w.x ∧ C.validScalar w.zA ∧ C.validScalar w.zB ∧
   w.siblings.length = depth ∧ w.pathBits.length = depth ∧

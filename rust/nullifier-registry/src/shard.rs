@@ -1,14 +1,27 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 use torn_note_trust_log::merkle::{hash_leaf, tlog_root, Digest};
 use torn_note_trust_log::policy::{SpendBatchAnchor, TrustLogEvent};
+use torn_note_trust_log::pqc::{HybridKeypair, PqPublicKey, PqSignature, PqSigningKey, SignatureSuite};
 use torn_note_trust_log::service::{ServiceError, TrustLog};
 use torn_note_trust_log::witness::Witness;
 
+use crate::wal::{ShardWal, WalEntry, WalError};
+
 const SPEND_RECEIPT_DOMAIN: &[u8] = b"TORN-NULLIFIER/spend-receipt/v1\0";
+const TRIPWIRE_COMMIT_DOMAIN: &[u8] = b"TORN-TRIPWIRE/commit/v2\0";
+
+pub fn tripwire_commitment(eta: &[u8; 32]) -> Digest {
+    let mut h = Sha256::new();
+    h.update(TRIPWIRE_COMMIT_DOMAIN);
+    h.update(eta);
+    h.finalize().into()
+}
 
 #[derive(Debug, Error)]
 pub enum RegistryError {
@@ -32,6 +45,12 @@ pub enum RegistryError {
     InvalidSignature,
     #[error("trust log anchoring failed: {0}")]
     TrustLog(#[from] ServiceError),
+    #[error("403 TripwireTriggeredBatchRevoked: decoy nullifier {eta_hex} triggered emergency revocation of batch '{batch_id}'")]
+    TripwireTriggeredBatchRevoked { batch_id: String, eta_hex: String },
+    #[error("403 BatchRevoked: batch '{batch_id}' is permanently revoked (tripwire or Root HSM)")]
+    BatchRevoked { batch_id: String },
+    #[error("shard WAL failure: {0}")]
+    Wal(#[from] WalError),
 }
 
 /// Deterministic shard routing: `shard_id = u32::from_be_bytes(eta[0..4]) % num_shards`.
@@ -57,6 +76,12 @@ pub struct SpendReceipt {
     pub shard_epoch: u64,
     pub shard_pk: [u8; 32],
     pub signature: Vec<u8>,
+    #[serde(default)]
+    pub signature_suite: SignatureSuite,
+    #[serde(default)]
+    pub shard_pq_pk: Option<PqPublicKey>,
+    #[serde(default)]
+    pub pq_signature: Option<PqSignature>,
 }
 
 fn push_len_prefixed(buf: &mut Vec<u8>, bytes: &[u8]) {
@@ -83,8 +108,23 @@ impl SpendReceipt {
             .map_err(|_| RegistryError::InvalidSignature)?;
         let sig = Signature::from_slice(&self.signature)
             .map_err(|_| RegistryError::InvalidSignature)?;
-        vk.verify(&self.canonical_signing_bytes(), &sig)
-            .map_err(|_| RegistryError::InvalidSignature)
+        let bytes = self.canonical_signing_bytes();
+        vk.verify(&bytes, &sig)
+            .map_err(|_| RegistryError::InvalidSignature)?;
+        if self.signature_suite == SignatureSuite::HybridPq {
+            let pq_pk = self
+                .shard_pq_pk
+                .as_ref()
+                .ok_or(RegistryError::InvalidSignature)?;
+            let pq_sig = self
+                .pq_signature
+                .as_ref()
+                .ok_or(RegistryError::InvalidSignature)?;
+            pq_pk
+                .verify(&bytes, pq_sig)
+                .map_err(|_| RegistryError::InvalidSignature)?;
+        }
+        Ok(())
     }
 }
 
@@ -112,9 +152,13 @@ pub struct NullifierShard {
     shard_id: u32,
     num_shards: u32,
     signing_key: SigningKey,
+    pq_signing_key: Option<PqSigningKey>,
     shard_epoch: u64,
     records: HashMap<[u8; 32], NullifierRecord>,
     unanchored_etas: Vec<[u8; 32]>,
+    batch_tripwires: HashMap<String, HashSet<Digest>>,
+    revoked_batches: HashSet<String>,
+    wal: Option<ShardWal>,
 }
 
 impl NullifierShard {
@@ -135,10 +179,112 @@ impl NullifierShard {
             shard_id,
             num_shards,
             signing_key,
+            pq_signing_key: None,
             shard_epoch: 0,
             records: HashMap::new(),
             unanchored_etas: Vec::new(),
+            batch_tripwires: HashMap::new(),
+            revoked_batches: HashSet::new(),
+            wal: None,
         })
+    }
+
+    pub fn new_hybrid(
+        registry_id: impl Into<String>,
+        shard_id: u32,
+        num_shards: u32,
+        keypair: HybridKeypair,
+    ) -> Result<Self, RegistryError> {
+        let mut s = Self::new(registry_id, shard_id, num_shards, keypair.ed25519)?;
+        s.pq_signing_key = Some(keypair.pq);
+        Ok(s)
+    }
+
+    /// Open or recover a crash-safe persistent shard backed by a SHA-256-checksummed WAL.
+    pub fn open_with_wal(
+        wal_path: impl AsRef<Path>,
+        registry_id: impl Into<String>,
+        shard_id: u32,
+        num_shards: u32,
+        signing_key: SigningKey,
+        pq_signing_key: Option<PqSigningKey>,
+    ) -> Result<Self, RegistryError> {
+        let mut shard = Self::new(registry_id, shard_id, num_shards, signing_key)?;
+        shard.pq_signing_key = pq_signing_key;
+        let (wal, entries) = ShardWal::open(wal_path)?;
+        for entry in entries {
+            match entry {
+                WalEntry::RegisterTripwires { batch_id, commitments } => {
+                    shard
+                        .batch_tripwires
+                        .entry(batch_id)
+                        .or_default()
+                        .extend(commitments);
+                }
+                WalEntry::Commit { receipt } => {
+                    let eta = receipt.eta;
+                    shard.records.insert(
+                        eta,
+                        NullifierRecord {
+                            status: SpendStatus::Consumed,
+                            commit_count: 1,
+                            receipt,
+                        },
+                    );
+                    if !shard.unanchored_etas.contains(&eta) {
+                        shard.unanchored_etas.push(eta);
+                    }
+                }
+                WalEntry::TripwireRevoke { batch_id, .. } => {
+                    shard.revoked_batches.insert(batch_id);
+                }
+                WalEntry::AnchorEpoch { new_epoch, .. } => {
+                    shard.unanchored_etas.clear();
+                    shard.shard_epoch = new_epoch;
+                }
+            }
+        }
+        shard.wal = Some(wal);
+        Ok(shard)
+    }
+
+    pub fn is_batch_revoked(&self, batch_id: &str) -> bool {
+        self.revoked_batches.contains(batch_id)
+    }
+
+    pub fn register_batch_tripwires(
+        &mut self,
+        batch_id: &str,
+        commitments: Vec<Digest>,
+    ) -> Result<(), RegistryError> {
+        if batch_id.is_empty() {
+            return Err(RegistryError::InvalidBatchId);
+        }
+        if commitments.is_empty() {
+            return Ok(());
+        }
+        if let Some(wal) = &mut self.wal {
+            wal.append(&WalEntry::RegisterTripwires {
+                batch_id: batch_id.to_string(),
+                commitments: commitments.clone(),
+            })?;
+        }
+        self.batch_tripwires
+            .entry(batch_id.to_string())
+            .or_default()
+            .extend(commitments);
+        Ok(())
+    }
+
+    pub fn mark_batch_revoked(&mut self, batch_id: &str, eta: [u8; 32]) -> Result<(), RegistryError> {
+        if let Some(wal) = &mut self.wal {
+            wal.append(&WalEntry::TripwireRevoke {
+                batch_id: batch_id.to_string(),
+                eta,
+            })?;
+        }
+        self.revoked_batches.insert(batch_id.to_string());
+        Ok(())
     }
 
     pub fn shard_id(&self) -> u32 {
@@ -182,6 +328,26 @@ impl NullifierShard {
             });
         }
 
+        if self.revoked_batches.contains(batch_id) {
+            return Err(RegistryError::BatchRevoked {
+                batch_id: batch_id.to_string(),
+            });
+        }
+
+        // Tripwire trapdoor check BEFORE normal spend commit!
+        let trap_commit = tripwire_commitment(&eta);
+        let is_tripwire = self
+            .batch_tripwires
+            .get(batch_id)
+            .is_some_and(|set| set.contains(&trap_commit));
+        if is_tripwire {
+            self.mark_batch_revoked(batch_id, eta)?;
+            return Err(RegistryError::TripwireTriggeredBatchRevoked {
+                batch_id: batch_id.to_string(),
+                eta_hex: hex::encode(eta),
+            });
+        }
+
         if let Some(existing) = self.records.get(&eta) {
             if existing.receipt.tx_digest == tx_digest && existing.receipt.batch_id == batch_id {
                 return Ok(existing.receipt.clone());
@@ -193,6 +359,11 @@ impl NullifierShard {
             });
         }
 
+        let suite = if self.pq_signing_key.is_some() {
+            SignatureSuite::HybridPq
+        } else {
+            SignatureSuite::ClassicalEd25519
+        };
         let mut receipt = SpendReceipt {
             registry_id: self.registry_id.clone(),
             eta,
@@ -202,9 +373,22 @@ impl NullifierShard {
             shard_epoch: self.shard_epoch,
             shard_pk: self.shard_public_key(),
             signature: Vec::new(),
+            signature_suite: suite,
+            shard_pq_pk: self.pq_signing_key.as_ref().map(PqSigningKey::public_key),
+            pq_signature: None,
         };
-        let sig = self.signing_key.sign(&receipt.canonical_signing_bytes());
+        let tbs = receipt.canonical_signing_bytes();
+        let sig = self.signing_key.sign(&tbs);
         receipt.signature = sig.to_bytes().to_vec();
+        if let Some(pq_sk) = &self.pq_signing_key {
+            receipt.pq_signature = Some(pq_sk.sign(&tbs));
+        }
+
+        if let Some(wal) = &mut self.wal {
+            wal.append(&WalEntry::Commit {
+                receipt: receipt.clone(),
+            })?;
+        }
 
         self.records.insert(
             eta,
@@ -233,19 +417,42 @@ impl NullifierShard {
         let leaf_hashes: Vec<Digest> = self.unanchored_etas.iter().map(|e| hash_leaf(e)).collect();
         let nullifier_root = tlog_root(&leaf_hashes).expect("non-empty unanchored_etas");
 
-        let anchor = SpendBatchAnchor::sign(
-            &self.signing_key,
-            &self.registry_id,
-            self.shard_id,
-            self.shard_epoch,
-            leaf_hashes.len() as u64,
-            nullifier_root,
-        );
+        let anchor = if let Some(pq_sk) = &self.pq_signing_key {
+            let kp = HybridKeypair {
+                ed25519: self.signing_key.clone(),
+                pq: pq_sk.clone(),
+            };
+            SpendBatchAnchor::sign_hybrid(
+                &kp,
+                &self.registry_id,
+                self.shard_id,
+                self.shard_epoch,
+                leaf_hashes.len() as u64,
+                nullifier_root,
+            )
+        } else {
+            SpendBatchAnchor::sign(
+                &self.signing_key,
+                &self.registry_id,
+                self.shard_id,
+                self.shard_epoch,
+                leaf_hashes.len() as u64,
+                nullifier_root,
+            )
+        };
         let appended = log.append_with_witnesses(
             TrustLogEvent::SpendBatchAnchor(anchor.clone()),
             witnesses,
             now_ms,
         )?;
+
+        if let Some(wal) = &mut self.wal {
+            wal.append(&WalEntry::AnchorEpoch {
+                shard_id: self.shard_id,
+                new_epoch: self.shard_epoch + 1,
+                nullifier_root,
+            })?;
+        }
 
         self.unanchored_etas.clear();
         self.shard_epoch += 1;

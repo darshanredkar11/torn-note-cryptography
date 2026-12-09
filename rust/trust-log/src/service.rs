@@ -71,6 +71,25 @@ impl TrustLog {
         })
     }
 
+    pub fn new_hybrid(
+        origin: impl Into<String>,
+        log_signing_key: SigningKey,
+        root_hybrid_pk: &crate::pqc::HybridPublicKey,
+        witness_policy: WitnessPolicy,
+    ) -> Result<Self, ServiceError> {
+        witness_policy.validate()?;
+        Ok(Self {
+            origin: origin.into(),
+            log_signing_key,
+            policy: RegistrationPolicy::new_hybrid(root_hybrid_pk),
+            witness_policy,
+            statements: Vec::new(),
+            events: Vec::new(),
+            leaf_hashes: Vec::new(),
+            latest_checkpoint: None,
+        })
+    }
+
     pub fn origin(&self) -> &str {
         &self.origin
     }

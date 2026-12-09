@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::merkle::{verify_consistency, Digest};
+use crate::pqc::{HybridKeypair, PqPublicKey, PqSignature, PqSigningKey};
 
 const CHECKPOINT_DOMAIN: &[u8] = b"TORN-TRUSTLOG/checkpoint/v1\0";
 const COSIGN_DOMAIN: &[u8] = b"TORN-TRUSTLOG/cosign/v1\0";
@@ -57,6 +58,8 @@ impl Checkpoint {
 pub struct WitnessInfo {
     pub witness_id: String,
     pub public_key: [u8; 32],
+    #[serde(default)]
+    pub pq_public_key: Option<PqPublicKey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +67,8 @@ pub struct WitnessCosignature {
     pub witness_id: String,
     pub timestamp_ms: u64,
     pub signature: Vec<u8>,
+    #[serde(default)]
+    pub pq_signature: Option<PqSignature>,
 }
 
 impl WitnessCosignature {
@@ -130,6 +135,7 @@ struct LogTrackState {
 pub struct Witness {
     witness_id: String,
     signing_key: SigningKey,
+    pq_signing_key: Option<PqSigningKey>,
     logs: HashMap<String, LogTrackState>,
 }
 
@@ -138,6 +144,16 @@ impl Witness {
         Self {
             witness_id: witness_id.into(),
             signing_key,
+            pq_signing_key: None,
+            logs: HashMap::new(),
+        }
+    }
+
+    pub fn new_hybrid(witness_id: impl Into<String>, keypair: HybridKeypair) -> Self {
+        Self {
+            witness_id: witness_id.into(),
+            signing_key: keypair.ed25519,
+            pq_signing_key: Some(keypair.pq),
             logs: HashMap::new(),
         }
     }
@@ -146,6 +162,7 @@ impl Witness {
         WitnessInfo {
             witness_id: self.witness_id.clone(),
             public_key: self.signing_key.verifying_key().to_bytes(),
+            pq_public_key: self.pq_signing_key.as_ref().map(PqSigningKey::public_key),
         }
     }
 
@@ -235,10 +252,12 @@ impl Witness {
 
         let msg = WitnessCosignature::canonical_signing_bytes(checkpoint, now_ms);
         let sig = self.signing_key.sign(&msg);
+        let pq_signature = self.pq_signing_key.as_ref().map(|sk| sk.sign(&msg));
         Ok(WitnessCosignature {
             witness_id: self.witness_id.clone(),
             timestamp_ms: now_ms,
             signature: sig.to_bytes().to_vec(),
+            pq_signature,
         })
     }
 }
@@ -259,15 +278,15 @@ pub fn verify_witness_quorum(
         });
     }
 
-    let witness_keys: HashMap<&str, [u8; 32]> = policy
+    let witness_keys: HashMap<&str, ([u8; 32], Option<&PqPublicKey>)> = policy
         .witnesses
         .iter()
-        .map(|w| (w.witness_id.as_str(), w.public_key))
+        .map(|w| (w.witness_id.as_str(), (w.public_key, w.pq_public_key.as_ref())))
         .collect();
 
     let mut verified_ids = HashSet::new();
     for cosig in cosignatures {
-        let Some(&pk) = witness_keys.get(cosig.witness_id.as_str()) else {
+        let Some(&(pk, pq_pk_opt)) = witness_keys.get(cosig.witness_id.as_str()) else {
             continue;
         };
         if verified_ids.contains(cosig.witness_id.as_str()) {
@@ -280,9 +299,18 @@ pub fn verify_witness_quorum(
             continue;
         };
         let msg = WitnessCosignature::canonical_signing_bytes(checkpoint, cosig.timestamp_ms);
-        if vk.verify(&msg, &sig).is_ok() {
-            verified_ids.insert(cosig.witness_id.as_str());
+        if vk.verify(&msg, &sig).is_err() {
+            continue;
         }
+        if let Some(pq_pk) = pq_pk_opt {
+            let Some(pq_sig) = cosig.pq_signature.as_ref() else {
+                continue;
+            };
+            if pq_pk.verify(&msg, pq_sig).is_err() {
+                continue;
+            }
+        }
+        verified_ids.insert(cosig.witness_id.as_str());
     }
 
     if verified_ids.len() < policy.quorum_k {

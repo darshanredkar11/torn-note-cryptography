@@ -228,7 +228,7 @@ Input: vp_cose, expected_nonce, expected_aud, root_pk, log_pk, origin, witness_p
 
 ### 6.1 Multi-Runtime Architecture & Golden Vector Lock
 
-Four independent toolchains enforce byte-level parity against [`vectors/v1_golden.json`](../vectors/v1_golden.json) (a 3-note odd-leaf `EMPTY_LEAF` tree, V1 wallet envelopes, Ed25519 deterministic signatures, and `zkReference` vectors):
+Four independent toolchains enforce byte-level parity against [`vectors/v1_golden.json`](../../../vectors/v1_golden.json) (a 3-note odd-leaf `EMPTY_LEAF` tree, V1 wallet envelopes, Ed25519 deterministic signatures, and `zkReference` vectors):
 
 | Toolchain | Scope & Verified Targets | Latest Observed Test / Build Result |
 |---|---|---|

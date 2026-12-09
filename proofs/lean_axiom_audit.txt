@@ -10,3 +10,9 @@
 'TornNoteFormal.TrustLog.consistency_proof_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
 'TornNoteFormal.TrustLog.witness_quorum_anti_equivocation' depends on axioms: [propext, Classical.choice, Quot.sound]
 'TornNoteFormal.TrustLog.delegation_quota_invariant' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.CurveFreeZKRelation.nullifier_binds_secrets_pq' does not depend on any axioms
+'TornNoteFormal.CurveFreeZKRelation.same_note_distinct_tx_same_nullifier_pq' depends on axioms: [propext]
+'TornNoteFormal.TripwireRevocation.revoked_batch_blocks_all_future_spends' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'TornNoteFormal.VelocityPolicy.velocity_bound_invariant' depends on axioms: [propext, Classical.choice, Quot.sound]

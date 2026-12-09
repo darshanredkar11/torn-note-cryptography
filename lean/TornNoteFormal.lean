@@ -7,3 +7,6 @@ import TornNoteFormal.SpendStateMachine
 import TornNoteFormal.ZKRelation
 import TornNoteFormal.ShamirGF256
 import TornNoteFormal.TrustLog
+import TornNoteFormal.CurveFreeZKRelation
+import TornNoteFormal.TripwireRevocation
+import TornNoteFormal.VelocityPolicy

@@ -1,0 +1,9 @@
+{
+  "version": "v0.2.0",
+  "prove_avg_ms": 2.736,
+  "verify_avg_ms": 0.601,
+  "proof_json_bytes": 63978,
+  "rounds": 20,
+  "elliptic_curves": 0,
+  "nullifier_hex": "4ebfb85ee7f540a7c0f946aca17b27eaf2a6d7e813f83ab35968436c96623713"
+}

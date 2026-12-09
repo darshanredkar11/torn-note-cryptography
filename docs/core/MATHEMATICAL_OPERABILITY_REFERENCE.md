@@ -1,7 +1,7 @@
 # Torn Note Mathematical Specification & Component Operability Reference
 
-**Document Scope:** Bottom-up formal specification, algebraic invariants, runtime mappings, and operational contracts for all twelve protocol layers of [`torn-note-cryptography`](https://github.com/darshanredkar11/torn-note-cryptography).  
-**Verified Baseline:** Lean 4 (`v4.36.0`, Lake 5.0.0), Rust (`rustc 1.97.0` 3-crate workspace), Java 21 (`Gradle 9.2.0`), Node.js (`v24.5.0`), Circom (`2.2.3`), and Cross-Language Golden Vectors ([`vectors/v1_golden.json`](../vectors/v1_golden.json)).
+**Document Scope:** Bottom-up formal specification, algebraic invariants, runtime mappings, and operational contracts for all core protocol layers (Chapters 1–12) plus `v0.2.0` curve-free PQC & active-nullification extensions in [`torn-note-cryptography`](https://github.com/darshanredkar11/torn-note-cryptography).  
+**Verified Baseline:** Lean 4 (`v4.36.0`, Lake 5.0.0, **9 modules**), Rust (`rustc` **5-crate workspace**), Java 21 (`Gradle 9.2.0`), Node.js (`v24.5.0`), Circom (`2.2.3` legacy `v0.1.0` reference), and Cross-Language Golden Vectors ([`vectors/v1_golden.json`](../../vectors/v1_golden.json)).
 
 ---
 
@@ -49,20 +49,20 @@ Where Java `DataOutputStream.writeInt` / `ByteBuffer.putInt` writes $\mathrm{BE}
 
 | Lean Theorem / Definition | File | Guarantee |
 |---|---|---|
-| `natToBE4_injective` | [`lean/TornNoteFormal/Merkle.lean`](../lean/TornNoteFormal/Merkle.lean) | $\mathrm{BE}_{32}(a) = \mathrm{BE}_{32}(b) \implies a = b$ for $a, b < 2^{32}$ |
-| `encodePart_prefix_injective` | [`lean/TornNoteFormal/Merkle.lean`](../lean/TornNoteFormal/Merkle.lean) | Prefix equality of $\mathsf{encodePart}(a) \parallel r_1 = \mathsf{encodePart}(b) \parallel r_2$ forces $a = b \land r_1 = r_2$ |
-| `encodeTuple_injective` | [`lean/TornNoteFormal/Merkle.lean`](../lean/TornNoteFormal/Merkle.lean) | Equal-arity `encodeTuple ps = encodeTuple qs` with all parts $< 2^{32}$ forces $ps = qs$ |
-| `rawConcat_not_injective` | [`lean/TornNoteFormal/Merkle.lean`](../lean/TornNoteFormal/Merkle.lean) | Counterexample: `rawConcat [[1,2],[3]] = rawConcat [[1],[2,3]]` despite `[[1,2],[3]] ≠ [[1],[2,3]]` |
+| `natToBE4_injective` | [`lean/TornNoteFormal/Merkle.lean`](../../lean/TornNoteFormal/Merkle.lean) | $\mathrm{BE}_{32}(a) = \mathrm{BE}_{32}(b) \implies a = b$ for $a, b < 2^{32}$ |
+| `encodePart_prefix_injective` | [`lean/TornNoteFormal/Merkle.lean`](../../lean/TornNoteFormal/Merkle.lean) | Prefix equality of $\mathsf{encodePart}(a) \parallel r_1 = \mathsf{encodePart}(b) \parallel r_2$ forces $a = b \land r_1 = r_2$ |
+| `encodeTuple_injective` | [`lean/TornNoteFormal/Merkle.lean`](../../lean/TornNoteFormal/Merkle.lean) | Equal-arity `encodeTuple ps = encodeTuple qs` with all parts $< 2^{32}$ forces $ps = qs$ |
+| `rawConcat_not_injective` | [`lean/TornNoteFormal/Merkle.lean`](../../lean/TornNoteFormal/Merkle.lean) | Counterexample: `rawConcat [[1,2],[3]] = rawConcat [[1],[2,3]]` despite `[[1,2],[3]] ≠ [[1],[2,3]]` |
 
 ### D. Cross-Runtime Implementation Mapping
 
 | Runtime | Implementation Symbol | File |
 |---|---|---|
-| **Lean 4** | `natToBE4`, `encodePart`, `encodeTuple` | [`lean/TornNoteFormal/Merkle.lean`](../lean/TornNoteFormal/Merkle.lean) |
-| **Node.js** | `encodeTuple(parts)` | [`node/index.js`](../node/index.js) |
-| **ZK Ref (JS)** | `H(...parts)` (`length.writeUInt32BE`) | [`zk/reference.js`](../zk/reference.js) |
-| **Java** | `TornNote.updateLengthPrefixed`, `TransactionEnvelopeV1.writeBytes`, `NoteAuthorizationEnvelopeV1.writeBytes` | [`java/src/main/java/io/tornnote/TornNote.java`](../java/src/main/java/io/tornnote/TornNote.java) |
-| **Rust** | `push_len_prefixed` (in `policy.rs`, `shard.rs`, `models.rs`) | [`rust/trust-log/src/policy.rs`](../rust/trust-log/src/policy.rs) |
+| **Lean 4** | `natToBE4`, `encodePart`, `encodeTuple` | [`lean/TornNoteFormal/Merkle.lean`](../../lean/TornNoteFormal/Merkle.lean) |
+| **Node.js** | `encodeTuple(parts)` | [`node/index.js`](../../node/index.js) |
+| **ZK Ref (JS)** | `H(...parts)` (`length.writeUInt32BE`) | [`zk/reference.js`](../../zk/reference.js) |
+| **Java** | `TornNote.updateLengthPrefixed`, `TransactionEnvelopeV1.writeBytes`, `NoteAuthorizationEnvelopeV1.writeBytes` | [`java/src/main/java/io/tornnote/TornNote.java`](../../java/src/main/java/io/tornnote/TornNote.java) |
+| **Rust** | `push_len_prefixed` (in `policy.rs`, `shard.rs`, `models.rs`) | [`rust/trust-log/src/policy.rs`](../../rust/trust-log/src/policy.rs) |
 
 ### E. Operational Contract
 
@@ -103,21 +103,21 @@ Let $\mathcal{H} = \mathbb{B}^{32}$ denote 256-bit SHA-256 digests:
 
 | Lean Theorem / Definition | File | Guarantee |
 |---|---|---|
-| `odd_leaf_duplication_root_collision` | [`lean/TornNoteFormal/Merkle.lean`](../lean/TornNoteFormal/Merkle.lean) | Proves naive `merkleRoot [a,b,c] = merkleRoot [a,b,c,c]` |
-| `padded_three_leaves_eq`, `padded_tail_distinct_from_dup` | [`lean/TornNoteFormal/Merkle.lean`](../lean/TornNoteFormal/Merkle.lean) | `padLeaves E [a,b,c] = [a,b,c,E] ≠ [a,b,c,c]` when `c ≠ E` |
-| `perfectTree_verify_sound` | [`lean/TornNoteFormal/Merkle.lean`](../lean/TornNoteFormal/Merkle.lean) | Under `HashInjective h`, verified depth-$d$ path recovers `tree.leafAt path = some leafVal` |
-| `verifyMerkleStrict_rejects_padding_slot` | [`lean/TornNoteFormal/Merkle.lean`](../lean/TornNoteFormal/Merkle.lean) | Unconditionally returns `false` if `noteCount ≤ index` |
-| `verifyMerkleStrict_rejects_high_bits` | [`lean/TornNoteFormal/Merkle.lean`](../lean/TornNoteFormal/Merkle.lean) | Unconditionally returns `false` if `index >>> proof.length ≠ 0` |
+| `odd_leaf_duplication_root_collision` | [`lean/TornNoteFormal/Merkle.lean`](../../lean/TornNoteFormal/Merkle.lean) | Proves naive `merkleRoot [a,b,c] = merkleRoot [a,b,c,c]` |
+| `padded_three_leaves_eq`, `padded_tail_distinct_from_dup` | [`lean/TornNoteFormal/Merkle.lean`](../../lean/TornNoteFormal/Merkle.lean) | `padLeaves E [a,b,c] = [a,b,c,E] ≠ [a,b,c,c]` when `c ≠ E` |
+| `perfectTree_verify_sound` | [`lean/TornNoteFormal/Merkle.lean`](../../lean/TornNoteFormal/Merkle.lean) | Under `HashInjective h`, verified depth-$d$ path recovers `tree.leafAt path = some leafVal` |
+| `verifyMerkleStrict_rejects_padding_slot` | [`lean/TornNoteFormal/Merkle.lean`](../../lean/TornNoteFormal/Merkle.lean) | Unconditionally returns `false` if `noteCount ≤ index` |
+| `verifyMerkleStrict_rejects_high_bits` | [`lean/TornNoteFormal/Merkle.lean`](../../lean/TornNoteFormal/Merkle.lean) | Unconditionally returns `false` if `index >>> proof.length ≠ 0` |
 
 ### D. Cross-Runtime Implementation Mapping
 
 | Runtime | Symbols | File |
 |---|---|---|
-| **Lean 4** | `expectedDepth`, `padLeaves`, `verifyMerkleSteps`, `verifyMerkleStrict` | [`lean/TornNoteFormal/Merkle.lean`](../lean/TornNoteFormal/Merkle.lean) |
-| **Node.js** | `EMPTY_LEAF`, `expectedDepth`, `padLeaves`, `hashNode`, `leaf`, `merkleRoot`, `merkleProof`, `verifyMerkle` | [`node/index.js`](../node/index.js) |
-| **ZK Ref (JS)** | `EMPTY_LEAF`, `expectedDepth`, `padLeaves`, `hashPair`, `merkleRoot`, `merkleProof`, `verifyMerkle` | [`zk/reference.js`](../zk/reference.js) |
-| **Java** | `TornNote.emptyLeaf`, `expectedDepth`, `padLeaves`, `hashNode`, `leaf`, `root`, `proof`, `verifyMerkle` | [`java/src/main/java/io/tornnote/TornNote.java`](../java/src/main/java/io/tornnote/TornNote.java) |
-| **Rust (VC)** | `expected_depth`, `hash_core_leaf`, `hash_core_node`, `verify_core_merkle_strict` | [`rust/vc-envelope/src/models.rs`](../rust/vc-envelope/src/models.rs) |
+| **Lean 4** | `expectedDepth`, `padLeaves`, `verifyMerkleSteps`, `verifyMerkleStrict` | [`lean/TornNoteFormal/Merkle.lean`](../../lean/TornNoteFormal/Merkle.lean) |
+| **Node.js** | `EMPTY_LEAF`, `expectedDepth`, `padLeaves`, `hashNode`, `leaf`, `merkleRoot`, `merkleProof`, `verifyMerkle` | [`node/index.js`](../../node/index.js) |
+| **ZK Ref (JS)** | `EMPTY_LEAF`, `expectedDepth`, `padLeaves`, `hashPair`, `merkleRoot`, `merkleProof`, `verifyMerkle` | [`zk/reference.js`](../../zk/reference.js) |
+| **Java** | `TornNote.emptyLeaf`, `expectedDepth`, `padLeaves`, `hashNode`, `leaf`, `root`, `proof`, `verifyMerkle` | [`java/src/main/java/io/tornnote/TornNote.java`](../../java/src/main/java/io/tornnote/TornNote.java) |
+| **Rust (VC)** | `expected_depth`, `hash_core_leaf`, `hash_core_node`, `verify_core_merkle_strict` | [`rust/vc-envelope/src/models.rs`](../../rust/vc-envelope/src/models.rs) |
 
 ### E. Operational Contract
 
@@ -157,18 +157,18 @@ Protects encrypted identity vaults at rest (`node/identity-vault.js`) using an A
 
 | Lean Theorem | File | Guarantee |
 |---|---|---|
-| `gfMul_comm`, `gfMul_assoc`, `gfMul_xor_left`, `gfMul_inv_cancel` | [`lean/TornNoteFormal/ShamirGF256.lean`](../lean/TornNoteFormal/ShamirGF256.lean) | Verifies exact `BitVec 8` field axioms modulo `0x11b` (`a * gfInv a = 1` for $a \ne 0$) via `bv_decide` LRAT SAT proofs |
-| `shamir_two_share_reconstruct` | [`lean/TornNoteFormal/ShamirGF256.lean`](../lean/TornNoteFormal/ShamirGF256.lean) | Proves exact 2-share Lagrange recovery over any `ShamirField` |
-| `shamir_single_share_perfect_secrecy`, `shamir_two_of_three_perfect_secrecy` | [`lean/TornNoteFormal/ShamirGF256.lean`](../lean/TornNoteFormal/ShamirGF256.lean) | Any $t-1$ shares ($t \in \{2,3\}$) with distinct nonzero $x$ match every candidate secret $s' \in F$ (zero entropy leakage) |
-| `admitAll_sound` | [`lean/TornNoteFormal/ShamirGF256.lean`](../lean/TornNoteFormal/ShamirGF256.lean) | `boundDecrypt` admits only enrolled (`factorRefs`), signature-verified shares with distinct nonzero $x$ and distinct `index` |
+| `gfMul_comm`, `gfMul_assoc`, `gfMul_xor_left`, `gfMul_inv_cancel` | [`lean/TornNoteFormal/ShamirGF256.lean`](../../lean/TornNoteFormal/ShamirGF256.lean) | Verifies exact `BitVec 8` field axioms modulo `0x11b` (`a * gfInv a = 1` for $a \ne 0$) via `bv_decide` LRAT SAT proofs |
+| `shamir_two_share_reconstruct` | [`lean/TornNoteFormal/ShamirGF256.lean`](../../lean/TornNoteFormal/ShamirGF256.lean) | Proves exact 2-share Lagrange recovery over any `ShamirField` |
+| `shamir_single_share_perfect_secrecy`, `shamir_two_of_three_perfect_secrecy` | [`lean/TornNoteFormal/ShamirGF256.lean`](../../lean/TornNoteFormal/ShamirGF256.lean) | Any $t-1$ shares ($t \in \{2,3\}$) with distinct nonzero $x$ match every candidate secret $s' \in F$ (zero entropy leakage) |
+| `admitAll_sound` | [`lean/TornNoteFormal/ShamirGF256.lean`](../../lean/TornNoteFormal/ShamirGF256.lean) | `boundDecrypt` admits only enrolled (`factorRefs`), signature-verified shares with distinct nonzero $x$ and distinct `index` |
 
 ### D. Cross-Runtime Implementation Mapping
 
 | Runtime | Symbols | File |
 |---|---|---|
-| **Lean 4** | `gfMulBV`, `gfMul`, `gfInv`, `ShamirField UInt8`, `evalPoly`, `lagrangeCombine`, `admitStep`, `admitAll` | [`lean/TornNoteFormal/ShamirGF256.lean`](../lean/TornNoteFormal/ShamirGF256.lean) |
-| **Node.js (Field/SSS)** | `mul`, `pow`, `inv`, `split`, `combine` | [`node/shamir.js`](../node/shamir.js) |
-| **Node.js (Bound Vault)** | `boundEncrypt`, `signShare`, `boundDecrypt`, `cipherHash`, `digestFor` | [`node/bound-shamir.js`](../node/bound-shamir.js), [`node/identity-vault.js`](../node/identity-vault.js) |
+| **Lean 4** | `gfMulBV`, `gfMul`, `gfInv`, `ShamirField UInt8`, `evalPoly`, `lagrangeCombine`, `admitStep`, `admitAll` | [`lean/TornNoteFormal/ShamirGF256.lean`](../../lean/TornNoteFormal/ShamirGF256.lean) |
+| **Node.js (Field/SSS)** | `mul`, `pow`, `inv`, `split`, `combine` | [`node/shamir.js`](../../node/shamir.js) |
+| **Node.js (Bound Vault)** | `boundEncrypt`, `signShare`, `boundDecrypt`, `cipherHash`, `digestFor` | [`node/bound-shamir.js`](../../node/bound-shamir.js), [`node/identity-vault.js`](../../node/identity-vault.js) |
 
 ### E. Operational Contract
 
@@ -201,18 +201,18 @@ Separates long-lived account identity (`master`) from pre-issued note custody fa
 
 | Lean Theorem | File | Guarantee |
 |---|---|---|
-| `verifyCore_complete` | [`lean/TornNoteFormal/Authorization.lean`](../lean/TornNoteFormal/Authorization.lean) | Honestly issued, unspent notes with all 3 valid signatures always verify (`= true`) |
-| `strict_subset_insufficiency` | [`lean/TornNoteFormal/Authorization.lean`](../lean/TornNoteFormal/Authorization.lean) | Under `EUFCMA`, if any strict subset of `{M, A, B}` is compromised (covering all 7 strict subsets $\emptyset, \{M\}, \{A\}, \{B\}, \{M,A\}, \{M,B\}, \{A,B\}$), verifier outputs `false` |
-| `no_out_of_inventory_fabrication` | [`lean/TornNoteFormal/Authorization.lean`](../lean/TornNoteFormal/Authorization.lean) | Under `EUFCMA` + `CollisionResistant`, even if `pkMaster` is compromised and `(pkA', pkB')` are attacker-chosen, uncompromised `trustedIssuerPk` rejects any note outside `issuedNotes` |
-| `scaffolding_key_homomorphism` | [`lean/TornNoteFormal/Authorization.lean`](../lean/TornNoteFormal/Authorization.lean) | Formal proof of $sG_0 = X + Z_A + Z_B$ |
+| `verifyCore_complete` | [`lean/TornNoteFormal/Authorization.lean`](../../lean/TornNoteFormal/Authorization.lean) | Honestly issued, unspent notes with all 3 valid signatures always verify (`= true`) |
+| `strict_subset_insufficiency` | [`lean/TornNoteFormal/Authorization.lean`](../../lean/TornNoteFormal/Authorization.lean) | Under `EUFCMA`, if any strict subset of `{M, A, B}` is compromised (covering all 7 strict subsets $\emptyset, \{M\}, \{A\}, \{B\}, \{M,A\}, \{M,B\}, \{A,B\}$), verifier outputs `false` |
+| `no_out_of_inventory_fabrication` | [`lean/TornNoteFormal/Authorization.lean`](../../lean/TornNoteFormal/Authorization.lean) | Under `EUFCMA` + `CollisionResistant`, even if `pkMaster` is compromised and `(pkA', pkB')` are attacker-chosen, uncompromised `trustedIssuerPk` rejects any note outside `issuedNotes` |
+| `scaffolding_key_homomorphism` | [`lean/TornNoteFormal/Authorization.lean`](../../lean/TornNoteFormal/Authorization.lean) | Formal proof of $sG_0 = X + Z_A + Z_B$ |
 
 ### D. Cross-Runtime Implementation Mapping
 
 | Runtime | Symbols | File |
 |---|---|---|
-| **Lean 4** | `CryptoSpec`, `EUFCMA`, `CollisionResistant`, `verifyCore`, `GroupModule`, `scaffolding_key_homomorphism` | [`lean/TornNoteFormal/Authorization.lean`](../lean/TornNoteFormal/Authorization.lean) |
-| **Java** | `TornNote.keys`, `authorize`, `authorizeAvailable`, `verifyAuthorization`, `authorizeBound`, `verifyBoundAuthorization`, `SignatureSet` | [`java/src/main/java/io/tornnote/TornNote.java`](../java/src/main/java/io/tornnote/TornNote.java) |
-| **Node.js** | `keyPair`, `authorize`, `verifyAuthorization`, `sign`, `verify` | [`node/index.js`](../node/index.js) |
+| **Lean 4** | `CryptoSpec`, `EUFCMA`, `CollisionResistant`, `verifyCore`, `GroupModule`, `scaffolding_key_homomorphism` | [`lean/TornNoteFormal/Authorization.lean`](../../lean/TornNoteFormal/Authorization.lean) |
+| **Java** | `TornNote.keys`, `authorize`, `authorizeAvailable`, `verifyAuthorization`, `authorizeBound`, `verifyBoundAuthorization`, `SignatureSet` | [`java/src/main/java/io/tornnote/TornNote.java`](../../java/src/main/java/io/tornnote/TornNote.java) |
+| **Node.js** | `keyPair`, `authorize`, `verifyAuthorization`, `sign`, `verify` | [`node/index.js`](../../node/index.js) |
 
 ### E. Operational Contract
 
@@ -247,18 +247,18 @@ Prevents "blind signing", payload reordering malleability, cross-protocol signat
 
 | Lean Theorem | File | Guarantee |
 |---|---|---|
-| `exact_action_binding_legacy` | [`lean/TornNoteFormal/Authorization.lean`](../lean/TornNoteFormal/Authorization.lean) | Under `EUFCMA` + `CollisionResistant`, signatures valid for `tx₁` cannot verify for `tx₂ ≠ tx₁` |
-| `legacy_and_bound_domain_separated` | [`lean/TornNoteFormal/Authorization.lean`](../lean/TornNoteFormal/Authorization.lean) | Length-prefixed `legacyAuthMessage` and `boundAuthMessage` are disjoint (`≠`) because element 0 differs (`"TORN-NOTE/tx/v1"` vs `"TORN-NOTE/bound-authorization/v1\0"`) |
-| `v1_prevents_note_splicing` | [`lean/TornNoteFormal/Authorization.lean`](../lean/TornNoteFormal/Authorization.lean) | Equal `noteAuthDigestPreimage` under `CollisionResistant` forces identical `(noteId, pkA, pkB)` |
+| `exact_action_binding_legacy` | [`lean/TornNoteFormal/Authorization.lean`](../../lean/TornNoteFormal/Authorization.lean) | Under `EUFCMA` + `CollisionResistant`, signatures valid for `tx₁` cannot verify for `tx₂ ≠ tx₁` |
+| `legacy_and_bound_domain_separated` | [`lean/TornNoteFormal/Authorization.lean`](../../lean/TornNoteFormal/Authorization.lean) | Length-prefixed `legacyAuthMessage` and `boundAuthMessage` are disjoint (`≠`) because element 0 differs (`"TORN-NOTE/tx/v1"` vs `"TORN-NOTE/bound-authorization/v1\0"`) |
+| `v1_prevents_note_splicing` | [`lean/TornNoteFormal/Authorization.lean`](../../lean/TornNoteFormal/Authorization.lean) | Equal `noteAuthDigestPreimage` under `CollisionResistant` forces identical `(noteId, pkA, pkB)` |
 
 ### D. Cross-Runtime Implementation Mapping
 
 | Runtime | Symbols | File |
 |---|---|---|
-| **Lean 4** | `legacyAuthMessage`, `noteAuthDigestPreimage`, `boundAuthMessage`, `manifestMessage` | [`lean/TornNoteFormal/Authorization.lean`](../lean/TornNoteFormal/Authorization.lean) |
-| **Java** | `TransactionEnvelopeV1`, `NoteAuthorizationEnvelopeV1`, `TornNote.digest`, `TornNote.boundAuthorizationDigest`, `InventoryManifest` | [`TransactionEnvelopeV1.java`](../java/business-identity-wallet/src/main/java/io/tornnote/wallet/TransactionEnvelopeV1.java), [`NoteAuthorizationEnvelopeV1.java`](../java/business-identity-wallet/src/main/java/io/tornnote/wallet/NoteAuthorizationEnvelopeV1.java) |
-| **Node.js** | `txDigest`, `boundAuthorizationDigest` | [`node/index.js`](../node/index.js) |
-| **ZK Ref (JS)** | `canonicalTransactionBytes`, `transactionDigest` | [`zk/reference.js`](../zk/reference.js) |
+| **Lean 4** | `legacyAuthMessage`, `noteAuthDigestPreimage`, `boundAuthMessage`, `manifestMessage` | [`lean/TornNoteFormal/Authorization.lean`](../../lean/TornNoteFormal/Authorization.lean) |
+| **Java** | `TransactionEnvelopeV1`, `NoteAuthorizationEnvelopeV1`, `TornNote.digest`, `TornNote.boundAuthorizationDigest`, `InventoryManifest` | [`TransactionEnvelopeV1.java`](../../java/business-identity-wallet/src/main/java/io/tornnote/wallet/TransactionEnvelopeV1.java), [`NoteAuthorizationEnvelopeV1.java`](../../java/business-identity-wallet/src/main/java/io/tornnote/wallet/NoteAuthorizationEnvelopeV1.java) |
+| **Node.js** | `txDigest`, `boundAuthorizationDigest` | [`node/index.js`](../../node/index.js) |
+| **ZK Ref (JS)** | `canonicalTransactionBytes`, `transactionDigest` | [`zk/reference.js`](../../zk/reference.js) |
 
 ### E. Operational Contract
 
@@ -299,18 +299,18 @@ Operating over the BN254 scalar field $\mathbb{F}_p$ and BabyJubjub prime subgro
 
 | Lean Theorem | File | Guarantee |
 |---|---|---|
-| `boolean_constraint_iff`, `selector_sound`, `selector_malleable_without_boolean_constraint` | [`lean/TornNoteFormal/Merkle.lean`](../lean/TornNoteFormal/Merkle.lean) | Proves $b(b-1)=0 \iff b \in \{0,1\}$; proves $b=2$ forges non-leaf combinations when omitted |
-| `nullifier_independent_of_transaction`, `same_note_distinct_tx_same_nullifier` | [`lean/TornNoteFormal/ZKRelation.lean`](../lean/TornNoteFormal/ZKRelation.lean) | Two distinct transactions on the same note and `batchId` emit identical $\eta$ |
-| `nullifier_uniquely_binds_note_secrets` | [`lean/TornNoteFormal/ZKRelation.lean`](../lean/TornNoteFormal/ZKRelation.lean) | Under injective `hashNullKey` and `hashNullifier`, equal $\eta$ uniquely binds $(x, z_A, z_B, \mathrm{noteId}, \mathrm{batchId})$ |
-| `no_scalar_alias_below_suborder`, `circom_rejects_zero_scalar`, `strict_rejects_zero_scalar` | [`lean/TornNoteFormal/ZKRelation.lean`](../lean/TornNoteFormal/ZKRelation.lean) | Eliminates scalar aliasing and guarantees rejection of $s = 0$ (identity point) |
+| `boolean_constraint_iff`, `selector_sound`, `selector_malleable_without_boolean_constraint` | [`lean/TornNoteFormal/Merkle.lean`](../../lean/TornNoteFormal/Merkle.lean) | Proves $b(b-1)=0 \iff b \in \{0,1\}$; proves $b=2$ forges non-leaf combinations when omitted |
+| `nullifier_independent_of_transaction`, `same_note_distinct_tx_same_nullifier` | [`lean/TornNoteFormal/ZKRelation.lean`](../../lean/TornNoteFormal/ZKRelation.lean) | Two distinct transactions on the same note and `batchId` emit identical $\eta$ |
+| `nullifier_uniquely_binds_note_secrets` | [`lean/TornNoteFormal/ZKRelation.lean`](../../lean/TornNoteFormal/ZKRelation.lean) | Under injective `hashNullKey` and `hashNullifier`, equal $\eta$ uniquely binds $(x, z_A, z_B, \mathrm{noteId}, \mathrm{batchId})$ |
+| `no_scalar_alias_below_suborder`, `circom_rejects_zero_scalar`, `strict_rejects_zero_scalar` | [`lean/TornNoteFormal/ZKRelation.lean`](../../lean/TornNoteFormal/ZKRelation.lean) | Eliminates scalar aliasing and guarantees rejection of $s = 0$ (identity point) |
 
 ### D. Cross-Runtime Implementation Mapping
 
 | Runtime | Symbols | File |
 |---|---|---|
-| **Circom 2.2.3** | `ValidBabyJubScalar`, `PrivateMerkleMembership(depth)`, `TornNote(8)` | [`zk/circuit/TornNote.circom`](../zk/circuit/TornNote.circom) |
-| **Lean 4** | `ZKConfig`, `ZKWitness`, `ZKPublicStatement`, `zkNullifier`, `zkRelation`, `circomScalarValid`, `babyJubSubOrder` | [`lean/TornNoteFormal/ZKRelation.lean`](../lean/TornNoteFormal/ZKRelation.lean) |
-| **ZK Ref (JS)** | `hashLeaf`, `deriveNullifierKey`, `deriveNullifier`, `transactionDigest`, `publicPoint`, `relation`, `buildPublicStatement`, `NullifierSet` | [`zk/reference.js`](../zk/reference.js) |
+| **Circom 2.2.3** | `ValidBabyJubScalar`, `PrivateMerkleMembership(depth)`, `TornNote(8)` | [`zk/circuit/TornNote.circom`](../../zk/circuit/TornNote.circom) |
+| **Lean 4** | `ZKConfig`, `ZKWitness`, `ZKPublicStatement`, `zkNullifier`, `zkRelation`, `circomScalarValid`, `babyJubSubOrder` | [`lean/TornNoteFormal/ZKRelation.lean`](../../lean/TornNoteFormal/ZKRelation.lean) |
+| **ZK Ref (JS)** | `hashLeaf`, `deriveNullifierKey`, `deriveNullifier`, `transactionDigest`, `publicPoint`, `relation`, `buildPublicStatement`, `NullifierSet` | [`zk/reference.js`](../../zk/reference.js) |
 
 ### E. Operational Contract
 
@@ -355,18 +355,18 @@ stateDiagram-v2
 
 | Lean Theorem / Definition | File | Guarantee |
 |---|---|---|
-| `StoreInvariant`, `init_invariant`, `step_preserves_invariant` | [`lean/TornNoteFormal/SpendStateMachine.lean`](../lean/TornNoteFormal/SpendStateMachine.lean) | Inductive step preservation for all 6 transition constructors (`create`, `claimOk`, `claimExpired`, `commitOk`, `commitReject`, `invalidate`) |
-| `reachable_store_invariant` | [`lean/TornNoteFormal/SpendStateMachine.lean`](../lean/TornNoteFormal/SpendStateMachine.lean) | Across every reachable trace: $\forall k,\, \mathrm{commitCount}(k) \le 1$, $\mathrm{spentNotes}(k) = \mathrm{true} \iff \mathrm{commitCount}(k) = 1$, and $\forall ik\, ob,\, \mathrm{outbox}(ik) = \mathrm{some}(ob) \implies \mathrm{spentNotes}(ob.\mathrm{spendKey}) = \mathrm{true}$ |
-| `terminal_state_immutable` | [`lean/TornNoteFormal/SpendStateMachine.lean`](../lean/TornNoteFormal/SpendStateMachine.lean) | States `consumed`, `invalid`, and `expired` never transition again |
+| `StoreInvariant`, `init_invariant`, `step_preserves_invariant` | [`lean/TornNoteFormal/SpendStateMachine.lean`](../../lean/TornNoteFormal/SpendStateMachine.lean) | Inductive step preservation for all 6 transition constructors (`create`, `claimOk`, `claimExpired`, `commitOk`, `commitReject`, `invalidate`) |
+| `reachable_store_invariant` | [`lean/TornNoteFormal/SpendStateMachine.lean`](../../lean/TornNoteFormal/SpendStateMachine.lean) | Across every reachable trace: $\forall k,\, \mathrm{commitCount}(k) \le 1$, $\mathrm{spentNotes}(k) = \mathrm{true} \iff \mathrm{commitCount}(k) = 1$, and $\forall ik\, ob,\, \mathrm{outbox}(ik) = \mathrm{some}(ob) \implies \mathrm{spentNotes}(ob.\mathrm{spendKey}) = \mathrm{true}$ |
+| `terminal_state_immutable` | [`lean/TornNoteFormal/SpendStateMachine.lean`](../../lean/TornNoteFormal/SpendStateMachine.lean) | States `consumed`, `invalid`, and `expired` never transition again |
 
 ### D. Cross-Runtime Implementation Mapping
 
 | Runtime | Symbols | File |
 |---|---|---|
-| **Lean 4** | `ChallengeState`, `PendingChallenge`, `StoreState`, `Step`, `Reachable`, `reachable_store_invariant`, `terminal_state_immutable` | [`lean/TornNoteFormal/SpendStateMachine.lean`](../lean/TornNoteFormal/SpendStateMachine.lean) |
-| **Java (Interface/Mem)** | `BoundAuthorizationStore`, `PendingAssertion`, `OutboxCommand`, `BoundAuthorizationStore.InMemory` | [`BoundAuthorizationStore.java`](../java/business-identity-wallet/src/main/java/io/tornnote/wallet/BoundAuthorizationStore.java) |
-| **Java (Service/Mongo)** | `WebAuthnBoundAuthorizationService`, `MongoBoundAuthorizationStore` | [`WebAuthnBoundAuthorizationService.java`](../java/business-identity-wallet/src/main/java/io/tornnote/wallet/WebAuthnBoundAuthorizationService.java) |
-| **ZK Ref (JS)** | `NullifierSet.consumeAtomically`, `NullifierSet.has` | [`zk/reference.js`](../zk/reference.js) |
+| **Lean 4** | `ChallengeState`, `PendingChallenge`, `StoreState`, `Step`, `Reachable`, `reachable_store_invariant`, `terminal_state_immutable` | [`lean/TornNoteFormal/SpendStateMachine.lean`](../../lean/TornNoteFormal/SpendStateMachine.lean) |
+| **Java (Interface/Mem)** | `BoundAuthorizationStore`, `PendingAssertion`, `OutboxCommand`, `BoundAuthorizationStore.InMemory` | [`BoundAuthorizationStore.java`](../../java/business-identity-wallet/src/main/java/io/tornnote/wallet/BoundAuthorizationStore.java) |
+| **Java (Service/Mongo)** | `WebAuthnBoundAuthorizationService`, `MongoBoundAuthorizationStore` | [`WebAuthnBoundAuthorizationService.java`](../../java/business-identity-wallet/src/main/java/io/tornnote/wallet/WebAuthnBoundAuthorizationService.java) |
+| **ZK Ref (JS)** | `NullifierSet.consumeAtomically`, `NullifierSet.has` | [`zk/reference.js`](../../zk/reference.js) |
 
 ### E. Operational Contract
 
@@ -399,17 +399,17 @@ $$\mathsf{tlogRoot}(D[0..n]) = \begin{cases} \text{none} & n = 0 \\ D[0] & n = 1
 
 | Lean Theorem / Definition | File | Guarantee |
 |---|---|---|
-| `LogCRHF` | [`lean/TornNoteFormal/TrustLog.lean`](../lean/TornNoteFormal/TrustLog.lean) | Hypothesis bundle: `leaf_inj`, `node_inj`, and `disjoint` ($\forall x\, l\, r,\, \text{hashLeaf } x \ne \text{hashNode } l\, r$) |
-| `largestPow2Lt_bounds`, `largestPow2Lt_between` | [`lean/TornNoteFormal/TrustLog.lean`](../lean/TornNoteFormal/TrustLog.lean) | Bounds $1 \le k < n \le 2k$ and invariance on $k < n_1 \le n_2$ |
-| `tlogRoot_some_iff_nonempty`, `tlogRoot_injective_same_len` | [`lean/TornNoteFormal/TrustLog.lean`](../lean/TornNoteFormal/TrustLog.lean) | Under `LogCRHF`, equal-length logs with equal `tlogRoot` are identical entry-by-entry |
-| `consistency_proof_sound` | [`lean/TornNoteFormal/TrustLog.lean`](../lean/TornNoteFormal/TrustLog.lean) | Any verified `verifyCProof` between $(n_1, r_1)$ and $(n_2, r_2)$ forces $xs \prec ys$ (exact prefix match $\forall i < n_1$) |
+| `LogCRHF` | [`lean/TornNoteFormal/TrustLog.lean`](../../lean/TornNoteFormal/TrustLog.lean) | Hypothesis bundle: `leaf_inj`, `node_inj`, and `disjoint` ($\forall x\, l\, r,\, \text{hashLeaf } x \ne \text{hashNode } l\, r$) |
+| `largestPow2Lt_bounds`, `largestPow2Lt_between` | [`lean/TornNoteFormal/TrustLog.lean`](../../lean/TornNoteFormal/TrustLog.lean) | Bounds $1 \le k < n \le 2k$ and invariance on $k < n_1 \le n_2$ |
+| `tlogRoot_some_iff_nonempty`, `tlogRoot_injective_same_len` | [`lean/TornNoteFormal/TrustLog.lean`](../../lean/TornNoteFormal/TrustLog.lean) | Under `LogCRHF`, equal-length logs with equal `tlogRoot` are identical entry-by-entry |
+| `consistency_proof_sound` | [`lean/TornNoteFormal/TrustLog.lean`](../../lean/TornNoteFormal/TrustLog.lean) | Any verified `verifyCProof` between $(n_1, r_1)$ and $(n_2, r_2)$ forces $xs \prec ys$ (exact prefix match $\forall i < n_1$) |
 
 ### D. Cross-Runtime Implementation Mapping
 
 | Runtime | Symbols | File |
 |---|---|---|
-| **Lean 4** | `LogCRHF`, `largestPow2Lt`, `tlogRoot`, `CProof`, `verifyCProof`, `consistency_proof_sound` | [`lean/TornNoteFormal/TrustLog.lean`](../lean/TornNoteFormal/TrustLog.lean) |
-| **Rust** | `hash_leaf`, `hash_node`, `largest_pow2_lt`, `tlog_root`, `prove_inclusion`, `verify_inclusion`, `prove_consistency`, `verify_consistency`, `tile_path`, `compute_tile` | [`rust/trust-log/src/merkle.rs`](../rust/trust-log/src/merkle.rs) |
+| **Lean 4** | `LogCRHF`, `largestPow2Lt`, `tlogRoot`, `CProof`, `verifyCProof`, `consistency_proof_sound` | [`lean/TornNoteFormal/TrustLog.lean`](../../lean/TornNoteFormal/TrustLog.lean) |
+| **Rust** | `hash_leaf`, `hash_node`, `largest_pow2_lt`, `tlog_root`, `prove_inclusion`, `verify_inclusion`, `prove_consistency`, `verify_consistency`, `tile_path`, `compute_tile` | [`rust/trust-log/src/merkle.rs`](../../rust/trust-log/src/merkle.rs) |
 
 ### E. Operational Contract
 
@@ -444,16 +444,16 @@ Let $W$ be the configured witness set of size $|W| = n$, $B \subseteq W$ with $|
 
 | Lean Theorem | File | Guarantee |
 |---|---|---|
-| `quorum_honest_intersection` | [`lean/TornNoteFormal/TrustLog.lean`](../lean/TornNoteFormal/TrustLog.lean) | If $Q_1, Q_2 \subseteq W$ are `Nodup`, $|B| \le f$, and $|Q_1| + |Q_2| > |W| + f$, then $\exists w \in Q_1 \cap Q_2 \land w \notin B$ |
-| `witness_quorum_anti_equivocation` | [`lean/TornNoteFormal/TrustLog.lean`](../lean/TornNoteFormal/TrustLog.lean) | Under $2k > n + f$, any two $k$-of-$n$ witnessed checkpoints $(n_1, r_1), (n_2, r_2)$ satisfy $\text{Consistent}(c_1, c_2) \lor \text{Consistent}(c_2, c_1)$ |
-| `two_k_gt_n_insufficient_with_one_byzantine` | [`lean/TornNoteFormal/TrustLog.lean`](../lean/TornNoteFormal/TrustLog.lean) | Counterexample (`n=3, k=2, f=1`): $2k = 4 > 3$, yet $Q_1 = [0, 2]$ and $Q_2 = [1, 2]$ intersect solely at Byzantine witness `2` |
+| `quorum_honest_intersection` | [`lean/TornNoteFormal/TrustLog.lean`](../../lean/TornNoteFormal/TrustLog.lean) | If $Q_1, Q_2 \subseteq W$ are `Nodup`, $|B| \le f$, and $|Q_1| + |Q_2| > |W| + f$, then $\exists w \in Q_1 \cap Q_2 \land w \notin B$ |
+| `witness_quorum_anti_equivocation` | [`lean/TornNoteFormal/TrustLog.lean`](../../lean/TornNoteFormal/TrustLog.lean) | Under $2k > n + f$, any two $k$-of-$n$ witnessed checkpoints $(n_1, r_1), (n_2, r_2)$ satisfy $\text{Consistent}(c_1, c_2) \lor \text{Consistent}(c_2, c_1)$ |
+| `two_k_gt_n_insufficient_with_one_byzantine` | [`lean/TornNoteFormal/TrustLog.lean`](../../lean/TornNoteFormal/TrustLog.lean) | Counterexample (`n=3, k=2, f=1`): $2k = 4 > 3$, yet $Q_1 = [0, 2]$ and $Q_2 = [1, 2]$ intersect solely at Byzantine witness `2` |
 
 ### D. Cross-Runtime Implementation Mapping
 
 | Runtime | Symbols | File |
 |---|---|---|
-| **Lean 4** | `quorum_honest_intersection`, `witness_quorum_anti_equivocation`, `two_k_gt_n_insufficient_with_one_byzantine` | [`lean/TornNoteFormal/TrustLog.lean`](../lean/TornNoteFormal/TrustLog.lean) |
-| **Rust** | `Checkpoint`, `WitnessInfo`, `WitnessCosignature`, `WitnessPolicy`, `WitnessPolicy::validate`, `Witness`, `Witness::add_checkpoint`, `verify_witness_quorum` | [`rust/trust-log/src/witness.rs`](../rust/trust-log/src/witness.rs) |
+| **Lean 4** | `quorum_honest_intersection`, `witness_quorum_anti_equivocation`, `two_k_gt_n_insufficient_with_one_byzantine` | [`lean/TornNoteFormal/TrustLog.lean`](../../lean/TornNoteFormal/TrustLog.lean) |
+| **Rust** | `Checkpoint`, `WitnessInfo`, `WitnessCosignature`, `WitnessPolicy`, `WitnessPolicy::validate`, `Witness`, `Witness::add_checkpoint`, `verify_witness_quorum` | [`rust/trust-log/src/witness.rs`](../../rust/trust-log/src/witness.rs) |
 
 ### E. Operational Contract
 
@@ -495,18 +495,18 @@ Combines preventive log admission rules (RFC 9943 Registration Policy) with self
 
 | Lean Theorem / Definition | File | Guarantee |
 |---|---|---|
-| `PolicyAdmittedLog` | [`lean/TornNoteFormal/TrustLog.lean`](../lean/TornNoteFormal/TrustLog.lean) | Inductive admission predicate enforcing `hasActiveCert`, `noteCount <= cert.maxNoteCount`, and `issuedBatchCount < cert.maxBatches` |
-| `delegation_quota_invariant` | [`lean/TornNoteFormal/TrustLog.lean`](../lean/TornNoteFormal/TrustLog.lean) | For every `PolicyAdmittedLog`: `issuedBatchCount <= capBatches` and `issuedNoteCount <= capBatches * capNotes` |
-| `unpoliced_log_allows_over_issuance` | [`lean/TornNoteFormal/TrustLog.lean`](../lean/TornNoteFormal/TrustLog.lean) | Counterexample: unpoliced log allows `[.delegate(10,1), .batch(10), .batch(10)]` yielding `20 > 10` |
+| `PolicyAdmittedLog` | [`lean/TornNoteFormal/TrustLog.lean`](../../lean/TornNoteFormal/TrustLog.lean) | Inductive admission predicate enforcing `hasActiveCert`, `noteCount <= cert.maxNoteCount`, and `issuedBatchCount < cert.maxBatches` |
+| `delegation_quota_invariant` | [`lean/TornNoteFormal/TrustLog.lean`](../../lean/TornNoteFormal/TrustLog.lean) | For every `PolicyAdmittedLog`: `issuedBatchCount <= capBatches` and `issuedNoteCount <= capBatches * capNotes` |
+| `unpoliced_log_allows_over_issuance` | [`lean/TornNoteFormal/TrustLog.lean`](../../lean/TornNoteFormal/TrustLog.lean) | Counterexample: unpoliced log allows `[.delegate(10,1), .batch(10), .batch(10)]` yielding `20 > 10` |
 
 ### D. Cross-Runtime Implementation Mapping
 
 | Runtime | Symbols | File |
 |---|---|---|
-| **Lean 4** | `DelegationCert`, `BatchRecord`, `TrustLogEvent`, `PolicyAdmittedLog`, `delegation_quota_invariant`, `unpoliced_log_allows_over_issuance` | [`lean/TornNoteFormal/TrustLog.lean`](../lean/TornNoteFormal/TrustLog.lean) |
-| **Rust (Policy)** | `DelegationCert`, `BatchManifest`, `RevocationEvent`, `SpendBatchAnchor`, `TrustLogEvent`, `RegistrationPolicy` | [`rust/trust-log/src/policy.rs`](../rust/trust-log/src/policy.rs) |
-| **Rust (COSE)** | `COSE_HEADER_VDS` (`395`), `COSE_HEADER_VDP` (`396`), `VDS_RFC9162_SHA256` (`1`), `VdpInclusionProof`, `issue_inclusion_receipt`, `verify_inclusion_receipt` | [`rust/trust-log/src/cose.rs`](../rust/trust-log/src/cose.rs) |
-| **Rust (Service)** | `TrustLog::append_with_witnesses`, `receipt_for_index`, `committed_revocation_receipts` | [`rust/trust-log/src/service.rs`](../rust/trust-log/src/service.rs) |
+| **Lean 4** | `DelegationCert`, `BatchRecord`, `TrustLogEvent`, `PolicyAdmittedLog`, `delegation_quota_invariant`, `unpoliced_log_allows_over_issuance` | [`lean/TornNoteFormal/TrustLog.lean`](../../lean/TornNoteFormal/TrustLog.lean) |
+| **Rust (Policy)** | `DelegationCert`, `BatchManifest`, `RevocationEvent`, `SpendBatchAnchor`, `TrustLogEvent`, `RegistrationPolicy` | [`rust/trust-log/src/policy.rs`](../../rust/trust-log/src/policy.rs) |
+| **Rust (COSE)** | `COSE_HEADER_VDS` (`395`), `COSE_HEADER_VDP` (`396`), `VDS_RFC9162_SHA256` (`1`), `VdpInclusionProof`, `issue_inclusion_receipt`, `verify_inclusion_receipt` | [`rust/trust-log/src/cose.rs`](../../rust/trust-log/src/cose.rs) |
+| **Rust (Service)** | `TrustLog::append_with_witnesses`, `receipt_for_index`, `committed_revocation_receipts` | [`rust/trust-log/src/service.rs`](../../rust/trust-log/src/service.rs) |
 
 ### E. Operational Contract
 
@@ -539,17 +539,17 @@ Partitions online double-spend consensus across $M$ independent shards so spends
 
 | Invariant / Proof Basis | Source | Guarantee |
 |---|---|---|
-| Single-Spend Mutual Exclusion | [`SpendStateMachine.lean`](../lean/TornNoteFormal/SpendStateMachine.lean) + [`shard.rs`](../rust/nullifier-registry/src/shard.rs) | `commit_count(eta) <= 1` across initial spends, retries, and double-spend conflicts |
-| Idempotent Retry Safety | [`shard.rs`](../rust/nullifier-registry/src/shard.rs) | Identical `(eta, tx_digest, batch_id)` retries neither fail nor duplicate entries in `unanchored_etas` |
-| Crash-Safe Epoch Advancement | [`shard.rs`](../rust/nullifier-registry/src/shard.rs) | `shard_epoch` increments and `unanchored_etas` drains **only after** witnessed `TrustLog` commit returns `Ok` |
+| Single-Spend Mutual Exclusion | [`SpendStateMachine.lean`](../../lean/TornNoteFormal/SpendStateMachine.lean) + [`shard.rs`](../../rust/nullifier-registry/src/shard.rs) | `commit_count(eta) <= 1` across initial spends, retries, and double-spend conflicts |
+| Idempotent Retry Safety | [`shard.rs`](../../rust/nullifier-registry/src/shard.rs) | Identical `(eta, tx_digest, batch_id)` retries neither fail nor duplicate entries in `unanchored_etas` |
+| Crash-Safe Epoch Advancement | [`shard.rs`](../../rust/nullifier-registry/src/shard.rs) | `shard_epoch` increments and `unanchored_etas` drains **only after** witnessed `TrustLog` commit returns `Ok` |
 
 ### D. Cross-Runtime Implementation Mapping
 
 | Runtime | Symbols | File |
 |---|---|---|
-| **Rust (Shard)** | `route_shard`, `SpendStatus`, `SpendReceipt`, `NullifierRecord`, `AnchoredSpendBatch`, `NullifierShard` | [`rust/nullifier-registry/src/shard.rs`](../rust/nullifier-registry/src/shard.rs) |
-| **Rust (Registry)** | `NullifierRegistry::new`, `shard_id_for`, `commit`, `anchor_spend_batch` | [`rust/nullifier-registry/src/registry.rs`](../rust/nullifier-registry/src/registry.rs) |
-| **Rust (HTTP)** | `POST /spend`, `GET /nullifiers/{eta_hex}`, `POST /shards/{shard_id}/anchor` | [`rust/nullifier-registry/src/server.rs`](../rust/nullifier-registry/src/server.rs) |
+| **Rust (Shard)** | `route_shard`, `SpendStatus`, `SpendReceipt`, `NullifierRecord`, `AnchoredSpendBatch`, `NullifierShard` | [`rust/nullifier-registry/src/shard.rs`](../../rust/nullifier-registry/src/shard.rs) |
+| **Rust (Registry)** | `NullifierRegistry::new`, `shard_id_for`, `commit`, `anchor_spend_batch` | [`rust/nullifier-registry/src/registry.rs`](../../rust/nullifier-registry/src/registry.rs) |
+| **Rust (HTTP)** | `POST /spend`, `GET /nullifiers/{eta_hex}`, `POST /shards/{shard_id}/anchor` | [`rust/nullifier-registry/src/server.rs`](../../rust/nullifier-registry/src/server.rs) |
 
 ### E. Operational Contract
 
@@ -611,9 +611,9 @@ sequenceDiagram
 
 | Runtime | Symbols | File |
 |---|---|---|
-| **Rust (DID)** | `ed25519_pk_to_did_key`, `did_key_to_ed25519_pk` | [`rust/vc-envelope/src/did.rs`](../rust/vc-envelope/src/did.rs) |
-| **Rust (Models)** | `DelegationVcPayload`, `BatchManifestVcPayload`, `AuthorizationVpPayload`, `TransparencyLogEvidence`, `CoreSpendProof`, `InnerTornNoteProof`, `VerifiedPresentationSummary`, `verify_core_merkle_strict` | [`rust/vc-envelope/src/models.rs`](../rust/vc-envelope/src/models.rs) |
-| **Rust (Pipeline)** | `issue_delegation_vc`, `issue_batch_manifest_vc`, `issue_authorization_vp`, `RevocationView`, `verify_and_spend_vp` | [`rust/vc-envelope/src/cose_vcdm.rs`](../rust/vc-envelope/src/cose_vcdm.rs) |
+| **Rust (DID)** | `ed25519_pk_to_did_key`, `did_key_to_ed25519_pk` | [`rust/vc-envelope/src/did.rs`](../../rust/vc-envelope/src/did.rs) |
+| **Rust (Models)** | `DelegationVcPayload`, `BatchManifestVcPayload`, `AuthorizationVpPayload`, `TransparencyLogEvidence`, `CoreSpendProof`, `InnerTornNoteProof`, `VerifiedPresentationSummary`, `verify_core_merkle_strict` | [`rust/vc-envelope/src/models.rs`](../../rust/vc-envelope/src/models.rs) |
+| **Rust (Pipeline)** | `issue_delegation_vc`, `issue_batch_manifest_vc`, `issue_authorization_vp`, `RevocationView`, `verify_and_spend_vp` | [`rust/vc-envelope/src/cose_vcdm.rs`](../../rust/vc-envelope/src/cose_vcdm.rs) |
 
 ### E. Operational Contract
 
@@ -628,19 +628,44 @@ Top-level settlement entrypoint tying together Tier 0–2 verifiable logs (Chapt
 
 ## Master Cross-Reference Matrix
 
-Maps every formalized Lean theorem, [`vectors/v1_golden.json`](../vectors/v1_golden.json) field, and automated test across all runtimes.
+Maps every formalized Lean theorem, [`vectors/v1_golden.json`](../../vectors/v1_golden.json) field, and automated test across all runtimes.
 
 | Ch. | Component | Lean 4 Theorem(s) | Golden Vector Field (`vectors/v1_golden.json`) | Automated Test Case(s) |
 |---|---|---|---|---|
-| 1 | `encodeTuple` | `natToBE4_injective`, `encodePart_prefix_injective`, `encodeTuple_injective`, `rawConcat_not_injective` | `core.notes[*].leafHex`, `core.txDigestHex`, `walletV1.boundAuthorizationDigestHex` | Node: `leaf and txDigest use injective length-prefixed encoding and gate legacy raw concat` ([`node/index.test.js`](../node/index.test.js)); Java: `lengthPrefixedHashingPreventsBoundaryCollisionsAndGatesLegacy` ([`TornNoteTest.java`](../java/src/test/java/io/tornnote/TornNoteTest.java)) |
-| 2 | Padded Merkle + `EMPTY_LEAF` | `odd_leaf_duplication_root_collision`, `padded_three_leaves_eq`, `padded_tail_distinct_from_dup`, `perfectTree_verify_sound`, `verifyMerkleStrict_rejects_padding_slot`, `verifyMerkleStrict_rejects_high_bits` | `emptyLeafHex`, `core.noteCount`, `core.expectedDepth`, `core.rootHex`, `core.proofForSelectedIndex`, `zkReference.emptyLeafHex`, `zkReference.rootHex` | Node: `odd-leaf Merkle padding uses domain-separated EMPTY_LEAF and rejects padding slots` ([`node/index.test.js`](../node/index.test.js)); ZK Ref: `odd-leaf inventories use EMPTY_LEAF padding and reject out-of-range or depth-mismatched paths` ([`zk/reference.test.js`](../zk/reference.test.js)); Java: `oddLeafEmptyPaddingAndStrictBounds` ([`TornNoteTest.java`](../java/src/test/java/io/tornnote/TornNoteTest.java)) |
-| 3 | $\mathbb{F}_{2^8}$ & Bound Shamir | `gfMul_comm`, `gfMul_assoc`, `gfMul_inv_cancel`, `shamir_two_share_reconstruct`, `shamir_single_share_perfect_secrecy`, `shamir_two_of_three_perfect_secrecy`, `admitAll_sound` | *(Standalone SSS/Vault binary payloads)* | Node: `any threshold subset reconstructs the original secret`, `duplicate coordinates and malformed shares are rejected` ([`node/shamir.test.js`](../node/shamir.test.js)); `trusted signed shares reconstruct the plaintext`, `public-key substitution is rejected against enrollment refs`, `duplicate presentations do not satisfy a threshold` ([`node/bound-shamir.test.js`](../node/bound-shamir.test.js)); `Torn Note vault round-trips with any two of three valid shares` ([`node/identity-vault.test.js`](../node/identity-vault.test.js)) |
-| 4 | 3-of-3 Custody & Key Homomorphism | `verifyCore_complete`, `strict_subset_insufficiency`, `no_out_of_inventory_fabrication`, `scaffolding_key_homomorphism` | `core.master`, `core.notes[*]`, `core.signatures.{masterHex,aHex,bHex}` | Node: `ed25519 torn note authorize and verify`, `p256 torn note authorize and verify`, `matches cross-language v1_golden.json core and bound vectors` ([`node/index.test.js`](../node/index.test.js)); Java: `bothBackends`, `matchesCrossLanguageV1GoldenVector` ([`TornNoteTest.java`](../java/src/test/java/io/tornnote/TornNoteTest.java)); `stolenMasterKeyIsEnoughForSingleKeyButNotForThreeFactorModels`, `anyMissingTornNoteFactorCausesRejection`, `tornNoteRejectsAnUnissuedAuthorizationObject` ([`AuthorizationComparisonTest.java`](../java/business-identity-wallet/src/test/java/io/tornnote/wallet/AuthorizationComparisonTest.java)); `fabricatedNoteOutsideIssuerInventoryIsRejected` ([`IssuerVerifierSeparationTest.java`](../java/business-identity-wallet/src/test/java/io/tornnote/wallet/IssuerVerifierSeparationTest.java)) |
-| 5 | Canonical Tx & Domain Sep | `exact_action_binding_legacy`, `legacy_and_bound_domain_separated`, `v1_prevents_note_splicing` | `core.transactionUtf8`, `walletV1.{transactionCanonicalHex, transactionDigestHex, idempotencyKey, noteAuthorizationCanonicalHex, noteAuthorizationDigestHex, boundAuthorizationDigestHex, boundSignatures}` | Java: `payloadInsertionOrderDoesNotChangeCanonicalDigest`, `idempotencyKeyIsTenantScopedAndStableForTransactionRetries`, `matchesCrossLanguageV1GoldenVectorWalletEnvelope` ([`TransactionBindingV1Test.java`](../java/business-identity-wallet/src/test/java/io/tornnote/wallet/TransactionBindingV1Test.java)); `compiledLibraryBindsAuthorizationToExactTransaction` ([`BusinessIdentityWalletTest.java`](../java/business-identity-wallet/src/test/java/io/tornnote/wallet/BusinessIdentityWalletTest.java)); ZK Ref: `canonical transaction encoding ignores object insertion order recursively` ([`zk/reference.test.js`](../zk/reference.test.js)) |
-| 6 | Circom ZK & Poseidon | `boolean_constraint_iff`, `selector_sound`, `selector_malleable_without_boolean_constraint`, `nullifier_independent_of_transaction`, `same_note_distinct_tx_same_nullifier`, `nullifier_uniquely_binds_note_secrets`, `no_scalar_alias_below_suborder`, `circom_rejects_zero_scalar` | `zkReference.{batchIdUtf8, notes, rootHex, proofForSelectedIndex, message, nullifierHex, txDigestHex}` | Circom ([`zk/circuit/test.mjs`](../zk/circuit/test.mjs)): 256 positive witnesses + 16 attacks (`path-bit=2`, `scalar-alias`, `zero-scalar-x/zA/zB`, `wrong-batch-id`, etc.) + 10,000 differential vectors; ZK Ref ([`zk/reference.test.js`](../zk/reference.test.js)): `changing batchId changes both nullifier and transactionDigest`, `matches cross-language v1_golden.json zkReference vector` |
-| 7 | Verifier Spend Store | `init_invariant`, `step_preserves_invariant`, `reachable_store_invariant`, `terminal_state_immutable` | *(Runtime stateful boundary)* | Java: `onlyOneConcurrentVerifierCallCanConsumeTheSameNote` ([`IssuerVerifierSeparationTest.java`](../java/business-identity-wallet/src/test/java/io/tornnote/wallet/IssuerVerifierSeparationTest.java)); `replayIsRejectedWhenConventionalBaselineAlsoUsesOneTimeState` ([`AuthorizationComparisonTest.java`](../java/business-identity-wallet/src/test/java/io/tornnote/wallet/AuthorizationComparisonTest.java)); ZK Ref: `nullifier registry rejects replay`, `nullifier registry rolls back on failed settlement` ([`zk/reference.test.js`](../zk/reference.test.js)) |
-| 8 | TrustLog Merkle & Tiles | `largestPow2Lt_bounds`, `largestPow2Lt_between`, `tlogRoot_injective_same_len`, `consistency_proof_sound` | *(LogCRHF CBOR statements)* | Rust ([`trust_log_tests.rs`](../rust/trust-log/tests/trust_log_tests.rs)): `log_crhf_disjoint_and_consistency_sound_for_all_sizes`, `c2sp_tile_paths_and_partial_and_full_tiles` |
-| 9 | Byzantine Witness Quorum | `quorum_honest_intersection`, `witness_quorum_anti_equivocation`, `two_k_gt_n_insufficient_with_one_byzantine` | *(Witness checkpoints)* | Rust ([`trust_log_tests.rs`](../rust/trust-log/tests/trust_log_tests.rs)): `byzantine_quorum_rejects_two_k_gt_n_when_f_is_one`, `witness_returns_409_conflict_on_equivocation_or_rollback_and_rejects_stale_checkpoints`, `http_server_exposes_entries_receipts_tiles_and_witness_409_conflict` |
-| 10 | RFC 9943 Policy & RFC 9942 COSE | `delegation_quota_invariant`, `unpoliced_log_allows_over_issuance` | `zkReference.{batchIdUtf8, noteCount, rootHex}` (tested in anchored batch) | Rust ([`trust_log_tests.rs`](../rust/trust-log/tests/trust_log_tests.rs)): `trust_log_enforces_rfc9943_quota_revocation_and_emits_verifiable_rfc9942_cose_receipts` |
-| 11 | Sharded Nullifier Registry | `reachable_store_invariant` (`commitCount <= 1` applied per shard) | `zkReference.{batchIdUtf8, nullifierHex, txDigestHex, rootHex}` | Rust ([`e2e_lifecycle.rs`](../rust/nullifier-registry/tests/e2e_lifecycle.rs)): `shard_routing_and_spend_state_machine_invariants`, `end_to_end_golden_vector_issuance_spend_conflict_and_trust_log_anchor`, `http_spend_idempotent_409_conflict_and_anchor_endpoint` |
-| 12 | W3C VCDM 2.0 & OpenID4VP | Composes Ch. 1, 2, 4, 5, 8, 9, 10, 11 theorems end-to-end | `core.{noteCount, selectedIndex, notes[2], rootHex, proofForSelectedIndex, txDigestHex, signatures}`, `zkReference.{batchIdUtf8, nullifierHex}` | Rust ([`vc_vp_tests.rs`](../rust/vc-envelope/tests/vc_vp_tests.rs)): `did_key_round_trips_ed25519`, `valid_openid4vp_presentation_verifies_and_spends_nullifier`, `wrong_nonce_or_aud_replay_is_rejected`, `broken_issuer_to_delegate_key_chain_is_rejected`, `tampered_evidence_receipt_is_rejected`, `double_spend_through_vp_returns_double_spend_conflict`, `revoked_delegate_or_batch_is_rejected` |
+| 1 | `encodeTuple` | `natToBE4_injective`, `encodePart_prefix_injective`, `encodeTuple_injective`, `rawConcat_not_injective` | `core.notes[*].leafHex`, `core.txDigestHex`, `walletV1.boundAuthorizationDigestHex` | Node: `leaf and txDigest use injective length-prefixed encoding and gate legacy raw concat` ([`node/index.test.js`](../../node/index.test.js)); Java: `lengthPrefixedHashingPreventsBoundaryCollisionsAndGatesLegacy` ([`TornNoteTest.java`](../../java/src/test/java/io/tornnote/TornNoteTest.java)) |
+| 2 | Padded Merkle + `EMPTY_LEAF` | `odd_leaf_duplication_root_collision`, `padded_three_leaves_eq`, `padded_tail_distinct_from_dup`, `perfectTree_verify_sound`, `verifyMerkleStrict_rejects_padding_slot`, `verifyMerkleStrict_rejects_high_bits` | `emptyLeafHex`, `core.noteCount`, `core.expectedDepth`, `core.rootHex`, `core.proofForSelectedIndex`, `zkReference.emptyLeafHex`, `zkReference.rootHex` | Node: `odd-leaf Merkle padding uses domain-separated EMPTY_LEAF and rejects padding slots` ([`node/index.test.js`](../../node/index.test.js)); ZK Ref: `odd-leaf inventories use EMPTY_LEAF padding and reject out-of-range or depth-mismatched paths` ([`zk/reference.test.js`](../../zk/reference.test.js)); Java: `oddLeafEmptyPaddingAndStrictBounds` ([`TornNoteTest.java`](../../java/src/test/java/io/tornnote/TornNoteTest.java)) |
+| 3 | $\mathbb{F}_{2^8}$ & Bound Shamir | `gfMul_comm`, `gfMul_assoc`, `gfMul_inv_cancel`, `shamir_two_share_reconstruct`, `shamir_single_share_perfect_secrecy`, `shamir_two_of_three_perfect_secrecy`, `admitAll_sound` | *(Standalone SSS/Vault binary payloads)* | Node: `any threshold subset reconstructs the original secret`, `duplicate coordinates and malformed shares are rejected` ([`node/shamir.test.js`](../../node/shamir.test.js)); `trusted signed shares reconstruct the plaintext`, `public-key substitution is rejected against enrollment refs`, `duplicate presentations do not satisfy a threshold` ([`node/bound-shamir.test.js`](../../node/bound-shamir.test.js)); `Torn Note vault round-trips with any two of three valid shares` ([`node/identity-vault.test.js`](../../node/identity-vault.test.js)) |
+| 4 | 3-of-3 Custody & Key Homomorphism | `verifyCore_complete`, `strict_subset_insufficiency`, `no_out_of_inventory_fabrication`, `scaffolding_key_homomorphism` | `core.master`, `core.notes[*]`, `core.signatures.{masterHex,aHex,bHex}` | Node: `ed25519 torn note authorize and verify`, `p256 torn note authorize and verify`, `matches cross-language v1_golden.json core and bound vectors` ([`node/index.test.js`](../../node/index.test.js)); Java: `bothBackends`, `matchesCrossLanguageV1GoldenVector` ([`TornNoteTest.java`](../../java/src/test/java/io/tornnote/TornNoteTest.java)); `stolenMasterKeyIsEnoughForSingleKeyButNotForThreeFactorModels`, `anyMissingTornNoteFactorCausesRejection`, `tornNoteRejectsAnUnissuedAuthorizationObject` ([`AuthorizationComparisonTest.java`](../../java/business-identity-wallet/src/test/java/io/tornnote/wallet/AuthorizationComparisonTest.java)); `fabricatedNoteOutsideIssuerInventoryIsRejected` ([`IssuerVerifierSeparationTest.java`](../../java/business-identity-wallet/src/test/java/io/tornnote/wallet/IssuerVerifierSeparationTest.java)) |
+| 5 | Canonical Tx & Domain Sep | `exact_action_binding_legacy`, `legacy_and_bound_domain_separated`, `v1_prevents_note_splicing` | `core.transactionUtf8`, `walletV1.{transactionCanonicalHex, transactionDigestHex, idempotencyKey, noteAuthorizationCanonicalHex, noteAuthorizationDigestHex, boundAuthorizationDigestHex, boundSignatures}` | Java: `payloadInsertionOrderDoesNotChangeCanonicalDigest`, `idempotencyKeyIsTenantScopedAndStableForTransactionRetries`, `matchesCrossLanguageV1GoldenVectorWalletEnvelope` ([`TransactionBindingV1Test.java`](../../java/business-identity-wallet/src/test/java/io/tornnote/wallet/TransactionBindingV1Test.java)); `compiledLibraryBindsAuthorizationToExactTransaction` ([`BusinessIdentityWalletTest.java`](../../java/business-identity-wallet/src/test/java/io/tornnote/wallet/BusinessIdentityWalletTest.java)); ZK Ref: `canonical transaction encoding ignores object insertion order recursively` ([`zk/reference.test.js`](../../zk/reference.test.js)) |
+| 6 | Circom ZK & Poseidon | `boolean_constraint_iff`, `selector_sound`, `selector_malleable_without_boolean_constraint`, `nullifier_independent_of_transaction`, `same_note_distinct_tx_same_nullifier`, `nullifier_uniquely_binds_note_secrets`, `no_scalar_alias_below_suborder`, `circom_rejects_zero_scalar` | `zkReference.{batchIdUtf8, notes, rootHex, proofForSelectedIndex, message, nullifierHex, txDigestHex}` | Circom ([`zk/circuit/test.mjs`](../../zk/circuit/test.mjs)): 256 positive witnesses + 16 attacks (`path-bit=2`, `scalar-alias`, `zero-scalar-x/zA/zB`, `wrong-batch-id`, etc.) + 10,000 differential vectors; ZK Ref ([`zk/reference.test.js`](../../zk/reference.test.js)): `changing batchId changes both nullifier and transactionDigest`, `matches cross-language v1_golden.json zkReference vector` |
+| 7 | Verifier Spend Store | `init_invariant`, `step_preserves_invariant`, `reachable_store_invariant`, `terminal_state_immutable` | *(Runtime stateful boundary)* | Java: `onlyOneConcurrentVerifierCallCanConsumeTheSameNote` ([`IssuerVerifierSeparationTest.java`](../../java/business-identity-wallet/src/test/java/io/tornnote/wallet/IssuerVerifierSeparationTest.java)); `replayIsRejectedWhenConventionalBaselineAlsoUsesOneTimeState` ([`AuthorizationComparisonTest.java`](../../java/business-identity-wallet/src/test/java/io/tornnote/wallet/AuthorizationComparisonTest.java)); ZK Ref: `nullifier registry rejects replay`, `nullifier registry rolls back on failed settlement` ([`zk/reference.test.js`](../../zk/reference.test.js)) |
+| 8 | TrustLog Merkle & Tiles | `largestPow2Lt_bounds`, `largestPow2Lt_between`, `tlogRoot_injective_same_len`, `consistency_proof_sound` | *(LogCRHF CBOR statements)* | Rust ([`trust_log_tests.rs`](../../rust/trust-log/tests/trust_log_tests.rs)): `log_crhf_disjoint_and_consistency_sound_for_all_sizes`, `c2sp_tile_paths_and_partial_and_full_tiles` |
+| 9 | Byzantine Witness Quorum | `quorum_honest_intersection`, `witness_quorum_anti_equivocation`, `two_k_gt_n_insufficient_with_one_byzantine` | *(Witness checkpoints)* | Rust ([`trust_log_tests.rs`](../../rust/trust-log/tests/trust_log_tests.rs)): `byzantine_quorum_rejects_two_k_gt_n_when_f_is_one`, `witness_returns_409_conflict_on_equivocation_or_rollback_and_rejects_stale_checkpoints`, `http_server_exposes_entries_receipts_tiles_and_witness_409_conflict` |
+| 10 | RFC 9943 Policy & RFC 9942 COSE | `delegation_quota_invariant`, `unpoliced_log_allows_over_issuance` | `zkReference.{batchIdUtf8, noteCount, rootHex}` (tested in anchored batch) | Rust ([`trust_log_tests.rs`](../../rust/trust-log/tests/trust_log_tests.rs)): `trust_log_enforces_rfc9943_quota_revocation_and_emits_verifiable_rfc9942_cose_receipts` |
+| 11 | Sharded Nullifier Registry | `reachable_store_invariant` (`commitCount <= 1` applied per shard) | `zkReference.{batchIdUtf8, nullifierHex, txDigestHex, rootHex}` | Rust ([`e2e_lifecycle.rs`](../../rust/nullifier-registry/tests/e2e_lifecycle.rs)): `shard_routing_and_spend_state_machine_invariants`, `end_to_end_golden_vector_issuance_spend_conflict_and_trust_log_anchor`, `http_spend_idempotent_409_conflict_and_anchor_endpoint` |
+| 12 | W3C VCDM 2.0 & OpenID4VP | Composes Ch. 1, 2, 4, 5, 8, 9, 10, 11 theorems end-to-end | `core.{noteCount, selectedIndex, notes[2], rootHex, proofForSelectedIndex, txDigestHex, signatures}`, `zkReference.{batchIdUtf8, nullifierHex}` | Rust ([`vc_vp_tests.rs`](../../rust/vc-envelope/tests/vc_vp_tests.rs)): `did_key_round_trips_ed25519`, `valid_openid4vp_presentation_verifies_and_spends_nullifier`, `wrong_nonce_or_aud_replay_is_rejected`, `broken_issuer_to_delegate_key_chain_is_rejected`, `tampered_evidence_receipt_is_rejected`, `double_spend_through_vp_returns_double_spend_conflict`, `revoked_delegate_or_batch_is_rejected` |
+| 13 (`v0.2`) | Curve-Free Goldilocks STARK & `HybridPq` | `same_note_distinct_tx_same_nullifier_pq`, `nullifier_binds_secrets_pq`, `curve_free_relation_rejects_tripwire` | *(Curve-free `proofs/stark_proof.json`)* | [`stark_tests.rs`](../../rust/zk-stark/tests/stark_tests.rs) (`3` tests) & [`v020_pqc_and_nullification.rs`](../../rust/vc-envelope/tests/v020_pqc_and_nullification.rs) (`hybrid_pq_witnessed_chain_and_curve_free_stark_e2e`) |
+| 14 (`v0.2`) | Tripwires, Velocity, `BlindRelay` & `ShardWal` | `tripwire_spend_revokes_batch`, `revoked_batch_blocks_all_future_spends`, `velocity_bound_invariant`, `unbounded_epoch_burst_breaks_velocity` | *(Runtime `v0.2.0` state/WAL artifacts)* | [`relay_tests.rs`](../../rust/oblivious-relay/tests/relay_tests.rs) (`2` tests) & [`v020_pqc_and_nullification.rs`](../../rust/vc-envelope/tests/v020_pqc_and_nullification.rs) (`velocity_circuit_breaker_and_quarantine_block_compromised_delegate_burst`, `crash_safe_shard_wal_survives_restart_and_truncates_partial_tail`, `oblivious_relay_e2e_catches_blind_signing_and_hides_plaintext`) |
+
+---
+
+## `v0.2.0` Core Extensions (Curve-Free PQC & Active Nullification)
+
+The `v0.2.0` release extends Chapters 4, 6, 8, 10, and 11 without breaking core invariants:
+
+```mermaid
+flowchart LR
+    GQ["Goldilocks p = 2^64 - 2^32 + 1\n+ Poseidon2 8x64"] --> ST["torn-note-zk-stark\nFRI Merkle-IOP (0 Curves)"]
+    PQ["SignatureSuite::HybridPq\n(Ed25519 + SLH-DSA-SHA2-FORS)"] --> TL["TrustLog + Receipts"]
+    VEL["VelocityPolicyConfig\n(Sliding Window + Quarantine)"] --> TL
+    TW["Tripwire Decoys\n(commit -> BATCH_REVOKED)"] --> NR["NullifierRegistry + ShardWal\n(TNWL + CBOR + SHA-256)"]
+    RL["BlindRelay\n(MAC Stream + CanonicalTxPreview)"] --> ST
+```
+
+1. **Curve-Free Spend Relation ([`CurveFreeZKRelation.lean`](../../lean/TornNoteFormal/CurveFreeZKRelation.lean), [`rust/zk-stark/`](../../rust/zk-stark/)):** Replaces BabyJubjub scalar multiplication with 4-limb Goldilocks ($p = 2^{64} - 2^{32} + 1$) Poseidon2 key derivation `derive_note_key` and nullifier derivation `derive_nullifier_pq`, enforced via a 16-query SHA-256 Merkle-IOP FRI-STARK (`prove_spend` / `verify_spend`) and wired into `SpendProofV2::CurveFreeStark` ([`cose_vcdm.rs`](../../rust/vc-envelope/src/cose_vcdm.rs)).
+2. **Hybrid PQ Signatures ([`rust/trust-log/src/pqc.rs`](../../rust/trust-log/src/pqc.rs)):** `HybridKeypair` pairs Ed25519 with stateless hash-based SLH-DSA-SHA2-FORS ($k=32$, height $a=4$). Both verification gates must pass whenever `SignatureSuite::HybridPq` is configured.
+3. **Cryptographic Tripwires ([`TripwireRevocation.lean`](../../lean/TornNoteFormal/TripwireRevocation.lean), [`rust/nullifier-registry/src/registry.rs`](../../rust/nullifier-registry/src/registry.rs)):** Indistinguishable `tripwire_commitments` trigger `RegistryError::TripwireTriggeredBatchRevoked` and `TrustLogEvent::Revoke`, invalidating all future spends in the parent batch (`revoked_batch_blocks_all_future_spends`).
+4. **Velocity Breakers ([`VelocityPolicy.lean`](../../lean/TornNoteFormal/VelocityPolicy.lean), [`rust/trust-log/src/policy.rs`](../../rust/trust-log/src/policy.rs)):** `VelocityPolicyConfig` bounds admitted notes inside sliding windows of length `window_epochs` (`velocity_bound_invariant`) and enforces quarantine cooldowns (`QuarantineCooldownActive`).
+5. **Oblivious Relay & Persistent Shard WAL ([`rust/oblivious-relay/`](../../rust/oblivious-relay/), [`rust/nullifier-registry/src/wal.rs`](../../rust/nullifier-registry/src/wal.rs)):** `BlindRelay` routes stream-encrypted MAC envelopes (`seal_challenge_envelope`) while `FactorDevice::review_and_sign` checks `CanonicalTxPreview` ("no blind signing"); `ShardWal` persists commits, tripwire bans, and epoch anchors using `TNWL`-framed, `SHA-256`-checksummed CBOR entries with `sync_data()` and crash-tail truncation.
+
+For full `v0.2.0` migration details and attack walkthroughs, see [`docs/releases/v0.2.0/RELEASE_SPEC_AND_MIGRATION.md`](../releases/v0.2.0/RELEASE_SPEC_AND_MIGRATION.md) and [`docs/releases/v0.2.0/ATTACK_NULLIFICATION_PLAYBOOK.md`](../releases/v0.2.0/ATTACK_NULLIFICATION_PLAYBOOK.md).

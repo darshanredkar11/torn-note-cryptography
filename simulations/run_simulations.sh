@@ -15,12 +15,12 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h|--help)
-      echo "Usage: $0 [--scenario all|breach|treasury|byzantine|wallet|storm]"
+      echo "Usage: $0 [--scenario all|v2-all|breach|treasury|byzantine|wallet|storm|v2-stark|v2-pqc|v2-tripwire|v2-relay-wal]"
       exit 0
       ;;
     *)
       echo "Unknown option: $1" >&2
-      echo "Usage: $0 [--scenario all|breach|treasury|byzantine|wallet|storm]" >&2
+      echo "Usage: $0 [--scenario all|v2-all|breach|treasury|byzantine|wallet|storm|v2-stark|v2-pqc|v2-tripwire|v2-relay-wal]" >&2
       exit 1
       ;;
   esac
@@ -29,10 +29,13 @@ done
 echo ">>> [1/4] Rust End-to-End Scenarios (--scenario ${SCENARIO})"
 (cd "$ROOT_DIR/rust" && cargo run --offline --release --bin simulate -- --scenario "$SCENARIO" --storm-count 512)
 
-if [[ "$SCENARIO" == "all" ]]; then
+if [[ "$SCENARIO" == "all" || "$SCENARIO" == "v2-all" ]]; then
   echo ""
-  echo ">>> [2/4] Offline Evidence Bundle Verification"
+  echo ">>> [2/4] Offline Evidence & STARK Bundle Verification"
   (cd "$ROOT_DIR/rust" && cargo run --offline --release --bin generate_and_verify_proofs -- --verify-only)
+  if [[ -f "$ROOT_DIR/proofs/stark_proof.json" ]]; then
+    (cd "$ROOT_DIR/rust" && cargo run --offline --release --bin generate_and_verify_proofs -- --v2-stark --verify-only)
+  fi
 
   echo ""
   echo ">>> [3/4] Node.js Protocol & Identity Vault Benchmarks"

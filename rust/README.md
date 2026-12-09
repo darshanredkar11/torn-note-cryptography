@@ -1,32 +1,25 @@
-# Torn Note Rust Chain-of-Trust Workspace
+# Torn Note Rust Chain-of-Trust & PQC Workspace (`v0.2.0`)
 
-This Cargo workspace implements the Phase 2 decentralized Chain-of-Trust infrastructure specified in [`docs/RESEARCH_WHITEPAPER.md`](../docs/RESEARCH_WHITEPAPER.md) and formally checked in [`lean/TornNoteFormal/TrustLog.lean`](../lean/TornNoteFormal/TrustLog.lean) and [`lean/TornNoteFormal/SpendStateMachine.lean`](../lean/TornNoteFormal/SpendStateMachine.lean).
+This 5-crate Cargo workspace implements Torn Note's decentralized Chain-of-Trust, curve-free Goldilocks STARK spend proofs, hybrid post-quantum signatures, and active-breach nullification controls as formally verified in [`lean/TornNoteFormal/`](../lean/TornNoteFormal/) and documented in [`docs/core/MATHEMATICAL_OPERABILITY_REFERENCE.md`](../docs/core/MATHEMATICAL_OPERABILITY_REFERENCE.md) and [`docs/releases/v0.2.0/RELEASE_SPEC_AND_MIGRATION.md`](../docs/releases/v0.2.0/RELEASE_SPEC_AND_MIGRATION.md).
 
-## Workspace Crates
+## Workspace Crates (`v0.2.0`)
 
 | Crate | Path | Responsibility |
 |---|---|---|
-| `torn-note-trust-log` | [`trust-log/`](trust-log/) | Witnessed append-only transparency log using `LogCRHF` (`0x00` leaf / `0x01` internal node), RFC 6962 inclusion & consistency proofs, C2SP `tlog-tiles`, RFC 9942 `COSE_Sign1` receipts (`vds = 395`, `vdp = 396`), RFC 9943 preventive delegation quota/revocation policy, and $2k > n + f$ Byzantine witness co-signing (`409 Conflict` on equivocation). |
-| `torn-note-nullifier-registry` | [`nullifier-registry/`](nullifier-registry/) | Deterministic nullifier shard routing (`shard_id = u32::from_be_bytes(eta[0..4]) % num_shards`), atomic per-shard spend state machine (`commitCount <= 1`, idempotent identical retries, `409 Conflict` on double-spend), Ed25519 `SpendReceipt` responses, and periodic `SpendBatchAnchor` anchoring back into `TrustLog`. |
-| `torn-note-vc-envelope` | [`vc-envelope/`](vc-envelope/) | W3C VCDM 2.0 `COSE_Sign1` envelopes (`application/vc+cose` & `application/vp+cose`) for `DelegationVc`, `BatchManifestVc`, and OpenID4VP-bound `AuthorizationVp`, plus the `verify_and_spend_vp` verifier pipeline. |
+| `torn-note-trust-log` | [`trust-log/`](trust-log/) | Witnessed append-only transparency log (`LogCRHF`, RFC 6962 / C2SP `tlog-tiles`), RFC 9942 `COSE_Sign1` receipts (`vds = 395`, `vdp = 396`), RFC 9943 delegation quotas & `VelocityPolicyConfig` circuit breakers, tripwire commitment recording, $2k > n + f$ witness co-signing (`409 Conflict`), and `SignatureSuite::HybridPq` (`Ed25519 + SLH-DSA-SHA2-FORS`). |
+| `torn-note-nullifier-registry` | [`nullifier-registry/`](nullifier-registry/) | Deterministic shard routing (`u32::from_be_bytes(eta[0..4]) % num_shards`), atomic per-shard spend state (`commitCount <= 1`, idempotent retries, `409 Conflict`), `HybridPq` `SpendReceipt` signing, periodic `SpendBatchAnchor` logging, tripwire decoy batch self-destruct, and crash-safe SHA-256 `ShardWal` persistence. |
+| `torn-note-zk-stark` | [`zk-stark/`](zk-stark/) | Curve-free 64-bit Goldilocks ($p = 2^{64} - 2^{32} + 1$) + 8-wide Poseidon2 arithmetic and 16-query SHA-256 Merkle-IOP FRI-STARK prover & verifier with zero elliptic curves. |
+| `torn-note-oblivious-relay` | [`oblivious-relay/`](oblivious-relay/) | Zero-trust MAC-authenticated encrypted relay (`BlindRelay`) plus per-device `CanonicalTxPreview` inspection ("no blind signing") across `Master`, `HalfA`, and `HalfB`. |
+| `torn-note-vc-envelope` | [`vc-envelope/`](vc-envelope/) | W3C VCDM 2.0 `COSE_Sign1` envelopes (`application/vc+cose`, `application/vp+cose`, `did:key:z6Mk...`), OpenID4VP `(nonce, aud)` binding, `RevocationView` checks, `SpendProofV2::CurveFreeStark` dispatch, `verify_and_spend_vp`, `simulate`, and `generate_and_verify_proofs`. |
 
-## How VCDM 2.0 COSE Envelopes Connect to the Lean-Verified Core
-
-1. **Tier 0 → Tier 1 (`DelegationVc`):** Root-signed `TornNoteDelegationCredential` binds `delegate_pk`, `max_note_count`, `max_batches`, `scope`, and `revocation_epoch` with an RFC 9942 `TransparencyLogReceipt` in `evidence`.
-2. **Tier 1 → Tier 2 (`BatchManifestVc`):** Delegate-signed `TornNoteBatchManifestCredential` chains from `DelegationVc.credentialSubject.delegate_pk` (`BatchManifestVc.issuer`), commits `merkle_root`, `note_count`, and sequential `batch_seq`, and proves log admission via its RFC 9942 `TransparencyLogReceipt`.
-3. **Revocation & Quorum Safety:** `verify_and_spend_vp` enforces $2k > n + f$ witness quorum intersections (`TrustLog.lean`), checkpoint freshness, verifier `min_revocation_epoch`, and any committed `RevocationEvent` targeting `cert_id`, `delegate_id`, or `batch_id`.
-4. **Tier 3 Torn Note Core → Atomic Spend:** After checking OpenID4VP `(nonce, aud)` binding and both logged VCs, `verify_and_spend_vp` verifies the Track 1 Torn Note Merkle path (`0x00 || encodeTuple(...)` leaves, `0x01 || left || right` nodes, strict index/depth bounds matching `Merkle.lean` and `vectors/v1_golden.json`) against `BatchManifestVc.credentialSubject.merkle_root`, then commits $\eta$ atomically in `NullifierRegistry` (`commitCount <= 1`, matching `SpendStateMachine.lean`).
-
-## Running Tests
+## Running Tests & Tools
 
 ```bash
 cd rust
-cargo test --workspace --all-targets
-```
+cargo test --offline --workspace --all-targets
 
-Run the standalone `TrustLog` demo binary (set `TRUST_LOG_LISTEN=127.0.0.1:8080` to serve HTTP endpoints):
-
-```bash
-cd rust
-cargo run --bin trust_log_demo
+# Standalone simulation & portable STARK/COSE proof verification
+cargo run --offline --release --bin simulate -- --scenario all --storm-count 512
+cargo run --offline --release --bin generate_and_verify_proofs -- --v2-stark --verify-only
+cargo run --offline --release --bin generate_and_verify_proofs -- --verify-only
 ```

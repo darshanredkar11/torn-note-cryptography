@@ -11,13 +11,24 @@ use torn_note_trust_log::witness::WitnessPolicy;
 
 use crate::did::{did_key_to_ed25519_pk, ed25519_pk_to_did_key, DidKeyError};
 use crate::models::{
-    verify_core_merkle_strict, hash_core_leaf, AuthorizationVpPayload, BatchManifestSubjectClaims,
+    hash_core_leaf, verify_core_merkle_strict, AuthorizationVpPayload, BatchManifestSubjectClaims,
     BatchManifestVcPayload, CoreSpendProof, DelegationSubjectClaims, DelegationVcPayload,
     InnerTornNoteProof, TransparencyLogEvidence, VerifiedPresentationSummary,
     EVIDENCE_TYPE_TRANSPARENCY_RECEIPT, VCDM2_CONTEXT, VC_COSE_CONTENT_TYPE,
     VC_TYPE_BASE, VC_TYPE_BATCH_MANIFEST, VC_TYPE_DELEGATION, VP_COSE_CONTENT_TYPE,
     VP_TYPE_AUTHORIZATION, VP_TYPE_BASE,
 };
+use serde::{Deserialize, Serialize};
+use torn_note_zk_stark::{verify_spend as verify_pq_stark_spend, StarkProof, StarkPublicStatement};
+
+/// Envelope selector for `InnerTornNoteProof.spend_proof` supporting `v0.2.0` curve-free Goldilocks STARK proofs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpendProofV2 {
+    CurveFreeStark {
+        proof: StarkProof,
+        batch_id_limbs: [u64; 4],
+    },
+}
 
 #[derive(Debug, Error)]
 pub enum VcError {
@@ -537,7 +548,7 @@ pub fn verify_and_spend_vp(
         }
     }
 
-    // 5. Verify inner Torn Note inclusion path and batch_id against BatchManifestVc.
+    // 5. Verify inner Torn Note inclusion path (either CoreV1 SHA-256 Merkle/Ed25519 OR v0.2.0 Goldilocks FRI-STARK).
     let inner = &vp.torn_note_authorization;
     if inner.batch_id != batch_vc.credential_subject.batch_id {
         return Err(VcError::InvalidInnerProof(format!(
@@ -545,32 +556,46 @@ pub fn verify_and_spend_vp(
             inner.batch_id, batch_vc.credential_subject.batch_id
         )));
     }
-    let spend_proof: CoreSpendProof = ciborium::de::from_reader(inner.spend_proof.as_slice())
-        .map_err(|e| VcError::InvalidInnerProof(format!("malformed spend_proof CBOR: {e}")))?;
-    let leaf_hash = hash_core_leaf(
-        &spend_proof.note_id,
-        &spend_proof.pub_a_spki,
-        &spend_proof.pub_b_spki,
-    );
-    if !verify_core_merkle_strict(
-        &leaf_hash,
-        &inner.merkle_proof,
-        &batch_vc.credential_subject.merkle_root,
-        batch_vc.credential_subject.note_count,
-        inner.note_index,
-    ) {
-        return Err(VcError::InvalidInnerProof(
-            "inner Torn Note Merkle inclusion path failed against BatchManifestVc.merkle_root"
-                .to_string(),
-        ));
-    }
+    if let Ok(SpendProofV2::CurveFreeStark { proof, batch_id_limbs }) =
+        ciborium::de::from_reader::<SpendProofV2, _>(inner.spend_proof.as_slice())
+    {
+        let stmt = StarkPublicStatement {
+            merkle_root: batch_vc.credential_subject.merkle_root,
+            batch_id: batch_id_limbs,
+            nullifier: inner.nullifier,
+            tx_digest: inner.tx_digest,
+        };
+        verify_pq_stark_spend(&proof, &stmt).map_err(|e| {
+            VcError::InvalidInnerProof(format!("v0.2.0 curve-free STARK verification failed: {e}"))
+        })?;
+    } else {
+        let spend_proof: CoreSpendProof = ciborium::de::from_reader(inner.spend_proof.as_slice())
+            .map_err(|e| VcError::InvalidInnerProof(format!("malformed spend_proof CBOR: {e}")))?;
+        let leaf_hash = hash_core_leaf(
+            &spend_proof.note_id,
+            &spend_proof.pub_a_spki,
+            &spend_proof.pub_b_spki,
+        );
+        if !verify_core_merkle_strict(
+            &leaf_hash,
+            &inner.merkle_proof,
+            &batch_vc.credential_subject.merkle_root,
+            batch_vc.credential_subject.note_count,
+            inner.note_index,
+        ) {
+            return Err(VcError::InvalidInnerProof(
+                "inner Torn Note Merkle inclusion path failed against BatchManifestVc.merkle_root"
+                    .to_string(),
+            ));
+        }
 
-    // If factor A/B signatures are embedded in spend_proof, verify them over inner.tx_digest.
-    if let Some(a_sig) = &spend_proof.a_sig {
-        verify_ed25519_spki_or_raw_sig(&spend_proof.pub_a_spki, &inner.tx_digest, a_sig)?;
-    }
-    if let Some(b_sig) = &spend_proof.b_sig {
-        verify_ed25519_spki_or_raw_sig(&spend_proof.pub_b_spki, &inner.tx_digest, b_sig)?;
+        // If factor A/B signatures are embedded in spend_proof, verify them over inner.tx_digest.
+        if let Some(a_sig) = &spend_proof.a_sig {
+            verify_ed25519_spki_or_raw_sig(&spend_proof.pub_a_spki, &inner.tx_digest, a_sig)?;
+        }
+        if let Some(b_sig) = &spend_proof.b_sig {
+            verify_ed25519_spki_or_raw_sig(&spend_proof.pub_b_spki, &inner.tx_digest, b_sig)?;
+        }
     }
 
     // 6. Commit nullifier atomically in NullifierRegistry.

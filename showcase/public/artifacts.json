@@ -1,6 +1,6 @@
 {
-  "version": "0.1.0",
-  "generatedAt": "2026-12-07T12:35:02.248Z",
+  "version": "0.2.0",
+  "generatedAt": "2026-12-09T08:25:23.209Z",
   "goldenVector": {
     "version": "v1",
     "emptyLeafHex": "ad970fbf62b5f32d94e58762ab952964fd83daa06fa6d5de7697aaabeb2405fb",
@@ -29,7 +29,7 @@
   },
   "lean": {
     "version": "v4.36.0",
-    "lakeJobs": 16,
+    "lakeJobs": 22,
     "sorryCount": 0,
     "modules": [
       "Merkle.lean",
@@ -37,7 +37,10 @@
       "SpendStateMachine.lean",
       "ZKRelation.lean",
       "ShamirGF256.lean",
-      "TrustLog.lean"
+      "TrustLog.lean",
+      "CurveFreeZKRelation.lean",
+      "TripwireRevocation.lean",
+      "VelocityPolicy.lean"
     ],
     "axiomAudits": [
       {
@@ -121,10 +124,53 @@
           "Quot.sound"
         ],
         "raw": "'TornNoteFormal.TrustLog.delegation_quota_invariant' depends on axioms: [propext, Classical.choice, Quot.sound]"
+      },
+      {
+        "theorem": "TornNoteFormal.CurveFreeZKRelation.nullifier_binds_secrets_pq",
+        "axioms": [],
+        "raw": "'TornNoteFormal.CurveFreeZKRelation.nullifier_binds_secrets_pq' does not depend on any axioms"
+      },
+      {
+        "theorem": "TornNoteFormal.CurveFreeZKRelation.same_note_distinct_tx_same_nullifier_pq",
+        "axioms": [
+          "propext"
+        ],
+        "raw": "'TornNoteFormal.CurveFreeZKRelation.same_note_distinct_tx_same_nullifier_pq' depends on axioms: [propext]"
+      },
+      {
+        "theorem": "TornNoteFormal.TripwireRevocation.revoked_batch_blocks_all_future_spends",
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "raw": "'TornNoteFormal.TripwireRevocation.revoked_batch_blocks_all_future_spends' depends on axioms: [propext, Classical.choice, Quot.sound]"
+      },
+      {
+        "theorem": "TornNoteFormal.VelocityPolicy.velocity_bound_invariant",
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "raw": "'TornNoteFormal.VelocityPolicy.velocity_bound_invariant' depends on axioms: [propext, Classical.choice, Quot.sound]"
       }
     ]
   },
+  "stark": {
+    "version": "v0.2.0",
+    "field": "Goldilocks (p = 2^64 - 2^32 + 1)",
+    "hash": "Poseidon2-8x64 + SHA-256 FRI Merkle-IOP",
+    "ellipticCurves": 0,
+    "proveAvgMs": 2.736,
+    "verifyAvgMs": 0.601,
+    "proofJsonBytes": 63978,
+    "nullifierHex": "4ebfb85ee7f540a7c0f946aca17b27eaf2a6d7e813f83ab35968436c96623713",
+    "batchNoteCount": 8,
+    "selectedIndex": 2
+  },
   "zk": {
+    "deprecatedNote": "Superseded by curve-free Goldilocks Poseidon2 STARK in v0.2.0; retained as v0.1.0 differential baseline.",
     "circuit": "TornNote.circom (depth=8, pot15)",
     "curve": "bn128",
     "protocol": "groth16",
@@ -271,7 +317,7 @@
         "signature_bytes": 64
       }
     ],
-    "offlineVerifyReleaseMs": 1.517
+    "offlineVerifyReleaseMs": 1.536
   },
   "benchmarks": {
     "rustScenarios": [
@@ -279,37 +325,67 @@
         "id": "breach",
         "name": "1. AI-Accelerated Endpoint Breach",
         "assertions": 4,
-        "elapsedMs": 9.506,
+        "elapsedMs": 15.013,
         "summary": "Pre-spend master theft, MITM tamper, honest spend on shard 1, post-spend 409 conflict"
       },
       {
         "id": "treasury",
         "name": "2. Cross-Device No Blind Signing",
         "assertions": 2,
-        "elapsedMs": 2.341,
+        "elapsedMs": 5.424,
         "summary": "Coordinator swaps account on Half B; verifier rejects pre-spend (commitCount=0)"
       },
       {
         "id": "byzantine",
         "name": "3. Rogue Issuer & Witness Fork",
         "assertions": 2,
-        "elapsedMs": 1.794,
+        "elapsedMs": 4.233,
         "summary": "BatchQuotaExceeded at max_batches + WitnessError::Conflict409 under 2k > n + f"
       },
       {
         "id": "wallet",
         "name": "4. EUDI / VCDM 2.0 Offline & Revoke",
         "assertions": 2,
-        "elapsedMs": 3.583,
+        "elapsedMs": 7.019,
         "summary": "Offline verification via cached C2SP tiles + RevocationEvent epoch lock"
       },
       {
         "id": "storm",
         "name": "5. 8-Shard Spend Storm (1,536 ops)",
         "assertions": 3,
-        "elapsedMs": 46.759,
-        "throughputOpsSec": 69527.7,
+        "elapsedMs": 38.739,
+        "throughputOpsSec": 120351.8,
         "summary": "512 spends + 512 retries + 512 409 conflicts across 8 shards + 8 RFC 9942 anchors"
+      },
+      {
+        "id": "v2-stark",
+        "name": "6. Curve-Free Goldilocks FRI-STARK (v0.2.0)",
+        "assertions": 2,
+        "elapsedMs": 47.281,
+        "throughputOpsSec": 1915.7,
+        "summary": "Zero elliptic curves (Goldilocks p=2^64-2^32+1 + Poseidon2); 1.783 ms prove / 0.522 ms verify"
+      },
+      {
+        "id": "v2-pqc",
+        "name": "7. HybridPq (Ed25519 + SLH-DSA-SHA2-FORS)",
+        "assertions": 2,
+        "elapsedMs": 15.591,
+        "throughputOpsSec": 8695.7,
+        "summary": "Dual classical + hash-tree verification; forged Ed25519 still fails PQ gate"
+      },
+      {
+        "id": "v2-tripwire",
+        "name": "8. Tripwire Decoys & Velocity Breakers",
+        "assertions": 3,
+        "elapsedMs": 24.585,
+        "summary": "Sliding-window quarantine + indistinguishable decoy triggering cross-shard BATCH_REVOKED"
+      },
+      {
+        "id": "v2-relay-wal",
+        "name": "9. Oblivious Relay & Persistent Shard WAL",
+        "assertions": 4,
+        "elapsedMs": 11.134,
+        "summary": "Zero-plaintext BlindRelay routing + crash-safe SHA-256 TNWL tail truncation on restart"
       }
     ],
     "node": {

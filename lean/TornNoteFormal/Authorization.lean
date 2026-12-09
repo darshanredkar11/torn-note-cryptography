@@ -1,7 +1,7 @@
 /-
   TornNoteFormal.Authorization
   Formal mathematical validation of:
-  1. The 3-of-3 Core Torn Note authorization model (`docs/RESEARCH_WHITEPAPER.md`, `TornNote.java`)
+  1. The 3-of-3 Core Torn Note authorization model (`docs/releases/v0.1.0/RESEARCH_WHITEPAPER_V0_1.md`, `TornNote.java`)
   2. Strict-subset compromise resistance (all 7 strict subsets of {master, A, B})
   3. Per-manifest inventory provenance / anti-fabrication (P3, P4)
   4. Exact action binding (P1) and V1 anti-note-splicing + legacy/V1 domain separation
@@ -54,7 +54,7 @@ def domainBoundAuthV1 : List UInt8 := asciiBytes "TORN-NOTE/bound-authorization/
 def domainNoteAuthV1 : List UInt8 := asciiBytes "TORN-NOTE/note-authorization/v1\x00"
 
 /-- Note leaf commitment using length-prefixed canonical encoding (the hardened
-    profile recommended in `docs/RESEARCH_WHITEPAPER.md` §2.1 and `zk/reference.js`). -/
+    profile recommended in `docs/releases/v0.1.0/RESEARCH_WHITEPAPER_V0_1.md` §2.1 and `zk/reference.js`). -/
 def noteLeaf (noteId pkA pkB : List UInt8) : C.Hash :=
   C.hash (encodeTuple [domainLeafV1, noteId, pkA, pkB])
 

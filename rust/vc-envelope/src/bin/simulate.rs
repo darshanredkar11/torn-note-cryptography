@@ -1,19 +1,26 @@
 use std::collections::{HashMap, HashSet};
 use std::env;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use ed25519_dalek::{Signer, SigningKey};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use torn_note_nullifier_registry::registry::NullifierRegistry;
-use torn_note_nullifier_registry::shard::RegistryError;
+use torn_note_nullifier_registry::shard::{tripwire_commitment, RegistryError};
+use torn_note_oblivious_relay::{
+    seal_challenge_envelope, BlindRelay, CanonicalTxPreview, FactorDevice, FactorRole, RelayError,
+};
 use torn_note_trust_log::cose::verify_inclusion_receipt;
 use torn_note_trust_log::merkle::Digest;
 use torn_note_trust_log::policy::{
     BatchManifest, DelegationCert, PolicyError, RevocationEvent, TrustLogEvent,
+    VelocityPolicyConfig,
 };
+use torn_note_trust_log::pqc::HybridKeypair;
 use torn_note_trust_log::service::{ServiceError, TrustLog};
 use torn_note_trust_log::witness::{Checkpoint, Witness, WitnessError, WitnessPolicy};
 use torn_note_vc_envelope::cose_vcdm::{
@@ -24,6 +31,10 @@ use torn_note_vc_envelope::models::{
     hash_core_leaf, hash_core_node, verify_core_merkle_strict, BatchManifestSubjectClaims,
     CoreSpendProof, DelegationSubjectClaims, InnerTornNoteProof, TransparencyLogEvidence,
     EVIDENCE_TYPE_TRANSPARENCY_RECEIPT,
+};
+use torn_note_zk_stark::{
+    derive_note_key, derive_nullifier_pq, hash_leaf_pq, hash_pair_pq, hash_tx_pq, prove_spend,
+    verify_spend, GoldilocksField, StarkPublicStatement, StarkWitness,
 };
 
 #[derive(Debug, Serialize)]
@@ -502,6 +513,221 @@ fn run_storm(storm_count: usize) -> ScenarioResult {
     }
 }
 
+fn run_v2_stark() -> ScenarioResult {
+    let t0 = Instant::now();
+    let batch_limbs = [2026_02, 1, 0, 0];
+    let batch_f = batch_limbs.map(GoldilocksField);
+    let mut leaves = Vec::with_capacity(8);
+    let mut witnesses_data = Vec::with_capacity(8);
+    for idx in 0..8usize {
+        let x = [100 + idx as u64, 7, 8, 9];
+        let z_a = [200 + idx as u64, 1, 2, 3];
+        let z_b = [300 + idx as u64, 4, 5, 6];
+        let note_id = [900 + idx as u64, 0, 0, 0];
+        let salt = [400 + idx as u64, 2, 0, 0];
+        let kn = derive_note_key(&x.map(GoldilocksField), &z_a.map(GoldilocksField), &z_b.map(GoldilocksField), &note_id.map(GoldilocksField), &batch_f);
+        let eta = derive_nullifier_pq(&kn, &note_id.map(GoldilocksField), &batch_f);
+        leaves.push(hash_leaf_pq(&kn, &note_id.map(GoldilocksField), &salt.map(GoldilocksField), false));
+        witnesses_data.push((x, z_a, z_b, note_id, salt, eta));
+    }
+    let mut levels = vec![leaves];
+    while levels.last().unwrap().len() > 1 {
+        let cur = levels.last().unwrap();
+        let next: Vec<[u8; 32]> = cur.chunks_exact(2).map(|p| hash_pair_pq(&p[0], &p[1])).collect();
+        levels.push(next);
+    }
+    let root = levels.last().unwrap()[0];
+    let mut sibs = Vec::new();
+    let mut bits = Vec::new();
+    let mut cur_idx = 2usize;
+    for lvl in &levels[..levels.len() - 1] {
+        bits.push((cur_idx & 1) == 1);
+        sibs.push(lvl[cur_idx ^ 1]);
+        cur_idx >>= 1;
+    }
+    let (x, z_a, z_b, note_id, salt, eta) = witnesses_data[2];
+    let msg_hash = [555_123, 1, 2, 3];
+    let tx_digest = hash_tx_pq(&root, &batch_f, &eta, &msg_hash.map(GoldilocksField));
+    let w = StarkWitness { x, z_a, z_b, note_id, salt, is_tripwire: false, siblings: sibs, path_bits: bits, message_hash: msg_hash };
+    let stmt = StarkPublicStatement { merkle_root: root, batch_id: batch_limbs, nullifier: eta, tx_digest };
+
+    let rounds = 20u32;
+    let p0 = Instant::now();
+    let mut last_proof = None;
+    for _ in 0..rounds {
+        last_proof = Some(prove_spend(&w, &stmt).unwrap());
+    }
+    let prove_ms = round3((p0.elapsed().as_secs_f64() * 1000.0) / rounds as f64);
+    let proof = last_proof.unwrap();
+    let proof_bytes = serde_json::to_vec(&proof).unwrap().len();
+
+    let v0 = Instant::now();
+    for _ in 0..rounds {
+        verify_spend(&proof, &stmt).unwrap();
+    }
+    let verify_ms = round3((v0.elapsed().as_secs_f64() * 1000.0) / rounds as f64);
+
+    ScenarioResult {
+        id: "v2-stark".into(),
+        title: "v0.2.0 Curve-Free Goldilocks Poseidon2 FRI-STARK Prover & Verifier".into(),
+        passed: true,
+        elapsed_ms: round3(t0.elapsed().as_secs_f64() * 1000.0),
+        assertions: 2,
+        details: vec![
+            format!("Prove: {prove_ms:.3} ms avg | Verify: {verify_ms:.3} ms avg | Proof JSON: {proof_bytes} bytes"),
+            "Zero elliptic curves (zero BN254, zero BabyJubjub, zero pairings)".into(),
+        ],
+        throughput_ops_sec: Some(round3(1000.0 / verify_ms.max(0.001))),
+    }
+}
+
+fn run_v2_pqc_hybrid() -> ScenarioResult {
+    let t0 = Instant::now();
+    let rounds = 20usize;
+    let k0 = Instant::now();
+    let root_kp = HybridKeypair::from_seed([1u8; 32]);
+    let keygen_ms = round3(k0.elapsed().as_secs_f64() * 1000.0);
+
+    let msg = b"TORN-NOTE/hybrid-pq-benchmark-v2\0";
+    let s0 = Instant::now();
+    let mut last_sig = None;
+    for _ in 0..rounds {
+        last_sig = Some(root_kp.sign_hybrid(msg));
+    }
+    let sign_ms = round3((s0.elapsed().as_secs_f64() * 1000.0) / rounds as f64);
+    let sig = last_sig.unwrap();
+    let pk = root_kp.public_key();
+
+    let v0 = Instant::now();
+    for _ in 0..rounds {
+        pk.verify(msg, &sig).unwrap();
+    }
+    let verify_ms = round3((v0.elapsed().as_secs_f64() * 1000.0) / rounds as f64);
+
+    let mut bad_ed = sig.clone();
+    bad_ed.ed25519_sig[0] ^= 0xff;
+    assert!(pk.verify(msg, &bad_ed).is_err());
+
+    let mut bad_pq = sig.clone();
+    if let Some(ref mut pqs) = bad_pq.pq_sig {
+        pqs.randomizer[0] ^= 0xff;
+    }
+    assert!(pk.verify(msg, &bad_pq).is_err());
+
+    ScenarioResult {
+        id: "v2-pqc".into(),
+        title: "v0.2.0 HybridPq Signature Suite (Ed25519 + SLH-DSA-SHA2-FORS)".into(),
+        passed: true,
+        elapsed_ms: round3(t0.elapsed().as_secs_f64() * 1000.0),
+        assertions: 2,
+        details: vec![
+            format!("Hybrid Keygen: {keygen_ms:.3} ms | Sign: {sign_ms:.3} ms | Verify: {verify_ms:.3} ms"),
+            "Verified dual classical + PQ hash-tree signatures; simulated quantum Ed25519 break fails PQ gate".into(),
+        ],
+        throughput_ops_sec: Some(round3(1000.0 / verify_ms.max(0.001))),
+    }
+}
+
+fn run_v2_tripwire_and_velocity() -> ScenarioResult {
+    let t0 = Instant::now();
+    let origin = "torn-note.v2/tripwire-vel";
+    let now_ms = 1_800_000_000_000u64;
+    let root_kp = HybridKeypair::from_seed([21u8; 32]);
+    let log_sk = SigningKey::from_bytes(&[22u8; 32]);
+    let log_pk = log_sk.verifying_key().to_bytes();
+    let del_kp = HybridKeypair::from_seed([23u8; 32]);
+
+    let mut witnesses: Vec<Witness> = [30u8, 31, 32, 33].iter().enumerate().map(|(i, &s)| {
+        let mut w = Witness::new_hybrid(format!("w{i}"), HybridKeypair::from_seed([s; 32]));
+        w.register_log(origin, log_pk);
+        w
+    }).collect();
+    let policy = WitnessPolicy { witnesses: witnesses.iter().map(Witness::info).collect(), quorum_k: 3, max_byzantine_f: 1, max_checkpoint_age_ms: 120_000 };
+    let mut log = TrustLog::new_hybrid(origin, log_sk, &root_kp.public_key(), policy).unwrap();
+    let mut wrefs: Vec<&mut Witness> = witnesses.iter_mut().collect();
+
+    let cert = DelegationCert::sign_hybrid(&root_kp, "del-v2", &del_kp.public_key(), 16, 4, "usd:wires", now_ms + 3_600_000, 1, Some(VelocityPolicyConfig { max_notes_per_window: 20, window_epochs: 5, quarantine_threshold: 15, quarantine_epochs: 3 }));
+    log.append_with_witnesses(TrustLogEvent::Delegate(cert), &mut wrefs, now_ms).unwrap();
+
+    let trap_eta = [0x99u8; 32];
+    let real_eta = [0x11u8; 32];
+    let trap_commits = vec![tripwire_commitment(&trap_eta)];
+    let batch = BatchManifest::sign_v2_hybrid(&del_kp, "del-v2", "batch-v2-trap", 0, 15, [0x77; 32], 10, trap_commits.clone());
+    log.append_with_witnesses(TrustLogEvent::Batch(batch), &mut wrefs, now_ms + 2).unwrap();
+
+    // Velocity cooldown check at epoch 11
+    let burst = BatchManifest::sign_v2_hybrid(&del_kp, "del-v2", "batch-burst", 1, 4, [0x78; 32], 11, vec![]);
+    assert!(matches!(log.append_with_witnesses(TrustLogEvent::Batch(burst), &mut wrefs, now_ms + 3), Err(ServiceError::Policy(PolicyError::QuarantineCooldownActive { .. }))));
+
+    let shard_kps: Vec<HybridKeypair> = (0..8u8).map(|i| HybridKeypair::from_seed([60 + i; 32])).collect();
+    let mut reg = NullifierRegistry::new_hybrid("trip-mesh", shard_kps).unwrap();
+    reg.register_batch_tripwires("batch-v2-trap", trap_commits).unwrap();
+
+    let e_trip = reg.commit_with_tripwire_log(trap_eta, [0xaa; 32], "batch-v2-trap", &mut log, &mut wrefs, &root_kp, 2, now_ms + 10).unwrap_err();
+    assert!(matches!(e_trip, RegistryError::TripwireTriggeredBatchRevoked { .. }));
+    assert!(matches!(reg.commit(real_eta, [0xbb; 32], "batch-v2-trap"), Err(RegistryError::BatchRevoked { .. })));
+
+    ScenarioResult {
+        id: "v2-tripwire".into(),
+        title: "v0.2.0 Tripwire Self-Destruct & Velocity Circuit Breaker".into(),
+        passed: true,
+        elapsed_ms: round3(t0.elapsed().as_secs_f64() * 1000.0),
+        assertions: 3,
+        details: vec![
+            "Velocity quarantine cooldown rejected burst follow-up inside window".into(),
+            "Tripwire decoy neutralized remaining batch nullifiers across all 8 shards & emitted TrustLog RevocationEvent".into(),
+        ],
+        throughput_ops_sec: None,
+    }
+}
+
+fn run_v2_relay_and_wal() -> ScenarioResult {
+    let t0 = Instant::now();
+    let preview = CanonicalTxPreview {
+        batch_id: "batch-v2-rel".into(), merkle_root: [0x22; 32], recipient: "US89-SUPPLIER-4821".into(),
+        amount_minor: 850_000, currency: "USD".into(), nonce_hex: "cafe01".into(), expires_at_ms: 1_900_000_000_000,
+    };
+    let mut evil = preview.clone();
+    evil.recipient = "US89-ATTACKER-9137".into();
+
+    let db = FactorDevice::new(FactorRole::HalfB, [3u8; 32], [33u8; 32]);
+    let mut relay = BlindRelay::new();
+    relay.submit_opaque(seal_challenge_envelope(&[3u8; 32], FactorRole::HalfB, [1; 16], &evil));
+    assert!(!relay.opaque_snapshot_json().contains("US89-ATTACKER-9137"));
+    assert!(matches!(db.review_and_sign(relay.fetch_for_device(FactorRole::HalfB).unwrap(), &preview), Err(RelayError::BlindSigningMismatch { .. })));
+
+    let dir = std::env::temp_dir().join(format!(
+        "torn_note_sim_wal_{}",
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let kps: Vec<HybridKeypair> = (0..4u8).map(|i| HybridKeypair::from_seed([70 + i; 32])).collect();
+    let eta = [0x04; 32];
+    let tx_ok = [0x12; 32];
+    {
+        let mut reg = NullifierRegistry::open_with_wal_dir(&dir, "wal-sim", kps.clone()).unwrap();
+        reg.commit(eta, tx_ok, "b-sim").unwrap();
+    }
+    let shard_id = u32::from_be_bytes([eta[0], eta[1], eta[2], eta[3]]) % 4;
+    let mut f = OpenOptions::new().append(true).open(dir.join(format!("shard_{shard_id}.wal"))).unwrap();
+    f.write_all(b"TNWL\x00\x00\x00\x10bad").unwrap();
+    let mut reg2 = NullifierRegistry::open_with_wal_dir(&dir, "wal-sim", kps).unwrap();
+    assert!(matches!(reg2.commit(eta, [0x99; 32], "b-sim"), Err(RegistryError::DoubleSpendConflict { .. })));
+    let _ = fs::remove_dir_all(&dir);
+
+    ScenarioResult {
+        id: "v2-relay-wal".into(),
+        title: "v0.2.0 Oblivious Relay & Crash-Safe Persistent Shard WAL".into(),
+        passed: true,
+        elapsed_ms: round3(t0.elapsed().as_secs_f64() * 1000.0),
+        assertions: 4,
+        details: vec![
+            "BlindRelay exposed zero plaintext strings while FactorDevice caught coordinator recipient swap".into(),
+            "Persistent SHA-256 WAL truncated partial crash tail on restart and preserved DoubleSpendConflict".into(),
+        ],
+        throughput_ops_sec: None,
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let scenario = args
@@ -524,14 +750,28 @@ fn main() {
             results.push(run_byzantine());
             results.push(run_wallet());
             results.push(run_storm(storm_count));
+            results.push(run_v2_stark());
+            results.push(run_v2_pqc_hybrid());
+            results.push(run_v2_tripwire_and_velocity());
+            results.push(run_v2_relay_and_wal());
+        }
+        "v2-all" => {
+            results.push(run_v2_stark());
+            results.push(run_v2_pqc_hybrid());
+            results.push(run_v2_tripwire_and_velocity());
+            results.push(run_v2_relay_and_wal());
         }
         "breach" => results.push(run_breach()),
         "treasury" => results.push(run_treasury()),
         "byzantine" => results.push(run_byzantine()),
         "wallet" => results.push(run_wallet()),
         "storm" => results.push(run_storm(storm_count)),
+        "v2-stark" => results.push(run_v2_stark()),
+        "v2-pqc" => results.push(run_v2_pqc_hybrid()),
+        "v2-tripwire" => results.push(run_v2_tripwire_and_velocity()),
+        "v2-relay-wal" => results.push(run_v2_relay_and_wal()),
         other => {
-            eprintln!("Unknown --scenario '{other}'. Expected: all|breach|treasury|byzantine|wallet|storm");
+            eprintln!("Unknown --scenario '{other}'. Expected: all|v2-all|breach|treasury|byzantine|wallet|storm|v2-stark|v2-pqc|v2-tripwire|v2-relay-wal");
             std::process::exit(2);
         }
     }
@@ -542,7 +782,7 @@ fn main() {
     }
 
     println!("==========================================================================");
-    println!(" Torn Note Cryptography v0.1.0 — Real-World Simulation Harness (Rust)");
+    println!(" Torn Note Cryptography v0.2.0 — Real-World Simulation Harness (Rust)");
     println!("==========================================================================");
     for r in &results {
         println!("\n[{}] {} ({:.3} ms)", if r.passed { "PASS" } else { "FAIL" }, r.title, r.elapsed_ms);

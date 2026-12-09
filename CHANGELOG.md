@@ -2,6 +2,23 @@
 
 All notable milestones for `torn-note-cryptography` are documented in this file.
 
+## [v0.2.0] - 2026-12-09
+
+### Curve-Free Post-Quantum Migration (PQC)
+- **Retired BN254 & BabyJubjub Dependencies (`docs/releases/v0.1.0/BN254_DEPRECATION_ADVISORY.md`):** Documented the classical/quantum security deprecation of BN254 pairings and BabyJubjub elliptic-curve spend proofs; preserved `v0.1.0` Groth16 circuit/reference purely as an opt-in differential benchmark baseline.
+- **`torn-note-zk-stark` (`rust/zk-stark/`):** Implemented a curve-free 64-bit Goldilocks ($p = 2^{64} - 2^{32} + 1$) + 8-wide Poseidon2 arithmetic engine and hash-based FRI / Merkle-IOP STARK prover & verifier with zero elliptic curves, rejecting out-of-range limb aliases, tripwire leaves, wrong `batch_id`, and tampered FRI openings.
+- **Hybrid Post-Quantum Signatures (`rust/trust-log/src/pqc.rs`):** Added `SignatureSuite::HybridPq` pairing Ed25519 with stateless hash-based SLH-DSA-SHA2-FORS (`PqSigningKey` / `PqPublicKey` / `PqSignature`) across `DelegationCert`, `BatchManifest`, `RevocationEvent`, `SpendBatchAnchor`, witness checkpoints, and `SpendReceipt`s, plus STARK integration (`SpendProofV2::CurveFreeStark`) in `rust/vc-envelope/src/cose_vcdm.rs`.
+
+### Active-Breach Impact Nullification ("Let the Attacker Attack")
+- **Cryptographic Tripwire Decoy Leaves (`rust/trust-log/src/policy.rs`, `rust/nullifier-registry/src/registry.rs`):** Added indistinguishable decoy leaf commitments inside `BatchManifest` that atomically mark the parent `batch_id` revoked (`BATCH_REVOKED`) and record a `RevocationEvent` in `TrustLog` upon any triggered spend.
+- **RFC 9943 Velocity Circuit Breakers (`rust/trust-log/src/policy.rs`):** Added sliding-window batch issuance caps (`VelocityPolicyConfig`: `max_notes_per_window`, `window_epochs`, `quarantine_threshold`, `quarantine_epochs`) blocking burst issuance under compromised delegate keys.
+- **Zero-Trust Oblivious Relay (`rust/oblivious-relay/`):** Added `BlindRelay` encrypted factor-challenge routing alongside per-device "No Blind Signing" `CanonicalTxPreview` inspection across `master`, `Half A`, and `Half B`.
+- **Crash-Safe Persistent Shard WAL (`rust/nullifier-registry/src/wal.rs`):** Implemented `ShardWal` with `TNWL` headers, CBOR records, SHA-256 checksums, `sync_data()`, crash-tail truncation, and fail-closed corruption detection.
+
+### Formal Verification & Documentation Restructure
+- Added three Lean 4 modules (`CurveFreeZKRelation.lean`, `TripwireRevocation.lean`, `VelocityPolicy.lean`) bringing the suite to **9 modules** verified with zero `sorry` placeholders (`proofs/lean_axiom_audit.txt`).
+- Reorganized `docs/` cleanly into [`docs/core/`](docs/core/), [`docs/releases/v0.1.0/`](docs/releases/v0.1.0/), and [`docs/releases/v0.2.0/`](docs/releases/v0.2.0/), adding the accessible diagram-first architecture guide and the 6-attack Nullification Playbook.
+
 ## [v0.1.0] - 2026-12-07
 
 ### Formal Verification (Lean 4 `v4.36.0`)
@@ -29,5 +46,5 @@ All notable milestones for `torn-note-cryptography` are documented in this file.
 - **`torn-note-vc-envelope` (`rust/vc-envelope/`):** Implemented W3C VCDM 2.0 `COSE_Sign1` envelopes (`application/vc+cose`, `application/vp+cose`, `did:key:z6Mk...`), OpenID4VP `(nonce, aud)` binding, `RevocationView` checkpoint revocation enforcement, and end-to-end `verify_and_spend_vp` settlement.
 
 ### Canonical Documentation & Release Engineering
-- Published synchronized whitepapers ([`docs/RESEARCH_WHITEPAPER.md`](docs/RESEARCH_WHITEPAPER.md), [`docs/paper/torn_note_whitepaper.tex`](docs/paper/torn_note_whitepaper.tex)), 12-chapter [`docs/MATHEMATICAL_OPERABILITY_REFERENCE.md`](docs/MATHEMATICAL_OPERABILITY_REFERENCE.md), and [`docs/BUSINESS_ARCHITECTURE_AND_USE_CASES.md`](docs/BUSINESS_ARCHITECTURE_AND_USE_CASES.md).
+- Published synchronized whitepapers ([`docs/releases/v0.1.0/RESEARCH_WHITEPAPER_V0_1.md`](docs/releases/v0.1.0/RESEARCH_WHITEPAPER_V0_1.md), [`docs/releases/v0.1.0/paper/torn_note_whitepaper.tex`](docs/releases/v0.1.0/paper/torn_note_whitepaper.tex)), 12-chapter [`docs/core/MATHEMATICAL_OPERABILITY_REFERENCE.md`](docs/core/MATHEMATICAL_OPERABILITY_REFERENCE.md), and [`docs/core/BUSINESS_USE_CASES_AND_DEPLOYMENT.md`](docs/core/BUSINESS_USE_CASES_AND_DEPLOYMENT.md).
 - Consolidated superseded legacy drafts and updated `showcase/` and root `README.md` for `v0.1.0`.

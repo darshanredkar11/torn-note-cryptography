@@ -1,7 +1,7 @@
 # Torn Note: Business Architecture, Enterprise Use Cases & Deployment Blueprint
 
 **Audience:** Security Architects, Payments & Tokenization Engineering Leads, Enterprise Risk & Compliance Teams  
-**Backed By:** Verified [Lean 4 Formalization](../lean/README.md), [Rust Chain-of-Trust Workspace](../rust/README.md), [Java V1 WebAuthn Wallet](../java/business-identity-wallet/README.md), and [Mathematical Operability Reference](MATHEMATICAL_OPERABILITY_REFERENCE.md)
+**Backed By:** Verified [Lean 4 Formalization](../../lean/README.md), [Rust Chain-of-Trust Workspace](../../rust/README.md), [Java V1 WebAuthn Wallet](../../java/business-identity-wallet/README.md), and [Mathematical Operability Reference](MATHEMATICAL_OPERABILITY_REFERENCE.md)
 
 ---
 
@@ -351,11 +351,11 @@ flowchart TB
 
 | Regulatory / Security Framework | Concrete Torn Note Control | Verifiable Artifact / Enforcement Mechanism |
 |---|---|---|
-| **FIPS 140-3 & Cryptographic Agility** | Parameterized signature abstraction (`CryptoSpec`); separated key roles; zero single-use nonce reuse | Supports Ed25519 and ECDSA P-256 today (`TornNote.java`, `node/index.js`); V1/Rust envelope headers carry explicit `alg` labels (`COSE -8`) for future post-quantum migration |
-| **eIDAS 2.0 / EUDI Wallet & W3C VCDM 2.0** | Standard credential & presentation envelopes; OpenID4VP `nonce` and `aud` binding; offline verification | `application/vc+cose` (`DelegationVc`, `BatchManifestVc`), `application/vp+cose` (`AuthorizationVp`), `did:key:z6Mk...` in [`rust/vc-envelope/`](../rust/vc-envelope/) |
-| **SOC 2 Type II / ISO 27001 Access & Change Control** | Separation of duties (`master` vs `A_i` vs `B_i`); preventive quota bounds; immutable audit log | `DelegationCert` caps (`max_note_count`, `max_batches`), `RFC 9943` admission enforcement, and `TransactionEnvelopeV1` deterministic audit trails |
-| **GDPR Data Minimization & Confidentiality** | Zero PII in public transparency logs; hash-only commitments and optional ZK nullifiers | `LogCRHF` hashes deterministic CBOR statements (`DelegationCert` / `BatchManifest` / `SpendBatchAnchor`); Circom `TornNote(8)` hides `noteId`, keys, and payload |
-| **Financial Double-Spend & Idempotency Controls** | Linearizable per-shard consumption plus stable tenant-scoped payout idempotency keys | `NullifierShard::commit` (`commit_count <= 1`), `BoundAuthorizationStore` transactional outbox, and `TransactionEnvelopeV1.idempotencyKey()` (`tn1_...`) |
+| **FIPS 140-3 & Post-Quantum Agility** | Parameterized signature abstraction (`CryptoSpec` + `SignatureSuite::HybridPq`); zero-curve Goldilocks STARK; separated key roles | Classical Ed25519 / ECDSA P-256 plus `v0.2.0` hybrid **Ed25519 + SLH-DSA-SHA2-FORS** and curve-free `torn-note-zk-stark` |
+| **eIDAS 2.0 / EUDI Wallet & W3C VCDM 2.0** | Standard credential & presentation envelopes; OpenID4VP `nonce` and `aud` binding; offline verification | `application/vc+cose` (`DelegationVc`, `BatchManifestVc`), `application/vp+cose` (`AuthorizationVp`), `did:key:z6Mk...` in [`rust/vc-envelope/`](../../rust/vc-envelope/) |
+| **SOC 2 Type II / ISO 27001 Access & Change Control** | Separation of duties (`master` vs `A_i` vs `B_i`); `VelocityPolicyConfig` burst caps; tripwire decoys; immutable audit log | `DelegationCert` caps, `RFC 9943` velocity + admission enforcement, `BlindRelay` ("no blind signing"), and `TransactionEnvelopeV1` trails |
+| **GDPR Data Minimization & Confidentiality** | Zero PII in public transparency logs; hash-only commitments and optional ZK nullifiers | `LogCRHF` hashes deterministic CBOR statements; `torn-note-zk-stark` hides `noteId`, keys, tripwire bits, and payload |
+| **Financial Double-Spend, Crash Safety & Idempotency** | Linearizable per-shard consumption backed by `ShardWal`, plus stable tenant-scoped payout idempotency keys | `NullifierShard::commit` (`commit_count <= 1`), `ShardWal` (`TNWL` + SHA-256 + `sync_data()`), `BoundAuthorizationStore`, and `TransactionEnvelopeV1.idempotencyKey()` (`tn1_...`) |
 
 ---
 
@@ -365,15 +365,15 @@ Enterprises do not need a "rip-and-replace" ledger migration to capture Torn Not
 
 ### Phase A: High-Value Internal API & Treasury Authorization Guard (Drop-In Sidecar)
 - **Target Use Case:** Beneficiary bank changes, large treasury disbursements, cloud root-account actions, and production deployment approvals.
-- **Architecture:** Deploy [`java/business-identity-wallet`](../java/business-identity-wallet/README.md) (`TransactionEnvelopeV1` + WebAuthn `BoundAuthorizationStore`) or a stateless Torn Note verification gate in front of existing payment orchestrators (such as the planned Hyperswitch integration).
+- **Architecture:** Deploy [`java/business-identity-wallet`](../../java/business-identity-wallet/README.md) (`TransactionEnvelopeV1` + WebAuthn `BoundAuthorizationStore`) or a stateless Torn Note verification gate in front of existing payment orchestrators (such as the planned Hyperswitch integration).
 - **Value Delivered:** Immediate 3-of-3 split-custody protection, no blind signing across approver devices, and exact action binding with ~1.4% cryptographic latency delta over standard 3-of-3 Ed25519.
 
 ### Phase B: Multi-Party B2B Voucher & Delegated Settlement Network
 - **Target Use Case:** Subsidiary spend budgets, trade finance instruments, supply-chain disbursements, and closed-loop B2B settlement tokens.
-- **Architecture:** Stand up [`torn-note-trust-log`](../rust/trust-log/) with a $4$-witness ($k=3, f=1$) policy and [`torn-note-nullifier-registry`](../rust/nullifier-registry/), issuing W3C VCDM 2.0 [`DelegationVc` & `BatchManifestVc`](../rust/vc-envelope/) credentials to partners.
+- **Architecture:** Stand up [`torn-note-trust-log`](../../rust/trust-log/) with a $4$-witness ($k=3, f=1$) policy and [`torn-note-nullifier-registry`](../../rust/nullifier-registry/), issuing W3C VCDM 2.0 [`DelegationVc` & `BatchManifestVc`](../../rust/vc-envelope/) credentials to partners.
 - **Value Delivered:** Hard preventive supply caps (`delegation_quota_invariant`), instant partner verification without central RPC bottlenecks, and cryptographic non-repudiation across organizations.
 
 ### Phase C: Federated Cross-Institution Tokenization Mesh (With Optional ZK Privacy)
 - **Target Use Case:** Multi-bank tokenized deposits, cross-border merchant vouchers, or eIDAS-aligned offline entitlement wallets requiring unlinkability.
-- **Architecture:** Federate witness operators across independent institutions, shard nullifier consensus clusters horizontally across regions, serve static C2SP `tlog-tiles` over public CDNs, and enable SNARK proving via [`TornNote.circom`](../zk/circuit/TornNote.circom) for privacy-preserving spends.
+- **Architecture:** Federate witness operators across independent institutions, shard nullifier consensus clusters horizontally with `ShardWal` persistence, serve static C2SP `tlog-tiles` over public CDNs, require `SignatureSuite::HybridPq` (`Ed25519 + SLH-DSA-SHA2-FORS`), and enable curve-free FRI-STARK proving via [`rust/zk-stark/`](../../rust/zk-stark/) (`SpendProofV2::CurveFreeStark`) for post-quantum privacy-preserving spends.
 - **Value Delivered:** Full blockchain-grade supply auditability and single-spend safety with web-scale latency, predictable cloud TCO, and machine-checked Lean 4 mathematical assurance.

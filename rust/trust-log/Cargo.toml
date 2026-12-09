@@ -1,6 +1,6 @@
 [package]
 name = "torn-note-trust-log"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
 description = "Witnessed append-only Transparency Log (RFC 6962/C2SP tiles, RFC 9942 COSE Receipts, RFC 9943 policy, 2k > n + f witnesses)"

@@ -192,14 +192,14 @@ export function IdentityWalletExperience() {
   return (
     <main className="wallet-page">
       <header className="story-header wallet-header">
-        <a href="../" className="story-brand"><span className="story-brand-mark"><span className="wallet-brand-glyph">⌁</span></span><span>TORN <i>NOTE</i></span><span className="v010-badge">v0.1.0</span></a>
+        <a href="../" className="story-brand"><span className="story-brand-mark"><span className="wallet-brand-glyph">⌁</span></span><span>TORN <i>NOTE</i></span><span className="v010-badge">v0.2.0</span></a>
         <nav>
           <a href="../#protocol">Architecture</a>
           <a href="../#sandboxes">Sandboxes</a>
           <a href="./" aria-current="page">Identity Wallet</a>
           <a href="../#benchmarks">Benchmarks</a>
         </nav>
-        <a className="story-github" href="https://github.com/darshanredkar11/torn-note-cryptography/releases/tag/v0.1.0" target="_blank" rel="noreferrer">Release v0.1.0 <ArrowUpRight size={14}/></a>
+        <a className="story-github" href="https://github.com/darshanredkar11/torn-note-cryptography/releases/tag/v0.2.0" target="_blank" rel="noreferrer">Release v0.2.0 <ArrowUpRight size={14}/></a>
       </header>
 
       <section className="wallet-hero">
@@ -349,17 +349,17 @@ export function IdentityWalletExperience() {
 
       <section className="wallet-status-section">
         <div className="story-container wallet-status-grid">
-          <div><div className="story-eyebrow">v0.1.0 IMPLEMENTATION STATUS</div><h2>Verified protocol &amp; reference stack.<br/><em>Not turnkey production SaaS.</em></h2><p>In v0.1.0, the Business Identity Wallet runs as a Java Spring Boot + MongoDB reference app with a real <code>YubicoWebAuthnAssertionEngine</code>, backed by the 6-module Lean 4 formal proof suite and the 3-crate Rust Witnessed Chain of Trust workspace.</p></div>
+          <div><div className="story-eyebrow">v0.2.0 IMPLEMENTATION STATUS</div><h2>Verified protocol &amp; reference stack.<br/><em>Not turnkey production SaaS.</em></h2><p>In v0.2.0, the Business Identity Wallet runs as a Java Spring Boot + MongoDB reference app with a real <code>YubicoWebAuthnAssertionEngine</code>, backed by the 9-module Lean 4 formal proof suite and the 5-crate Rust Chain-of-Trust &amp; PQC workspace.</p></div>
           <div className="wallet-status-list">
             <div><CheckCircle2 size={17}/><span>Java issuer / wallet / verifier with Yubico WebAuthn &amp; MongoDB</span></div>
-            <div><CheckCircle2 size={17}/><span>6 zero-sorry Lean 4 modules + 5-runtime <code>v1_golden.json</code> parity</span></div>
-            <div><CheckCircle2 size={17}/><span>Rust RFC 9942/9943 TrustLog, sharded nullifiers &amp; VCDM 2.0 COSE</span></div>
+            <div><CheckCircle2 size={17}/><span>9 zero-sorry Lean 4 modules + 5-runtime <code>v1_golden.json</code> parity</span></div>
+            <div><CheckCircle2 size={17}/><span>Rust Goldilocks STARK, HybridPq, Tripwires, BlindRelay, ShardWal &amp; VCDM 2.0</span></div>
             <div className="wallet-status-pending"><RefreshCw size={17}/><span>Multi-org WAN witness ops, HSM root custody &amp; external audit remain future work</span></div>
           </div>
         </div>
       </section>
 
-      <footer className="story-footer"><div className="story-container footer-story-inner"><a href="../" className="story-brand"><span className="story-brand-mark"><span className="wallet-brand-glyph">⌁</span></span><span>TORN <i>NOTE</i></span><span className="v010-badge">v0.1.0</span></a><p>Torn Note Cryptography v0.1.0 · Interactive Web Crypto lab (synthetic data only)</p><a href="https://github.com/darshanredkar11/torn-note-cryptography/releases/tag/v0.1.0" target="_blank" rel="noreferrer">Explore v0.1.0 repository <ArrowUpRight size={14}/></a></div></footer>
+      <footer className="story-footer"><div className="story-container footer-story-inner"><a href="../" className="story-brand"><span className="story-brand-mark"><span className="wallet-brand-glyph">⌁</span></span><span>TORN <i>NOTE</i></span><span className="v010-badge">v0.2.0</span></a><p>Torn Note Cryptography v0.2.0 · Interactive Web Crypto lab (synthetic data only)</p><a href="https://github.com/darshanredkar11/torn-note-cryptography/releases/tag/v0.2.0" target="_blank" rel="noreferrer">Explore v0.2.0 repository <ArrowUpRight size={14}/></a></div></footer>
     </main>
   );
 }

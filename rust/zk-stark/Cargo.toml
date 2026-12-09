@@ -1,0 +1,13 @@
+[package]
+name = "torn-note-zk-stark"
+version = "0.2.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Curve-free Goldilocks (p = 2^64 - 2^32 + 1) Poseidon2 + hash-based FRI STARK prover/verifier for Torn Note v0.2.0"
+
+[dependencies]
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"

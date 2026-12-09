@@ -38,13 +38,13 @@ flowchart LR
 
 ## 2. Portable Cryptographic Proof Artifacts (`proofs/`)
 
-All generated verification artifacts reside in [`proofs/`](../proofs/) and verify standalone without access to private signing keys:
+All generated verification artifacts reside in [`proofs/`](../../../proofs/) and verify standalone without access to private signing keys:
 
 | Artifact | Verification Binary / Command | Measured Verification Time | Key Verified Properties |
 | :--- | :--- | :--- | :--- |
-| [`proofs/evidence_bundle.json`](../proofs/evidence_bundle.json) | `cd rust && cargo run --offline --release --bin generate_and_verify_proofs -- --verify-only` | **`1.517 ms`** (release) / `15.685 ms` (debug) | `WitnessPolicy` (`2*3 = 6 > 4 + 1 = 5`), `DelegationVc` + `BatchManifestVc` COSE_Sign1 + RFC 9942 receipts, `AuthorizationVp` + Track 1 Merkle proof + 3-of-3 Ed25519, shard `1/8` `SpendReceipt`, `SpendBatchAnchor` receipt (`tree_size = 3`), all 6 COSE headers (`tag: 18, alg: -8`) |
-| [`proofs/groth16_proof.json`](../proofs/groth16_proof.json) & [`proofs/groth16_public.json`](../proofs/groth16_public.json) | `cd zk/circuit && node prove_and_verify.mjs --verify-only` against [`zk/circuit/verification_key.json`](../zk/circuit/verification_key.json) | **`11.45 ms`** (warm pairing) / **`141.215 ms`** (cold CLI process) | Real BN128 Groth16 proof over `TornNote.circom` (`16,671` non-linear + `4,944` linear constraints, `21,622` wires, depth `8`), `verified = true`, tampered signal check `tamperedSignalRejected = true` |
-| [`proofs/lean_axiom_audit.txt`](../proofs/lean_axiom_audit.txt) | `cd lean && lake clean && lake build` (`16 jobs`) + `lake env lean` `#print axioms` | Machine-checked kernel | Only standard Lean foundations (`propext`, `Classical.choice`, `Quot.sound`); **`0` `sorryAx`**, and `ZKRelation.nullifier_uniquely_binds_note_secrets` depends on **`0` axioms** |
+| [`proofs/evidence_bundle.json`](../../../proofs/evidence_bundle.json) | `cd rust && cargo run --offline --release --bin generate_and_verify_proofs -- --verify-only` | **`1.517 ms`** (release) / `15.685 ms` (debug) | `WitnessPolicy` (`2*3 = 6 > 4 + 1 = 5`), `DelegationVc` + `BatchManifestVc` COSE_Sign1 + RFC 9942 receipts, `AuthorizationVp` + Track 1 Merkle proof + 3-of-3 Ed25519, shard `1/8` `SpendReceipt`, `SpendBatchAnchor` receipt (`tree_size = 3`), all 6 COSE headers (`tag: 18, alg: -8`) |
+| [`proofs/groth16_proof.json`](../../../proofs/groth16_proof.json) & [`proofs/groth16_public.json`](../../../proofs/groth16_public.json) | `cd zk/circuit && node prove_and_verify.mjs --verify-only` against [`zk/circuit/verification_key.json`](../../../zk/circuit/verification_key.json) | **`11.45 ms`** (warm pairing) / **`141.215 ms`** (cold CLI process) | Real BN128 Groth16 proof over `TornNote.circom` (`16,671` non-linear + `4,944` linear constraints, `21,622` wires, depth `8`), `verified = true`, tampered signal check `tamperedSignalRejected = true` |
+| [`proofs/lean_axiom_audit.txt`](../../../proofs/lean_axiom_audit.txt) | `cd lean && lake clean && lake build` (`16 jobs`) + `lake env lean` `#print axioms` | Machine-checked kernel | Only standard Lean foundations (`propext`, `Classical.choice`, `Quot.sound`); **`0` `sorryAx`**, and `ZKRelation.nullifier_uniquely_binds_note_secrets` depends on **`0` axioms** |
 
 ### 2.1 Verbatim `proofs/groth16_public.json` Signals
 
@@ -78,7 +78,7 @@ Public signal order `[root, batch_id, nullifier, txDigest]`:
 
 ## 3. Real-World Scenario Suites (`--release`)
 
-Implemented in [`rust/vc-envelope/tests/real_world_scenarios.rs`](../rust/vc-envelope/tests/real_world_scenarios.rs), [`rust/vc-envelope/src/bin/simulate.rs`](../rust/vc-envelope/src/bin/simulate.rs), and [`node/real-world-scenarios.test.js`](../node/real-world-scenarios.test.js).
+Implemented in [`rust/vc-envelope/tests/real_world_scenarios.rs`](../../../rust/vc-envelope/tests/real_world_scenarios.rs), [`rust/vc-envelope/src/bin/simulate.rs`](../../../rust/vc-envelope/src/bin/simulate.rs), and [`node/real-world-scenarios.test.js`](../../../node/real-world-scenarios.test.js).
 
 ```mermaid
 sequenceDiagram
@@ -118,7 +118,7 @@ sequenceDiagram
 
 ## 4. Groth16 ZK-SNARK Setup & Proving Benchmarks
 
-Circuit: [`zk/circuit/TornNote.circom`](../zk/circuit/TornNote.circom) (`depth = 8`, `256` leaves, `16,671` non-linear constraints, `4,944` linear constraints, `21,622` wires).
+Circuit: [`zk/circuit/TornNote.circom`](../../../zk/circuit/TornNote.circom) (`depth = 8`, `256` leaves, `16,671` non-linear constraints, `4,944` linear constraints, `21,622` wires).
 
 | Phase / Operation | Tool (`snarkjs` + `circom` 2.2.3) | Measured Time |
 | :--- | :--- | :---: |

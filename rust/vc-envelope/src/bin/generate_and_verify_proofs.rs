@@ -27,6 +27,10 @@ use torn_note_vc_envelope::models::{
     DelegationSubjectClaims, DelegationVcPayload, InnerTornNoteProof, TransparencyLogEvidence,
     EVIDENCE_TYPE_TRANSPARENCY_RECEIPT, VC_COSE_CONTENT_TYPE, VP_COSE_CONTENT_TYPE,
 };
+use torn_note_zk_stark::{
+    derive_note_key, derive_nullifier_pq, hash_leaf_pq, hash_pair_pq, hash_tx_pq, prove_spend,
+    verify_spend, GoldilocksField, StarkProof, StarkPublicStatement, StarkWitness,
+};
 
 #[derive(Deserialize)]
 struct GoldenFile {
@@ -735,15 +739,194 @@ fn verify_bundle(bundle: &EvidenceBundle, bundle_path: &Path) -> Result<Verifica
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct StarkProofArtifact {
+    version: String,
+    field: String,
+    hash: String,
+    elliptic_curves: usize,
+    batch_note_count: usize,
+    selected_index: usize,
+    statement: StarkPublicStatement,
+    proof: StarkProof,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct StarkMetricsReport {
+    version: String,
+    prove_avg_ms: f64,
+    verify_avg_ms: f64,
+    proof_json_bytes: usize,
+    rounds: u32,
+    elliptic_curves: usize,
+    nullifier_hex: String,
+}
+
+fn generate_stark_artifact(repo_root: &Path) -> Result<(StarkProofArtifact, StarkMetricsReport), String> {
+    let batch_limbs = [2026_02, 1, 0, 0];
+    let batch_f = batch_limbs.map(GoldilocksField);
+    let mut leaves = Vec::with_capacity(8);
+    let mut witnesses_data = Vec::with_capacity(8);
+    for idx in 0..8usize {
+        let x = [100 + idx as u64, 7, 8, 9];
+        let z_a = [200 + idx as u64, 1, 2, 3];
+        let z_b = [300 + idx as u64, 4, 5, 6];
+        let note_id = [900 + idx as u64, 0, 0, 0];
+        let salt = [400 + idx as u64, 2, 0, 0];
+        let kn = derive_note_key(
+            &x.map(GoldilocksField),
+            &z_a.map(GoldilocksField),
+            &z_b.map(GoldilocksField),
+            &note_id.map(GoldilocksField),
+            &batch_f,
+        );
+        let eta = derive_nullifier_pq(&kn, &note_id.map(GoldilocksField), &batch_f);
+        leaves.push(hash_leaf_pq(
+            &kn,
+            &note_id.map(GoldilocksField),
+            &salt.map(GoldilocksField),
+            false,
+        ));
+        witnesses_data.push((x, z_a, z_b, note_id, salt, eta));
+    }
+    let mut levels = vec![leaves];
+    while levels.last().unwrap().len() > 1 {
+        let cur = levels.last().unwrap();
+        let next: Vec<[u8; 32]> = cur
+            .chunks_exact(2)
+            .map(|p| hash_pair_pq(&p[0], &p[1]))
+            .collect();
+        levels.push(next);
+    }
+    let root = levels.last().unwrap()[0];
+    let selected_index = 2usize;
+    let mut sibs = Vec::new();
+    let mut bits = Vec::new();
+    let mut cur_idx = selected_index;
+    for lvl in &levels[..levels.len() - 1] {
+        bits.push((cur_idx & 1) == 1);
+        sibs.push(lvl[cur_idx ^ 1]);
+        cur_idx >>= 1;
+    }
+    let (x, z_a, z_b, note_id, salt, eta) = witnesses_data[selected_index];
+    let msg_hash = [555_123, 1, 2, 3];
+    let tx_digest = hash_tx_pq(&root, &batch_f, &eta, &msg_hash.map(GoldilocksField));
+    let w = StarkWitness {
+        x,
+        z_a,
+        z_b,
+        note_id,
+        salt,
+        is_tripwire: false,
+        siblings: sibs,
+        path_bits: bits,
+        message_hash: msg_hash,
+    };
+    let stmt = StarkPublicStatement {
+        merkle_root: root,
+        batch_id: batch_limbs,
+        nullifier: eta,
+        tx_digest,
+    };
+
+    let rounds = 20u32;
+    let p0 = Instant::now();
+    let mut last_proof = None;
+    for _ in 0..rounds {
+        last_proof = Some(prove_spend(&w, &stmt).map_err(|e| format!("{e:?}"))?);
+    }
+    let prove_avg_ms = ((p0.elapsed().as_secs_f64() * 1_000.0) / rounds as f64 * 1000.0).round() / 1000.0;
+    let proof = last_proof.unwrap();
+    let proof_json_bytes = serde_json::to_vec(&proof).map_err(|e| e.to_string())?.len();
+
+    let v0 = Instant::now();
+    for _ in 0..rounds {
+        verify_spend(&proof, &stmt).map_err(|e| format!("{e:?}"))?;
+    }
+    let verify_avg_ms = ((v0.elapsed().as_secs_f64() * 1_000.0) / rounds as f64 * 1000.0).round() / 1000.0;
+
+    let nullifier_hex = hex::encode(stmt.nullifier);
+    let artifact = StarkProofArtifact {
+        version: "v0.2.0".to_string(),
+        field: "Goldilocks (p = 2^64 - 2^32 + 1)".to_string(),
+        hash: "Poseidon2-8x64 + SHA-256 FRI Merkle-IOP".to_string(),
+        elliptic_curves: 0,
+        batch_note_count: 8,
+        selected_index,
+        statement: stmt,
+        proof,
+    };
+    let metrics = StarkMetricsReport {
+        version: "v0.2.0".to_string(),
+        prove_avg_ms,
+        verify_avg_ms,
+        proof_json_bytes,
+        rounds,
+        elliptic_curves: 0,
+        nullifier_hex,
+    };
+
+    let proof_path = repo_root.join("proofs/stark_proof.json");
+    let metrics_path = repo_root.join("proofs/stark_metrics.json");
+    fs::write(&proof_path, serde_json::to_string_pretty(&artifact).unwrap())
+        .map_err(|e| e.to_string())?;
+    fs::write(&metrics_path, serde_json::to_string_pretty(&metrics).unwrap())
+        .map_err(|e| e.to_string())?;
+    Ok((artifact, metrics))
+}
+
+fn verify_stark_artifact(artifact: &StarkProofArtifact, path: &Path) -> Result<serde_json::Value, String> {
+    let t0 = Instant::now();
+    verify_spend(&artifact.proof, &artifact.statement).map_err(|e| format!("STARK verify failed: {e:?}"))?;
+    let verify_ms = ((t0.elapsed().as_secs_f64() * 1_000.0) * 1000.0).round() / 1000.0;
+    Ok(serde_json::json!({
+        "mode": "standalone-v2-stark-verifier",
+        "proof_path": path.display().to_string(),
+        "version": artifact.version,
+        "field": artifact.field,
+        "hash": artifact.hash,
+        "elliptic_curves": artifact.elliptic_curves,
+        "nullifier_hex": hex::encode(artifact.statement.nullifier),
+        "verified": true,
+        "verify_latency_ms": verify_ms,
+    }))
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let verify_only = args.iter().any(|a| a == "--verify-only");
+    let v2_stark = args.iter().any(|a| a == "--v2-stark");
     let custom_bundle = args
         .windows(2)
         .find(|w| w[0] == "--bundle")
         .map(|w| PathBuf::from(&w[1]));
 
     let repo_root = find_repo_root();
+
+    if v2_stark {
+        let stark_path = repo_root.join("proofs/stark_proof.json");
+        if verify_only {
+            let raw = fs::read_to_string(&stark_path)
+                .unwrap_or_else(|e| panic!("Failed to read {}: {e}", stark_path.display()));
+            let artifact: StarkProofArtifact = serde_json::from_str(&raw)
+                .unwrap_or_else(|e| panic!("Invalid STARK artifact JSON: {e}"));
+            let out = verify_stark_artifact(&artifact, &stark_path)
+                .unwrap_or_else(|e| panic!("{e}"));
+            println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        } else {
+            let (artifact, metrics) = generate_stark_artifact(&repo_root)
+                .unwrap_or_else(|e| panic!("Failed to generate STARK proof: {e}"));
+            let verified = verify_stark_artifact(&artifact, &stark_path)
+                .unwrap_or_else(|e| panic!("{e}"));
+            let combined = serde_json::json!({
+                "metrics": metrics,
+                "verification": verified,
+            });
+            println!("{}", serde_json::to_string_pretty(&combined).unwrap());
+        }
+        return;
+    }
+
     let bundle_path = custom_bundle.unwrap_or_else(|| repo_root.join("proofs/evidence_bundle.json"));
 
     let bundle = if verify_only {

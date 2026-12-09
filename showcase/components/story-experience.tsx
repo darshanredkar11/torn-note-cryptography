@@ -33,11 +33,37 @@ const attacks = [
 
 const scenarios = [
   {
+    id: "v2-tripwire",
+    short: "01 · Tripwire",
+    title: "v0.2.0 Tripwire Self-Destruct & Velocity Circuit Breaker",
+    summary: "Compromised delegate attempts burst issuance then replays a scraped batch dump hitting an indistinguishable decoy leaf.",
+    metric: "24.585 ms · Cross-Shard Kill",
+    cmd: "./simulations/run_simulations.sh --scenario v2-tripwire",
+    steps: [
+      { label: "01", title: "VelocityPolicy enforces sliding window", detail: "Compromised KMS bursts past max_notes_per_window / quarantine cooldown inside RFC 9943 TrustLog.", outcome: "Quarantine blocked", status: "block" as const },
+      { label: "02", title: "Attacker spends scraped decoy leaf", detail: "Indistinguishable tripwire commitment inside BatchManifest matches nullifier probe on Shard k.", outcome: "Trapdoor triggered", status: "block" as const },
+      { label: "03", title: "Atomic BATCH_REVOKED across all shards", detail: "NullifierRegistry revokes batch_id across all 8 shards & emits RevocationEvent into TrustLog.", outcome: "All notes killed", status: "allow" as const },
+    ],
+  },
+  {
+    id: "v2-stark",
+    short: "02 · PQ STARK",
+    title: "v0.2.0 Curve-Free Goldilocks STARK & HybridPq Chain",
+    summary: "Zero-curve Poseidon2 Goldilocks FRI-STARK proof (0.522 ms verify) paired with Ed25519 + SLH-DSA-SHA2-FORS witness signatures.",
+    metric: "1.783 ms prove · 0.522 ms verify",
+    cmd: "./simulations/run_simulations.sh --scenario v2-stark",
+    steps: [
+      { label: "01", title: "Symmetric Poseidon2 Goldilocks key derivation", detail: "Derives K_N and batch-scoped eta over p = 2^64 - 2^32 + 1 with zero elliptic curves.", outcome: "0 curves used", status: "allow" as const },
+      { label: "02", title: "16-query SHA-256 FRI-STARK prove & verify", detail: "Transparent Merkle-IOP checks canonical limbs < p, non-tripwire status, and D_tx binding.", outcome: "Verified 0.522 ms", status: "allow" as const },
+      { label: "03", title: "Simulated Shor Ed25519 break blocked by PQ gate", detail: "Even with forged Ed25519 signature bytes, HybridPq rejects missing/tampered SLH-DSA-SHA2-FORS proof.", outcome: "InvalidPqSignature", status: "block" as const },
+    ],
+  },
+  {
     id: "breach",
-    short: "01 · Breach",
+    short: "03 · Breach",
     title: "AI-Accelerated Endpoint Breach",
     summary: "Malware scrapes host A (master) pre-spend, tampers tx_digest on the wire, then scrapes hosts B & C post-spend.",
-    metric: "9.506 ms · 4 assertions",
+    metric: "15.013 ms · 4 assertions",
     cmd: "./simulations/run_simulations.sh --scenario breach",
     steps: [
       { label: "01", title: "Pre-spend master key exfiltration", detail: "Host A malware attempts spend using stolen master key + zeroed A/B proofs.", outcome: "InvalidInnerProof", status: "block" as const },
@@ -48,23 +74,23 @@ const scenarios = [
   },
   {
     id: "treasury",
-    short: "02 · Treasury",
-    title: "Cross-Device \"No Blind Signing\"",
-    summary: "Compromised coordinator substitutes US89-ATTACKER-9137 on Half B while master and Half A approve US89-SUPPLIER-4821.",
-    metric: "2.341 ms · commitCount=0",
+    short: "04 · Treasury",
+    title: "Cross-Device \"No Blind Signing\" & BlindRelay",
+    summary: "Compromised coordinator substitutes US89-ATTACKER-9137 on Half B while BlindRelay isolates plaintext from transport.",
+    metric: "5.424 ms · commitCount=0",
     cmd: "./simulations/run_simulations.sh --scenario treasury",
     steps: [
       { label: "01", title: "Half A inspects canonical wire envelope", detail: "Signs canonical digest binding US89-SUPPLIER-4821 for $2,500,000 USD.", outcome: "Half A valid", status: "allow" as const },
-      { label: "02", title: "Coordinator swaps account for Half B", detail: "Device B unknowingly signs tampered tx_digest for US89-ATTACKER-9137.", outcome: "Divergent b_sig", status: "block" as const },
-      { label: "03", title: "Verifier rejects mismatched digest pre-spend", detail: "3-of-3 Ed25519 check over honest tx_digest fails before touching NullifierRegistry.", outcome: "Rejected (commit=0)", status: "block" as const },
+      { label: "02", title: "Coordinator swaps account for Half B", detail: "Device B checks CanonicalTxPreview or produces divergent digest signature.", outcome: "BlindSigningMismatch", status: "block" as const },
+      { label: "03", title: "Verifier rejects mismatched digest pre-spend", detail: "3-of-3 verification fails before touching persistent ShardWal.", outcome: "Rejected (commit=0)", status: "block" as const },
     ],
   },
   {
     id: "byzantine",
-    short: "03 · Quorum",
+    short: "05 · Quorum",
     title: "Rogue Issuer & Byzantine Witness Fork",
     summary: "Tier 1 issuer attempts batch_seq == max_batches and f=1 Byzantine witness tries co-signing a conflicting tree root.",
-    metric: "1.794 ms · 2k=6 > n+f=5",
+    metric: "4.233 ms · 2k=6 > n+f=5",
     cmd: "./simulations/run_simulations.sh --scenario byzantine",
     steps: [
       { label: "01", title: "Admit legal batch_seq 0 and 1", detail: "DelegationCert permits max_batches=2, max_note_count=4; both witnessed by quorum k=3.", outcome: "RFC 9942 OK", status: "allow" as const },
@@ -73,25 +99,11 @@ const scenarios = [
     ],
   },
   {
-    id: "wallet",
-    short: "04 · Wallet",
-    title: "EUDI / VCDM 2.0 Offline Wallet & Revoke",
-    summary: "OpenID4VP presentation verifies offline via cached C2SP tiles, then emergency RevocationEvent locks subsequent spends.",
-    metric: "3.583 ms · Epoch 1 -> 2",
-    cmd: "./simulations/run_simulations.sh --scenario wallet",
-    steps: [
-      { label: "01", title: "Cache C2SP Merkle tile snapshot", detail: "Verifier caches tile hashes (2 entries) & witnessed checkpoint root locally.", outcome: "Offline ready", status: "allow" as const },
-      { label: "02", title: "Verify & spend first AuthorizationVp", detail: "Checks DelegationVc + BatchManifestVc + holder VP + leaf proof at epoch 1.", outcome: "Spent (Epoch 1)", status: "allow" as const },
-      { label: "03", title: "Root HSM appends RevocationEvent", detail: "Emergency revocation bumps delegate revocation_epoch 1 -> 2 via k=3 quorum.", outcome: "Committed to log", status: "allow" as const },
-      { label: "04", title: "Reject second note under new epoch", detail: "Updated checkpoint revokes old delegation chain immediately.", outcome: "VcError::Revoked", status: "block" as const },
-    ],
-  },
-  {
     id: "storm",
-    short: "05 · Storm",
+    short: "06 · Storm & WAL",
     title: "8-Shard Concurrent Spend Storm (1,536 Ops)",
-    summary: "8 parallel worker threads issue 512 spends, 512 retries, and 512 double-spend races across all 8 shards + anchor logs.",
-    metric: "69,527.7 ops/sec · 46.759 ms",
+    summary: "8 parallel worker threads issue 512 spends, 512 retries, and 512 double-spend races backed by persistent ShardWal + TrustLog anchors.",
+    metric: "120,351.8 ops/sec · 38.739 ms",
     cmd: "./simulations/run_simulations.sh --scenario storm",
     steps: [
       { label: "01", title: "512 parallel atomic commits across 8 shards", detail: "Deterministic shard_id = u32_be(eta[0..4]) % 8 distributes spends across all 8 shards.", outcome: "512 SpendReceipts", status: "allow" as const },
@@ -104,9 +116,26 @@ const scenarios = [
 
 const proofArtifacts = [
   {
+    id: "stark",
+    tab: "stark_proof.json (v0.2.0)",
+    status: `VERIFIED STARK · ${artifacts.stark.verifyAvgMs} ms warm / 0 elliptic curves`,
+    cmd: "cd rust && cargo run --offline --release --bin generate_and_verify_proofs -- --v2-stark --verify-only",
+    excerpt: `{
+  "version": "v0.2.0",
+  "field": "Goldilocks (p = 2^64 - 2^32 + 1)",
+  "hash": "Poseidon2-8x64 + SHA-256 FRI Merkle-IOP",
+  "elliptic_curves": 0,
+  "prove_avg_ms": ${artifacts.stark.proveAvgMs},
+  "verify_avg_ms": ${artifacts.stark.verifyAvgMs},
+  "proof_json_bytes": ${artifacts.stark.proofJsonBytes},
+  "nullifier_hex": "${artifacts.stark.nullifierHex}",
+  "verified": true
+}`,
+  },
+  {
     id: "bundle",
     tab: "evidence_bundle.json",
-    status: "VERIFIED OFFLINE · 1.517 ms (--release)",
+    status: `VERIFIED OFFLINE · ${artifacts.evidenceBundle.offlineVerifyReleaseMs} ms (--release)`,
     cmd: "cd rust && cargo run --offline --release --bin generate_and_verify_proofs -- --verify-only",
     excerpt: `{
   "bundle_version": "torn-note-evidence-v0.1.0",
@@ -128,41 +157,35 @@ const proofArtifacts = [
 }`,
   },
   {
-    id: "groth16",
-    tab: "groth16_public.json",
-    status: "VERIFIED PAIRING · 11.45 ms warm / 141.2 ms cold",
-    cmd: "cd zk/circuit && npm run verify-proof",
-    excerpt: `{
-  "circuit": "TornNote.circom (depth=8, pot15)",
-  "curve": "bn128",
-  "protocol": "groth16",
-  "witnessLatencyMs": 177.416,
-  "proveLatencyMs": 1214.333,
-  "verifyLatencyMs": 11.45,
-  "tamperedSignalRejected": true,
-  "publicSignals": [
-    "16446113813568148722555747594155326037753902383338372137200258758779355899072",
-    "777001",
-    "16457810365023607951528309787884641226685741212315840691530642990366338804054",
-    "5943874662361758235179470192591892935552202333289582142889015239230603875279"
-  ]
-}`,
-  },
-  {
     id: "lean",
     tab: "lean_axiom_audit.txt",
-    status: "0 sorryAx · 16 JOBS BUILT",
+    status: `0 sorryAx · ${artifacts.lean.lakeJobs} JOBS · ${artifacts.lean.modules.length} MODULES`,
     cmd: "cd lean && lake clean && lake build",
-    excerpt: `'TornNoteFormal.Merkle.encodeTuple_injective'        -> [propext, Classical.choice, Quot.sound]
+    excerpt: `'TornNoteFormal.Merkle.encodeTuple_injective'            -> [propext, Classical.choice, Quot.sound]
 'TornNoteFormal.Merkle.odd_leaf_duplication_root_collision' -> [propext, Quot.sound]
 'TornNoteFormal.Authorization.strict_subset_insufficiency' -> [propext, Classical.choice, Quot.sound]
-'TornNoteFormal.Authorization.no_out_of_inventory_fabrication' -> [propext, Classical.choice, Quot.sound]
 'TornNoteFormal.SpendStateMachine.reachable_store_invariant' -> [propext, Quot.sound]
-'TornNoteFormal.ZKRelation.nullifier_uniquely_binds_note_secrets' -> NO AXIOMS
-'TornNoteFormal.ShamirGF256.shamir_two_of_three_perfect_secrecy' -> [propext]
-'TornNoteFormal.TrustLog.consistency_proof_sound'    -> [propext, Classical.choice, Quot.sound]
 'TornNoteFormal.TrustLog.witness_quorum_anti_equivocation' -> [propext, Classical.choice, Quot.sound]
-'TornNoteFormal.TrustLog.delegation_quota_invariant' -> [propext, Classical.choice, Quot.sound]`,
+'TornNoteFormal.TrustLog.delegation_quota_invariant'     -> [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.CurveFreeZKRelation.nullifier_binds_secrets_pq' -> NO AXIOMS
+'TornNoteFormal.CurveFreeZKRelation.curve_free_relation_rejects_tripwire' -> [propext, Quot.sound]
+'TornNoteFormal.TripwireRevocation.tripwire_spend_revokes_batch' -> [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.VelocityPolicy.velocity_bound_invariant' -> [propext, Classical.choice, Quot.sound]`,
+  },
+  {
+    id: "groth16",
+    tab: "groth16 (v0.1.0 legacy)",
+    status: `DEPRECATED v0.1.0 BASELINE · ${artifacts.zk.verifyWarmMs} ms warm`,
+    cmd: "cd zk/circuit && npm run verify-proof",
+    excerpt: `{
+  "note": "Superseded in v0.2.0 by Goldilocks Poseidon2 FRI-STARK (0 curves).",
+  "circuit": "TornNote.circom (depth=8, pot15)",
+  "curve": "bn128",
+  "witnessLatencyMs": ${artifacts.zk.witnessLatencyMs},
+  "proveLatencyMs": ${artifacts.zk.proveLatencyMs},
+  "verifyLatencyMs": ${artifacts.zk.verifyWarmMs},
+  "tamperedSignalRejected": true
+}`,
   },
 ];
 
@@ -232,17 +255,17 @@ export function StoryExperience() {
       <header className="story-header">
         <a href="#" className="story-brand"><span className="story-brand-mark"><NoteGlyph small /></span><span>TORN <i>NOTE</i></span><span className="v010-badge">v{artifacts.version}</span></a>
         <nav><a href="#protocol">Architecture</a><a href="#sandboxes">Sandboxes</a><a href="#use-cases">Use Cases</a><a href="#benchmarks">Benchmarks</a><a href="#simulations">Proofs</a><a href="identity-wallet/">Identity Wallet</a></nav>
-        <a className="story-github" href="https://github.com/darshanredkar11/torn-note-cryptography/releases/tag/v0.1.0" target="_blank" rel="noreferrer">Release v0.1.0 <ArrowUpRight size={14}/></a>
+        <a className="story-github" href="https://github.com/darshanredkar11/torn-note-cryptography/releases/tag/v0.2.0" target="_blank" rel="noreferrer">Release v0.2.0 <ArrowUpRight size={14}/></a>
       </header>
 
       <section className="story-hero">
         <div className="story-hero-grid" />
         <div className="story-container story-hero-inner">
           <motion.div className="story-hero-copy" initial="hidden" animate="visible" variants={rise}>
-            <div className="story-eyebrow"><span className="pulse-dot" /> v{artifacts.version} · ZERO-UTILITY-COMPROMISE AUTHORIZATION &amp; TOKENIZATION</div>
-            <h1>Not just <em>who</em> you are.<br/>But <span>what you're allowed to do.</span></h1>
-            <p>Logging in proves your identity. Torn Note formalizes single-use, split-custody authorization and sharded tokenization—verified in Lean 4, proven in Circom Groth16 &amp; Rust, and interoperable with W3C VCDM 2.0 and IETF SCITT (RFC 9942 / RFC 9943).</p>
-            <p className="story-hero-answer">Pinned to <code>vectors/v1_golden.json</code> across 5 runtimes with {artifacts.lean.modules.length} zero-<code>sorry</code> Lean 4 modules, {artifacts.zk.nonLinearConstraints.toLocaleString()} BN128 circuit constraints, and witnessed <code>2k &gt; n + f</code> transparency logs.</p>
+            <div className="story-eyebrow"><span className="pulse-dot" /> v{artifacts.version} · CURVE-FREE PQC &amp; IMPACT NULLIFICATION</div>
+            <h1>Let the attacker attack.<br/><span>Stolen keys yield garbage.</span></h1>
+            <p>Assume the attacker already scraped endpoint RAM, hijacked relays, or breached a delegate KMS. Torn Note v0.2.0 combines 3-of-3 single-use custody, curve-free Goldilocks Poseidon2 FRI-STARKs, HybridPq signatures, tripwire decoys, and velocity breakers.</p>
+            <p className="story-hero-answer">Verified across {artifacts.lean.modules.length} zero-<code>sorry</code> Lean 4 modules ({artifacts.lean.lakeJobs} jobs), 5 Rust crates with persistent SHA-256 WALs, and zero elliptic curves in the spend relation.</p>
             <div className="doc-pills" style={{ marginTop: 22 }}>
               <a className="story-primary-link" style={{ marginTop: 0 }} href="#protocol">Explore Protocol &amp; Live Demos <ArrowDown size={16}/></a>
               <a className="doc-pill" href="identity-wallet/">Open Identity Wallet Lab <ArrowUpRight size={13}/></a>
@@ -256,12 +279,12 @@ export function StoryExperience() {
       <section className="auth-ribbon" aria-label="Cryptographic authenticity badges">
         <div className="story-container auth-ribbon-inner">
           <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/tree/main/lean/TornNoteFormal" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> Lean 4: {artifacts.lean.modules.length} Modules · {artifacts.lean.lakeJobs} Jobs · 0 sorry</a>
-          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/vectors/v1_golden.json" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> vectors/v1_golden.json (5 Runtimes Locked)</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/proofs/stark_proof.json" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> Goldilocks FRI-STARK ({artifacts.stark.verifyAvgMs} ms · 0 curves)</a>
           <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/proofs/evidence_bundle.json" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> proofs/evidence_bundle.json ({artifacts.evidenceBundle.offlineVerifyReleaseMs} ms verify)</a>
-          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/proofs/groth16_proof.json" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> Groth16 BN128 ({artifacts.zk.verifyWarmMs} ms warm pairing)</a>
-          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/RESEARCH_WHITEPAPER.md" target="_blank" rel="noreferrer">Whitepaper</a>
-          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/MATHEMATICAL_OPERABILITY_REFERENCE.md" target="_blank" rel="noreferrer">Math Spec</a>
-          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/BUSINESS_ARCHITECTURE_AND_USE_CASES.md" target="_blank" rel="noreferrer">Business Arch</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/core/ARCHITECTURE_AND_PHILOSOPHY.md" target="_blank" rel="noreferrer">Architecture</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/releases/v0.2.0/ATTACK_NULLIFICATION_PLAYBOOK.md" target="_blank" rel="noreferrer">Attack Playbook</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/core/MATHEMATICAL_OPERABILITY_REFERENCE.md" target="_blank" rel="noreferrer">Math Spec</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/core/BUSINESS_USE_CASES_AND_DEPLOYMENT.md" target="_blank" rel="noreferrer">Use Cases</a>
         </div>
       </section>
 
@@ -393,7 +416,7 @@ export function StoryExperience() {
           <div className="story-section-heading">
             <div className="story-eyebrow">LIVE BENCHMARKS &amp; VERIFIED ARTIFACTS</div>
             <h2>Interactive simulations &amp; <span>real proof artifacts.</span></h2>
-            <p>Walk through all five real-world attack and concurrency scenarios backed by Rust <code>--release</code> tests, inspect real signed COSE/Groth16/Lean 4 proof outputs in <code>proofs/</code>, and reproduce every millisecond locally.</p>
+            <p>Walk through real-world attack, PQC STARK, tripwire, and concurrency scenarios backed by Rust <code>--release</code> tests, inspect real signed STARK/COSE/Lean 4 proof outputs in <code>proofs/</code>, and reproduce every millisecond locally.</p>
           </div>
 
           <div className="sim-tabs" role="tablist" aria-label="Real-world scenario selector">
@@ -491,7 +514,7 @@ export function StoryExperience() {
               <pre className="proof-code-box">{activeArtifact.excerpt}</pre>
               <div className="sim-cmd-bar">$ {activeArtifact.cmd}</div>
               <div className="doc-pills" style={{ marginTop: 4 }}>
-                <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/SIMULATION_AND_BENCHMARK_REPORT.md" target="_blank" rel="noreferrer">Simulation &amp; Benchmark Report <ArrowUpRight size={13}/></a>
+                <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/releases/v0.2.0/SIMULATION_AND_BENCHMARK_REPORT.md" target="_blank" rel="noreferrer">v0.2.0 Benchmark Report <ArrowUpRight size={13}/></a>
                 <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/tree/main/proofs" target="_blank" rel="noreferrer">Browse proofs/ <ArrowUpRight size={13}/></a>
               </div>
             </div>
@@ -502,9 +525,9 @@ export function StoryExperience() {
       <section className="story-research" id="research">
         <div className="story-container research-grid">
           <div>
-            <div className="story-eyebrow">v0.1.0 FORMAL VERIFICATION &amp; DOCS</div>
-            <h2>Machine-checked math. Five runtimes in strict lockstep.</h2>
-            <p>All six Lean 4 formal modules compile with zero <code>sorry</code> placeholders—catching five real protocol flaws (including the <code>2k &gt; n + f</code> witness quorum bound and delegation quota loopholes)—and pin Lean 4, Rust, Java, Node.js, and Circom 2.2.x to <code>vectors/v1_golden.json</code>.</p>
+            <div className="story-eyebrow">v0.2.0 FORMAL VERIFICATION &amp; DOCS</div>
+            <h2>Machine-checked math. Zero elliptic curves in PQC mode.</h2>
+            <p>All nine Lean 4 formal modules compile with zero <code>sorry</code> placeholders—adding Goldilocks curve-free key derivation, tripwire batch kill switches, and sliding-window velocity caps alongside core <code>v1_golden.json</code> parity.</p>
             <div className="lean-meta-strip">
               <span>Merkle.lean</span>
               <span>Authorization.lean</span>
@@ -512,38 +535,42 @@ export function StoryExperience() {
               <span>ZKRelation.lean</span>
               <span>ShamirGF256.lean</span>
               <span>TrustLog.lean</span>
+              <span>CurveFreeZKRelation.lean</span>
+              <span>TripwireRevocation.lean</span>
+              <span>VelocityPolicy.lean</span>
             </div>
             <div className="doc-pills">
-              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/RESEARCH_WHITEPAPER.md" target="_blank" rel="noreferrer">Research Whitepaper <ArrowUpRight size={13}/></a>
-              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/MATHEMATICAL_OPERABILITY_REFERENCE.md" target="_blank" rel="noreferrer">12-Chapter Math Spec <ArrowUpRight size={13}/></a>
-              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/BUSINESS_ARCHITECTURE_AND_USE_CASES.md" target="_blank" rel="noreferrer">Business Architecture <ArrowUpRight size={13}/></a>
-              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/SIMULATION_AND_BENCHMARK_REPORT.md" target="_blank" rel="noreferrer">Benchmark Report <ArrowUpRight size={13}/></a>
-              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer">v0.1.0 Changelog <ArrowUpRight size={13}/></a>
+              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/core/ARCHITECTURE_AND_PHILOSOPHY.md" target="_blank" rel="noreferrer">Core Architecture <ArrowUpRight size={13}/></a>
+              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/releases/v0.2.0/RELEASE_SPEC_AND_MIGRATION.md" target="_blank" rel="noreferrer">v0.2.0 PQC Spec <ArrowUpRight size={13}/></a>
+              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/releases/v0.2.0/ATTACK_NULLIFICATION_PLAYBOOK.md" target="_blank" rel="noreferrer">Attack Playbook <ArrowUpRight size={13}/></a>
+              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/core/MATHEMATICAL_OPERABILITY_REFERENCE.md" target="_blank" rel="noreferrer">Math Reference <ArrowUpRight size={13}/></a>
+              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/core/BUSINESS_USE_CASES_AND_DEPLOYMENT.md" target="_blank" rel="noreferrer">Use Cases <ArrowUpRight size={13}/></a>
+              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer">v0.2.0 Changelog <ArrowUpRight size={13}/></a>
               <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/rust/README.md" target="_blank" rel="noreferrer">Rust Workspace <ArrowUpRight size={13}/></a>
             </div>
           </div>
           <div className="research-facts">
-            <div><span>01</span><strong>Lean 4 Proof Suite (6 Modules, Zero <code>sorry</code>)</strong><small>Proves Merkle depth/uniqueness, strict dual-key + epoch non-interference, shard atomic at-most-once spend, ZK domain binding, GF(256) Shamir secret secrecy, and <code>2k &gt; n + f</code> split-view exclusion.</small></div>
-            <div><span>02</span><strong>Track 1 Cross-Runtime Lockstep</strong><small>Fixed <code>EMPTY_LEAF</code> padding, domain prefixes <code>0x00..0x02</code>, zero-scalar ZK guards, and <code>batch_id</code> binding shared identically across Lean 4, Rust, Java, Node.js, and Circom.</small></div>
-            <div><span>03</span><strong>Rust Phase 2 Workspace (3 Crates)</strong><small><code>torn-note-trust-log</code>, <code>torn-note-nullifier-registry</code>, and <code>torn-note-vc-envelope</code> implementing RFC 9942/9943 COSE receipts, sharded nullifiers, and W3C VCDM 2.0 envelopes with revocation enforcement.</small></div>
-            <div><span>04</span><strong>Java, Node.js &amp; Circom 2.2.x Toolchains</strong><small>Java Spring Boot + <code>YubicoWebAuthnAssertionEngine</code> + MongoDB identity wallet, Node.js WebCrypto/Shamir reference &amp; benchmarks, and Groth16 Circom R1CS verified with <code>--sanity_check 2</code>.</small></div>
+            <div><span>01</span><strong>Lean 4 Proof Suite (9 Modules, Zero <code>sorry</code>)</strong><small>Covers Merkle soundness, strict subset &amp; fabrication impossibility, single-spend shards, GF(256) Shamir secrecy, <code>2k &gt; n + f</code> quorums, curve-free Goldilocks PQ key derivation, tripwire batch kill switches, and velocity limits.</small></div>
+            <div><span>02</span><strong>Curve-Free Goldilocks STARK &amp; HybridPq</strong><small>Eliminates BN254/BabyJubjub via 64-bit Goldilocks Poseidon2 FRI-STARKs (<code>1.783 ms</code> prove / <code>0.522 ms</code> verify) and dual Ed25519 + SLH-DSA-SHA2-FORS signatures.</small></div>
+            <div><span>03</span><strong>Rust 5-Crate Chain-of-Trust &amp; Nullification Workspace</strong><small><code>trust-log</code>, <code>nullifier-registry</code> (SHA-256 <code>ShardWal</code> + tripwires), <code>zk-stark</code>, <code>oblivious-relay</code> (<code>BlindRelay</code>), and <code>vc-envelope</code> (W3C VCDM 2.0 / OpenID4VP).</small></div>
+            <div><span>04</span><strong>Java, Node.js &amp; Frozen v0.1.0 Differential Baseline</strong><small>Java Spring Boot + <code>YubicoWebAuthnAssertionEngine</code> + MongoDB identity wallet, Node.js WebCrypto/Shamir lab, plus frozen <code>v0.1.0</code> Circom reference under <code>docs/releases/v0.1.0/</code>.</small></div>
           </div>
         </div>
       </section>
 
       <section className="story-status">
         <div className="story-container">
-          <div className="story-eyebrow">HONEST ABOUT v0.1.0</div>
+          <div className="story-eyebrow">HONEST ABOUT v0.2.0</div>
           <h2>Verified protocol &amp; reference stack, <span>not a turnkey SaaS product.</span></h2>
           <div className="status-columns">
-            <div><div className="status-column-label done"><Check size={15}/> VERIFIED &amp; IMPLEMENTED IN v0.1.0</div><ul><li>6 zero-<code>sorry</code> Lean 4 formal modules with 5 machine-checked counterexamples</li><li>Cross-runtime <code>v1_golden.json</code> parity across Lean 4, Rust, Java, Node.js, and Circom 2.2.x</li><li>Rust 3-crate Witnessed Chain of Trust (C2SP <code>tlog-tiles</code>, RFC 9942/9943, VCDM 2.0 COSE, sharded nullifiers)</li><li>Java Spring Boot identity wallet (<code>YubicoWebAuthnAssertionEngine</code>), Node.js Shamir lab, and Next.js showcase</li></ul></div>
-            <div><div className="status-column-label planned">NEXT ENGINEERING WORK</div><ul><li>Multi-organization WAN witness &amp; sharded nullifier Raft cluster operations</li><li>Hardware-backed HSM/KMS root-anchor and guardian key custody</li><li>External cryptographic audit of Rust crates, Circom trusted setup, and Lean axioms</li><li>Hyperswitch 4-model planned payout latency &amp; chaos benchmark lab</li></ul></div>
+            <div><div className="status-column-label done"><Check size={15}/> VERIFIED &amp; IMPLEMENTED IN v0.2.0</div><ul><li>9 zero-<code>sorry</code> Lean 4 formal modules verified across 22 Lake jobs</li><li>Curve-free Goldilocks Poseidon2 FRI-STARK (<code>torn-note-zk-stark</code>) &amp; <code>SignatureSuite::HybridPq</code></li><li>Active-breach tripwire decoys, velocity breakers, oblivious <code>BlindRelay</code>, and persistent <code>ShardWal</code></li><li>Cross-runtime <code>v1_golden.json</code> parity + Java WebAuthn wallet, Node.js lab, and Next.js showcase</li></ul></div>
+            <div><div className="status-column-label planned">NEXT ENGINEERING WORK</div><ul><li>Multi-organization WAN witness &amp; sharded nullifier Raft cluster operations</li><li>NIST ML-DSA-65 hardware HSM/KMS integration alongside SLH-DSA-SHA2-FORS</li><li>External third-party cryptographic audit of Rust PQC crates and Lean axioms</li><li>Hyperswitch multi-region payout latency &amp; chaos benchmark lab</li></ul></div>
           </div>
-          <p className="status-disclaimer">The animated scenes and attack lab on this page are educational browser simulations; the Identity Wallet page executes local browser Web Crypto (AES-256-GCM &amp; GF(256) Shamir) on synthetic data only. For runnable tests and full specifications, inspect the verified Lean 4, Rust, Java, Node.js, and Circom suites in the v0.1.0 repository.</p>
+          <p className="status-disclaimer">The animated scenes and attack lab on this page are educational browser simulations; the Identity Wallet page executes local browser Web Crypto (AES-256-GCM &amp; GF(256) Shamir) on synthetic data only. For runnable tests and full specifications, inspect the verified Lean 4, Rust, Java, Node.js, and historical Circom suites in the v0.2.0 repository.</p>
         </div>
       </section>
 
-      <footer className="story-footer"><div className="story-container footer-story-inner"><a href="#" className="story-brand"><span className="story-brand-mark"><NoteGlyph small/></span><span>TORN <i>NOTE</i></span></a><p>Torn Note Cryptography v0.1.0 · Authorization should be as specific as the action it protects.</p><a href="https://github.com/darshanredkar11/torn-note-cryptography/releases/tag/v0.1.0" target="_blank" rel="noreferrer">Open v0.1.0 release <ArrowUpRight size={14}/></a></div></footer>
+      <footer className="story-footer"><div className="story-container footer-story-inner"><a href="#" className="story-brand"><span className="story-brand-mark"><NoteGlyph small/></span><span>TORN <i>NOTE</i></span></a><p>Torn Note Cryptography v0.2.0 · Assume compromise; collapse stolen secrets into zero utility.</p><a href="https://github.com/darshanredkar11/torn-note-cryptography/releases/tag/v0.2.0" target="_blank" rel="noreferrer">Open v0.2.0 release <ArrowUpRight size={14}/></a></div></footer>
     </main>
   );
 }

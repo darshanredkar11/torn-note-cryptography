@@ -10,36 +10,36 @@ const useCases = [
     tab: "01 · AI Endpoint Defense",
     title: "AI-Accelerated Endpoint Compromise & Session/API Key Theft",
     failure: "Conventional bearer tokens, OAuth sessions, and hot API keys grant unbounded future authority once malware scrapes process memory.",
-    solution: "Separates long-lived `master` from pre-issued single-use leaf keys `(A_i, B_i)` across hosts. Capturing `< 3` keys yields zero spendable capability (`strict_subset_insufficiency`), and post-spend keys are permanently dead (`409 DoubleSpendConflict`).",
-    chain: ["Host A (master stolen) -> Rejected", "Host B (A_i) + Enclave C (B_i) -> 3-of-3", "eta committed -> Post-spend keys worthless"],
-    metric: "9.506 ms Rust E2E · Zero Spend Utility on Partial Compromise",
+    solution: "Separates long-lived `master` from pre-issued single-use leaf keys `(A_i, B_i)` across hosts (`BlindRelay`). Capturing `< 3` keys yields zero spendable capability (`strict_subset_insufficiency`), post-spend keys fail (`409 DoubleSpendConflict`), and decoy leaves trigger `BATCH_REVOKED`.",
+    chain: ["Host A (master stolen) -> Rejected", "Host B (A_i) + Enclave C (B_i) -> 3-of-3", "Tripwire / Post-spend -> BATCH_REVOKED / 409"],
+    metric: `${artifacts.benchmarks.rustScenarios.find((s) => s.id === "breach")?.elapsedMs} ms Rust E2E · Zero Spend Utility on Partial Compromise`,
   },
   {
     id: "tokenization",
     tab: "02 · High-Freq Tokenization",
     title: "High-Frequency Tokenization Without Blockchain Consensus Overhead",
     failure: "EVM L1/L2 and permissioned Hyperledger Fabric/Besu chains pay for global ordering, full state replication, and gas/peer endorsement on every transfer.",
-    solution: "Decouples verifiable supply (`RFC 9943` TrustLog + `RFC 9942` COSE Receipts) from linearizable single-spend safety via deterministic `u32_be(eta[0..4]) % M` shards—zero cross-shard locks.",
-    chain: ["BatchManifest (R, N)", "RFC 9942 Receipt + O(log N) Proof", "Deterministic Shard -> SpendReceipt"],
-    metric: `+${artifacts.benchmarks.java.overheadUs} us/op (+${artifacts.benchmarks.java.overheadPct}%) vs 3-of-3 Ed25519 · 69,527.7 nullifier ops/sec`,
+    solution: "Decouples verifiable supply (`RFC 9943` TrustLog + Velocity Breakers + `RFC 9942` COSE Receipts) from linearizable single-spend safety via deterministic `u32_be(eta[0..4]) % M` shards persisted in SHA-256 `ShardWal`.",
+    chain: ["BatchManifest (R, N, Velocity)", "RFC 9942 Receipt + O(log N) Proof", "Deterministic Shard + WAL -> SpendReceipt"],
+    metric: `+${artifacts.benchmarks.java.overheadUs} us/op (+${artifacts.benchmarks.java.overheadPct}%) vs 3-of-3 Ed25519 · ${artifacts.benchmarks.rustScenarios.find((s) => s.id === "storm")?.throughputOpsSec?.toLocaleString()} nullifier ops/sec`,
   },
   {
     id: "treasury",
     tab: "03 · Treasury Governance",
     title: "Enterprise Treasury, B2B Payments & Delegated Spend Caps",
-    failure: "Compromised ERP middleware mutates beneficiary IBANs between human approval and wire dispatch or exceeds quarterly minting budgets silently.",
-    solution: "Tier 0 HSM caps subsidiaries with `DelegationCert` (`max_note_count`, `max_batches`), while separated devices independently verify `BE32` canonical `TransactionEnvelopeV1` fields—catching coordinator account swaps pre-spend.",
-    chain: ["Root HSM -> DelegationCert Cap", "Approvers Check Canonical D_tx", "Wire Gate Recomputes D_tx Snapshot"],
-    metric: "2.341 ms Treasury Substitution Guard · Preventive RFC 9943 Quota",
+    failure: "Compromised ERP middleware mutates beneficiary IBANs between human approval and wire dispatch or drains delegated issuer budgets silently.",
+    solution: "Tier 0 HSM caps subsidiaries with `DelegationCert` (`max_note_count`, `max_batches`, `VelocityPolicyConfig`), while `BlindRelay` devices verify `CanonicalTxPreview` independently—catching coordinator account swaps pre-spend.",
+    chain: ["Root HSM -> Delegation + Velocity Cap", "BlindRelay Checks Canonical D_tx", "Wire Gate Recomputes D_tx Snapshot"],
+    metric: `${artifacts.benchmarks.rustScenarios.find((s) => s.id === "treasury")?.elapsedMs} ms Treasury Guard · Preventive RFC 9943 Velocity`,
   },
   {
     id: "eudi",
-    tab: "04 · EUDI / VCDM 2.0 Wallet",
-    title: "Privacy-Preserving Offline Wallet Authorization (EUDI & OpenID4VP)",
-    failure: "OIDC phone-home leaks user activity to issuers, while naive offline credentials allow silent multi-spend or static key correlation across merchants.",
-    solution: "Packs `[DelegationVc, BatchManifestVc]` (`application/vc+cose`) inside OpenID4VP `AuthorizationVp` (`application/vp+cose`) verified offline via C2SP tiles + `2k > n + f` freshness, plus optional Groth16 ZK unlinkability.",
-    chain: ["Wallet (nonce, aud)", "Offline VCDM + RFC 9942 + Tiles", "Optional Groth16 Unlinkability (11.45 ms)"],
-    metric: "1.517 ms Cold COSE Bundle Verify · 11.45 ms Warm Groth16 Pairing",
+    tab: "04 · EUDI / VCDM 2.0 + STARK",
+    title: "Post-Quantum Offline Wallet Authorization (EUDI, OpenID4VP & STARK)",
+    failure: "OIDC phone-home leaks user activity to issuers, while elliptic-curve SNARKs (BN254/BabyJubjub) carry pairing/quantum exposure and trusted-setup risk.",
+    solution: "Packs `[DelegationVc, BatchManifestVc]` (`HybridPq` COSE) inside OpenID4VP `AuthorizationVp` verified offline via C2SP tiles + `2k > n + f` freshness + curve-free Goldilocks Poseidon2 FRI-STARK (`0` elliptic curves).",
+    chain: ["Wallet (nonce, aud)", "Offline HybridPq VCDM + Tiles", `Curve-Free STARK (${artifacts.stark.verifyAvgMs} ms Verify)`],
+    metric: `${artifacts.evidenceBundle.offlineVerifyReleaseMs} ms Cold COSE Bundle · ${artifacts.stark.proveAvgMs} ms STARK Prove / ${artifacts.stark.verifyAvgMs} ms Verify`,
   },
   {
     id: "audit",
@@ -66,14 +66,18 @@ const leanCatalog = [
   { module: "TrustLog", name: "two_k_gt_n_insufficient_with_one_byzantine", bug: true, summary: "Bug #4 Counterexample: n=3, k=2 allows split-view fork via f=1 Byzantine witness -> requires 2k > n + f.", axioms: "propext, Classical.choice, Quot.sound" },
   { module: "TrustLog", name: "unpoliced_log_allows_over_issuance", bug: true, summary: "Bug #5 Counterexample: signature-only logs permit quota breach -> fixed with RFC 9943 RegistrationPolicy.", axioms: "propext, Classical.choice, Quot.sound" },
   { module: "TrustLog", name: "delegation_quota_invariant", bug: false, summary: "PolicyAdmittedLog enforces cumulative batches <= capBatches and notes <= capBatches*capNotes.", axioms: "propext, Classical.choice, Quot.sound" },
+  { module: "CurveFreeZKRelation", name: "nullifier_binds_secrets_pq", bug: false, summary: "v0.2.0: Goldilocks p=2^64-2^32+1 Poseidon2 key derivation binds (x, zA, zB, noteId, batchId) with 0 elliptic curves.", axioms: "NONE (pure constructive proof)" },
+  { module: "CurveFreeZKRelation", name: "curve_free_relation_rejects_tripwire", bug: false, summary: "v0.2.0: Any valid curve-free spend relation strictly forces isTripwire = false & canonical limbs < p.", axioms: "propext, Quot.sound" },
+  { module: "TripwireRevocation", name: "tripwire_spend_revokes_batch", bug: false, summary: "v0.2.0: Spending any decoy commitment atomically transitions batch_id to REVOKED, blocking all future spends.", axioms: "propext, Classical.choice, Quot.sound" },
+  { module: "VelocityPolicy", name: "velocity_bound_invariant", bug: false, summary: "v0.2.0: Sliding-window RFC 9943 policy bounds admitted notes in any window of length W below cap.", axioms: "propext, Classical.choice, Quot.sound" },
 ];
 
 const cliCommands = [
-  { label: "Lean 4 Formal Build", cmd: "cd lean && lake clean && lake build" },
-  { label: "Rust 3-Crate Workspace", cmd: "cd rust && cargo test --offline --workspace --all-targets" },
-  { label: "Offline Evidence Verifier", cmd: "cd rust && cargo run --offline --release --bin generate_and_verify_proofs -- --verify-only" },
-  { label: "Circom + Groth16 Verify", cmd: "cd zk/circuit && npm test && npm run verify-proof" },
-  { label: "Full Interactive Simulation Suite", cmd: "./simulations/run_simulations.sh --scenario all" },
+  { label: "Lean 4 Formal Build (9 Modules)", cmd: "cd lean && lake clean && lake build" },
+  { label: "Rust 5-Crate PQC Workspace", cmd: "cd rust && cargo test --offline --workspace --all-targets" },
+  { label: "Offline Goldilocks STARK Verifier", cmd: "cd rust && cargo run --offline --release --bin generate_and_verify_proofs -- --v2-stark --verify-only" },
+  { label: "Offline Evidence Bundle Verifier", cmd: "cd rust && cargo run --offline --release --bin generate_and_verify_proofs -- --verify-only" },
+  { label: "All v0.1 + v0.2 Simulations", cmd: "./simulations/run_simulations.sh --scenario all" },
 ];
 
 export function UseCasesAndBenchmarks() {
@@ -112,7 +116,7 @@ export function UseCasesAndBenchmarks() {
           <div className="story-section-heading">
             <div className="story-eyebrow">SECTION C · ENTERPRISE USE CASES &amp; COMPARISON</div>
             <h2>Real-world architectures <span>without blockchain tax.</span></h2>
-            <p>Explore the five enterprise problems solved in <code>BUSINESS_ARCHITECTURE_AND_USE_CASES.md</code> and compare Torn Note against blockchains and centralized IAM.</p>
+            <p>Explore the five enterprise problems solved in <code>docs/core/BUSINESS_USE_CASES_AND_DEPLOYMENT.md</code> and compare Torn Note against blockchains and centralized IAM.</p>
           </div>
 
           <div className="sim-tabs">
@@ -198,7 +202,7 @@ export function UseCasesAndBenchmarks() {
                 </tr>
                 <tr>
                   <td><strong>Privacy Model</strong></td>
-                  <td>Hash-only logs + optional Circom Groth16</td>
+                  <td>Hash-only logs + Curve-Free Goldilocks STARK (0 curves)</td>
                   <td>Public address/graph</td>
                   <td>Channel isolation</td>
                   <td>Issuer phone-home tracking</td>
@@ -214,12 +218,12 @@ export function UseCasesAndBenchmarks() {
           <div className="story-section-heading">
             <div className="story-eyebrow">SECTION D · MEASURED BENCHMARKS &amp; LEAN 4 PROOFS</div>
             <h2>Measured numbers from <span>actual test runs.</span></h2>
-            <p>Every figure below is parsed from <code>docs/SIMULATION_AND_BENCHMARK_REPORT.md</code>, <code>proofs/</code>, and <code>docs/RESEARCH_WHITEPAPER.md</code> into <code>showcase/public/artifacts.json</code>.</p>
+            <p>Every figure below is parsed from <code>docs/releases/v0.2.0/SIMULATION_AND_BENCHMARK_REPORT.md</code>, <code>proofs/</code>, and <code>docs/releases/v0.1.0/</code> into <code>showcase/public/artifacts.json</code>.</p>
           </div>
 
           <div className="bench-grid">
             <div className="proof-inspector-panel">
-              <div className="story-eyebrow">RUST --RELEASE SCENARIOS &amp; NODE / JAVA BASELINE</div>
+              <div className="story-eyebrow">RUST v0.2.0 --RELEASE SCENARIOS &amp; BASELINES</div>
               <div className="bar-list">
                 {artifacts.benchmarks.rustScenarios.map((sc) => {
                   const widthPct = Math.min(100, Math.max(8, (sc.elapsedMs / 50) * 100));
@@ -235,7 +239,14 @@ export function UseCasesAndBenchmarks() {
                 })}
                 <div className="bar-row">
                   <div className="bar-row-head">
-                    <span>Groth16 BN128 Witness / Prove / Warm Verify (pot15)</span>
+                    <span>Curve-Free Goldilocks FRI-STARK Prove / Verify (v0.2.0)</span>
+                    <code>{artifacts.stark.proveAvgMs} / {artifacts.stark.verifyAvgMs} ms · {(artifacts.stark.proofJsonBytes / 1024).toFixed(1)} KB JSON</code>
+                  </div>
+                  <div className="bar-track"><div className="bar-fill" style={{ width: "26%" }} /></div>
+                </div>
+                <div className="bar-row">
+                  <div className="bar-row-head">
+                    <span>v0.1.0 Groth16 BN128 Baseline Witness / Prove / Verify (deprecated)</span>
                     <code>{artifacts.zk.witnessLatencyMs} / {artifacts.zk.proveLatencyMs} / {artifacts.zk.verifyWarmMs} ms</code>
                   </div>
                   <div className="bar-track"><div className="bar-fill blue" style={{ width: "82%" }} /></div>
@@ -269,13 +280,16 @@ export function UseCasesAndBenchmarks() {
                   />
                 </div>
                 <select value={modFilter} onChange={(e) => setModFilter(e.target.value)}>
-                  <option value="ALL">All 6 Modules</option>
+                  <option value="ALL">All 9 Modules</option>
                   <option value="Merkle">Merkle.lean</option>
                   <option value="Authorization">Authorization.lean</option>
                   <option value="SpendStateMachine">SpendStateMachine.lean</option>
                   <option value="ZKRelation">ZKRelation.lean</option>
                   <option value="ShamirGF256">ShamirGF256.lean</option>
                   <option value="TrustLog">TrustLog.lean</option>
+                  <option value="CurveFreeZKRelation">CurveFreeZKRelation.lean</option>
+                  <option value="TripwireRevocation">TripwireRevocation.lean</option>
+                  <option value="VelocityPolicy">VelocityPolicy.lean</option>
                 </select>
                 <label className="sandbox-toggle" style={{ padding: "6px 10px" }}>
                   <input type="checkbox" checked={bugsOnly} onChange={(e) => setBugsOnly(e.target.checked)} />

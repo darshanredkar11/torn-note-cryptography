@@ -4,4 +4,6 @@ members = [
   "trust-log",
   "nullifier-registry",
   "vc-envelope",
+  "zk-stark",
+  "oblivious-relay",
 ]
