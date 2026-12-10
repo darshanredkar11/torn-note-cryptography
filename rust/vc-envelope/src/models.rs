@@ -109,8 +109,72 @@ pub struct AuthorizationVpPayload {
     pub holder: String,
     pub nonce: String,
     pub aud: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_binding: Option<[u8; 32]>,
     pub verifiable_credential: Vec<Vec<u8>>,
     pub torn_note_authorization: InnerTornNoteProof,
+}
+
+const AITM_TX_BIND_DOMAIN: &[u8] = b"TORN-NOTE/aitm-tx-bind/v2\0";
+const AITM_ETA_BIND_DOMAIN: &[u8] = b"TORN-NOTE/aitm-eta-bind/v2\0";
+const V3_AUD_DIGEST_DOMAIN: &[u8] = b"TORN-NOTE/v3/aud-digest\0";
+const V3_NONCE_DIGEST_DOMAIN: &[u8] = b"TORN-NOTE/v3/nonce-digest\0";
+
+/// Domain-separated 32-byte digest of relying-party audience `aud` for v0.3 Plonky3 AIR absorption.
+pub fn aud_context_digest(aud: &str) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(V3_AUD_DIGEST_DOMAIN);
+    h.update(&(aud.len() as u32).to_be_bytes());
+    h.update(aud.as_bytes());
+    h.finalize().into()
+}
+
+/// Domain-separated 32-byte digest of challenge `nonce` for v0.3 Plonky3 AIR absorption.
+pub fn nonce_context_digest(nonce: &str) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(V3_NONCE_DIGEST_DOMAIN);
+    h.update(&(nonce.len() as u32).to_be_bytes());
+    h.update(nonce.as_bytes());
+    h.finalize().into()
+}
+
+/// Derive a channel- and RP-bound transaction digest committing canonically to
+/// `(aud, nonce, channel_binding, base_action_digest)`.
+/// Any 1-bit mutation in `aud`, `nonce`, or TLS/hybrid channel binding invalidates signatures & STARK proofs.
+pub fn derive_channel_bound_tx_digest(
+    base_action_digest: &[u8; 32],
+    aud: &str,
+    nonce: &str,
+    channel_binding: &[u8; 32],
+) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(AITM_TX_BIND_DOMAIN);
+    let mut tuple = Vec::new();
+    push_len_prefixed(&mut tuple, aud.as_bytes());
+    push_len_prefixed(&mut tuple, nonce.as_bytes());
+    push_len_prefixed(&mut tuple, channel_binding);
+    push_len_prefixed(&mut tuple, base_action_digest);
+    h.update(&tuple);
+    h.finalize().into()
+}
+
+/// Derive a channel- and RP-scoped nullifier binding `(aud, nonce, channel_binding, base_nullifier)`.
+/// Prevents AiTM proxy replay and guarantees 1-bit context avalanche on the nullifier itself.
+pub fn derive_channel_bound_nullifier(
+    base_nullifier: &[u8; 32],
+    aud: &str,
+    nonce: &str,
+    channel_binding: &[u8; 32],
+) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(AITM_ETA_BIND_DOMAIN);
+    let mut tuple = Vec::new();
+    push_len_prefixed(&mut tuple, aud.as_bytes());
+    push_len_prefixed(&mut tuple, nonce.as_bytes());
+    push_len_prefixed(&mut tuple, channel_binding);
+    push_len_prefixed(&mut tuple, base_nullifier);
+    h.update(&tuple);
+    h.finalize().into()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

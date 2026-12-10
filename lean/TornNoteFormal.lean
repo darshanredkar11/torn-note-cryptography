@@ -10,3 +10,4 @@ import TornNoteFormal.TrustLog
 import TornNoteFormal.CurveFreeZKRelation
 import TornNoteFormal.TripwireRevocation
 import TornNoteFormal.VelocityPolicy
+import TornNoteFormal.KleinBottle

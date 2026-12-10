@@ -14,15 +14,15 @@ use torn_note_trust_log::policy::{
 use torn_note_trust_log::service::{ServiceError, TrustLog};
 use torn_note_trust_log::witness::{Checkpoint, Witness, WitnessError, WitnessPolicy};
 use torn_note_vc_envelope::cose_vcdm::{
-    issue_authorization_vp, issue_batch_manifest_vc, issue_delegation_vc, verify_and_spend_vp,
-    RevocationView, VcError,
+    issue_batch_manifest_vc, issue_channel_bound_vp, issue_delegation_vc,
+    verify_and_spend_vp_channel_bound, RevocationView, VcError,
 };
 use torn_note_vc_envelope::models::{
-    hash_core_leaf, verify_core_merkle_strict, BatchManifestSubjectClaims, CoreSpendProof,
+    derive_channel_bound_nullifier, derive_channel_bound_tx_digest, hash_core_leaf,
+    hash_core_node, verify_core_merkle_strict, BatchManifestSubjectClaims, CoreSpendProof,
     DelegationSubjectClaims, InnerTornNoteProof, TransparencyLogEvidence,
     EVIDENCE_TYPE_TRANSPARENCY_RECEIPT,
 };
-use torn_note_vc_envelope::models::hash_core_node;
 
 fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
@@ -241,44 +241,53 @@ fn scenario_1_endpoint_breach_zero_utility_compromise() {
 
     let master_sk = key(99);
     let (note_id, sk_a, pk_a, sk_b, pk_b) = note_keys(2);
-    let eta = nullifier_for(&note_id, &batch.batch_id, 0x11);
-    let tx_digest = canonical_tx_digest(&root, "ACCT-4821", 850_000, "INR");
+    let base_eta = nullifier_for(&note_id, &batch.batch_id, 0x11);
+    let base_tx = canonical_tx_digest(&root, "ACCT-4821", 850_000, "INR");
+    let cb = [0xC1u8; 32];
+    let aud = "aud-payouts";
 
     // 1A. Malware scrapes master_sk before spend and attempts fabrication / subset attack
+    let tx_1a = derive_channel_bound_tx_digest(&base_tx, aud, "nonce-1a", &cb);
+    let eta_1a = derive_channel_bound_nullifier(&base_eta, aud, "nonce-1a", &cb);
     let mut bad_proof_bytes = Vec::new();
     ciborium::ser::into_writer(
         &CoreSpendProof {
             note_id: note_id.clone(),
             pub_a_spki: pk_a.clone(),
             pub_b_spki: pk_b.clone(),
-            master_sig: Some(master_sk.sign(&tx_digest).to_bytes().to_vec()),
+            master_sig: Some(master_sk.sign(&tx_1a).to_bytes().to_vec()),
             a_sig: Some(vec![0u8; 64]), // missing sk_a
             b_sig: Some(vec![0u8; 64]), // missing sk_b
         },
         &mut bad_proof_bytes,
     )
     .unwrap();
-    let forged_vp = issue_authorization_vp(
+    let forged_vp = issue_channel_bound_vp(
         &sc.holder_sk,
         "nonce-1a",
-        "aud-payouts",
+        aud,
+        cb,
         del_vc.clone(),
         batch_vc.clone(),
         InnerTornNoteProof {
-            tx_digest,
+            tx_digest: tx_1a,
             batch_id: batch.batch_id.clone(),
             note_index: 2,
             merkle_proof: proofs[2].clone(),
-            nullifier: eta,
+            nullifier: eta_1a,
             spend_proof: bad_proof_bytes,
         },
     )
     .unwrap();
     let rev_view = RevocationView::from_trust_log(&sc.log, 1).unwrap();
-    let err = verify_and_spend_vp(
+    let err = verify_and_spend_vp_channel_bound(
         &forged_vp,
         "nonce-1a",
-        "aud-payouts",
+        aud,
+        &cb,
+        &base_tx,
+        &base_eta,
+        None,
         &sc.root_sk.verifying_key().to_bytes(),
         &sc.log_pk,
         &sc.origin,
@@ -291,26 +300,28 @@ fn scenario_1_endpoint_breach_zero_utility_compromise() {
     assert!(matches!(err, VcError::InvalidInnerProof(_)));
 
     // 1B. Intercepted network payload tampering tx_digest fails signature verification
-    let real_a_sig = sk_a.sign(&tx_digest).to_bytes().to_vec();
-    let real_b_sig = sk_b.sign(&tx_digest).to_bytes().to_vec();
-    let mut real_spend_bytes = Vec::new();
+    let tx_1b = derive_channel_bound_tx_digest(&base_tx, aud, "nonce-1b", &cb);
+    let eta_1b = derive_channel_bound_nullifier(&base_eta, aud, "nonce-1b", &cb);
+    let mut real_spend_bytes_1b = Vec::new();
     ciborium::ser::into_writer(
         &CoreSpendProof {
             note_id: note_id.clone(),
             pub_a_spki: pk_a.clone(),
             pub_b_spki: pk_b.clone(),
-            master_sig: Some(master_sk.sign(&tx_digest).to_bytes().to_vec()),
-            a_sig: Some(real_a_sig),
-            b_sig: Some(real_b_sig),
+            master_sig: Some(master_sk.sign(&tx_1b).to_bytes().to_vec()),
+            a_sig: Some(sk_a.sign(&tx_1b).to_bytes().to_vec()),
+            b_sig: Some(sk_b.sign(&tx_1b).to_bytes().to_vec()),
         },
-        &mut real_spend_bytes,
+        &mut real_spend_bytes_1b,
     )
     .unwrap();
-    let tampered_tx = canonical_tx_digest(&root, "ACCT-9137-EVIL", 850_000, "INR");
-    let tampered_vp = issue_authorization_vp(
+    let evil_base_tx = canonical_tx_digest(&root, "ACCT-9137-EVIL", 850_000, "INR");
+    let tampered_tx = derive_channel_bound_tx_digest(&evil_base_tx, aud, "nonce-1b", &cb);
+    let tampered_vp = issue_channel_bound_vp(
         &sc.holder_sk,
         "nonce-1b",
-        "aud-payouts",
+        aud,
+        cb,
         del_vc.clone(),
         batch_vc.clone(),
         InnerTornNoteProof {
@@ -318,15 +329,19 @@ fn scenario_1_endpoint_breach_zero_utility_compromise() {
             batch_id: batch.batch_id.clone(),
             note_index: 2,
             merkle_proof: proofs[2].clone(),
-            nullifier: eta,
-            spend_proof: real_spend_bytes.clone(),
+            nullifier: eta_1b,
+            spend_proof: real_spend_bytes_1b,
         },
     )
     .unwrap();
-    let err = verify_and_spend_vp(
+    let err = verify_and_spend_vp_channel_bound(
         &tampered_vp,
         "nonce-1b",
-        "aud-payouts",
+        aud,
+        &cb,
+        &evil_base_tx,
+        &base_eta,
+        None,
         &sc.root_sk.verifying_key().to_bytes(),
         &sc.log_pk,
         &sc.origin,
@@ -339,26 +354,47 @@ fn scenario_1_endpoint_breach_zero_utility_compromise() {
     assert!(matches!(err, VcError::InvalidInnerProof(_)));
 
     // 1C. Honest spend succeeds
-    let valid_vp = issue_authorization_vp(
+    let nonce_ok = "nonce-1c";
+    let tx_ok = derive_channel_bound_tx_digest(&base_tx, aud, nonce_ok, &cb);
+    let eta_ok = derive_channel_bound_nullifier(&base_eta, aud, nonce_ok, &cb);
+    let mut real_spend_bytes = Vec::new();
+    ciborium::ser::into_writer(
+        &CoreSpendProof {
+            note_id: note_id.clone(),
+            pub_a_spki: pk_a.clone(),
+            pub_b_spki: pk_b.clone(),
+            master_sig: Some(master_sk.sign(&tx_ok).to_bytes().to_vec()),
+            a_sig: Some(sk_a.sign(&tx_ok).to_bytes().to_vec()),
+            b_sig: Some(sk_b.sign(&tx_ok).to_bytes().to_vec()),
+        },
+        &mut real_spend_bytes,
+    )
+    .unwrap();
+    let valid_vp = issue_channel_bound_vp(
         &sc.holder_sk,
-        "nonce-1c",
-        "aud-payouts",
+        nonce_ok,
+        aud,
+        cb,
         del_vc.clone(),
         batch_vc.clone(),
         InnerTornNoteProof {
-            tx_digest,
+            tx_digest: tx_ok,
             batch_id: batch.batch_id.clone(),
             note_index: 2,
             merkle_proof: proofs[2].clone(),
-            nullifier: eta,
+            nullifier: eta_ok,
             spend_proof: real_spend_bytes,
         },
     )
     .unwrap();
-    verify_and_spend_vp(
+    verify_and_spend_vp_channel_bound(
         &valid_vp,
-        "nonce-1c",
-        "aud-payouts",
+        nonce_ok,
+        aud,
+        &cb,
+        &base_tx,
+        &base_eta,
+        None,
         &sc.root_sk.verifying_key().to_bytes(),
         &sc.log_pk,
         &sc.origin,
@@ -369,8 +405,9 @@ fn scenario_1_endpoint_breach_zero_utility_compromise() {
     )
     .unwrap();
 
-    // 1D. Post-spend scrape of (skA, skB) re-signing a different tx rejected as 409 DoubleSpendConflict
-    let drain_tx = canonical_tx_digest(&root, "ACCT-9137-EVIL", 9_999_999, "INR");
+    // 1D. Post-spend scrape of (skA, skB) re-signing a different tx in the same channel fails with DoubleSpendConflict
+    let drain_base_tx = canonical_tx_digest(&root, "ACCT-9137-EVIL", 9_999_999, "INR");
+    let drain_tx = derive_channel_bound_tx_digest(&drain_base_tx, aud, nonce_ok, &cb);
     let mut stolen_spend_bytes = Vec::new();
     ciborium::ser::into_writer(
         &CoreSpendProof {
@@ -384,10 +421,11 @@ fn scenario_1_endpoint_breach_zero_utility_compromise() {
         &mut stolen_spend_bytes,
     )
     .unwrap();
-    let replay_vp = issue_authorization_vp(
+    let replay_vp = issue_channel_bound_vp(
         &sc.holder_sk,
-        "nonce-1d",
-        "aud-payouts",
+        nonce_ok,
+        aud,
+        cb,
         del_vc,
         batch_vc,
         InnerTornNoteProof {
@@ -395,15 +433,19 @@ fn scenario_1_endpoint_breach_zero_utility_compromise() {
             batch_id: batch.batch_id,
             note_index: 2,
             merkle_proof: proofs[2].clone(),
-            nullifier: eta,
+            nullifier: eta_ok,
             spend_proof: stolen_spend_bytes,
         },
     )
     .unwrap();
-    let err = verify_and_spend_vp(
+    let err = verify_and_spend_vp_channel_bound(
         &replay_vp,
-        "nonce-1d",
-        "aud-payouts",
+        nonce_ok,
+        aud,
+        &cb,
+        &drain_base_tx,
+        &base_eta,
+        None,
         &sc.root_sk.verifying_key().to_bytes(),
         &sc.log_pk,
         &sc.origin,
@@ -497,10 +539,16 @@ fn scenario_2_treasury_no_blind_signing_catches_coordinator_substitution() {
 
     let (note_id, sk_a, pk_a, sk_b, pk_b) = note_keys(1);
     let eta = nullifier_for(&note_id, &batch.batch_id, 0x22);
-    let honest_tx = canonical_tx_digest(&root, "US89-SUPPLIER-4821", 2_500_000, "USD");
-    let hijacked_tx = canonical_tx_digest(&root, "US89-ATTACKER-9137", 2_500_000, "USD");
 
     // Half A signs honest_tx; compromised coordinator feeds hijacked_tx to Half B
+    let cb_tr = [0xC2u8; 32];
+    let aud_tr = "aud-treasury";
+    let nonce_tr = "nonce-treasury-swap";
+    let base_honest_tr = canonical_tx_digest(&root, "US89-SUPPLIER-4821", 2_500_000, "USD");
+    let base_hijacked_tr = canonical_tx_digest(&root, "US89-ATTACKER-9137", 2_500_000, "USD");
+    let bound_honest_tr = derive_channel_bound_tx_digest(&base_honest_tr, aud_tr, nonce_tr, &cb_tr);
+    let bound_hijacked_tr = derive_channel_bound_tx_digest(&base_hijacked_tr, aud_tr, nonce_tr, &cb_tr);
+    let bound_eta_tr = derive_channel_bound_nullifier(&eta, aud_tr, nonce_tr, &cb_tr);
     let mut mixed_spend_bytes = Vec::new();
     ciborium::ser::into_writer(
         &CoreSpendProof {
@@ -508,35 +556,40 @@ fn scenario_2_treasury_no_blind_signing_catches_coordinator_substitution() {
             pub_a_spki: pk_a,
             pub_b_spki: pk_b,
             master_sig: None,
-            a_sig: Some(sk_a.sign(&honest_tx).to_bytes().to_vec()),
-            b_sig: Some(sk_b.sign(&hijacked_tx).to_bytes().to_vec()),
+            a_sig: Some(sk_a.sign(&bound_honest_tr).to_bytes().to_vec()),
+            b_sig: Some(sk_b.sign(&bound_hijacked_tr).to_bytes().to_vec()),
         },
         &mut mixed_spend_bytes,
     )
     .unwrap();
 
-    let vp = issue_authorization_vp(
+    let vp = issue_channel_bound_vp(
         &sc.holder_sk,
-        "nonce-treasury-swap",
-        "aud-treasury",
+        nonce_tr,
+        aud_tr,
+        cb_tr,
         del_vc,
         batch_vc,
         InnerTornNoteProof {
-            tx_digest: honest_tx,
+            tx_digest: bound_honest_tr,
             batch_id: batch.batch_id,
             note_index: 1,
             merkle_proof: proofs[1].clone(),
-            nullifier: eta,
+            nullifier: bound_eta_tr,
             spend_proof: mixed_spend_bytes,
         },
     )
     .unwrap();
 
     let rev_view = RevocationView::from_trust_log(&sc.log, 1).unwrap();
-    let err = verify_and_spend_vp(
+    let err = verify_and_spend_vp_channel_bound(
         &vp,
-        "nonce-treasury-swap",
-        "aud-treasury",
+        nonce_tr,
+        aud_tr,
+        &cb_tr,
+        &base_honest_tr,
+        &eta,
+        None,
         &sc.root_sk.verifying_key().to_bytes(),
         &sc.log_pk,
         &sc.origin,
@@ -547,7 +600,7 @@ fn scenario_2_treasury_no_blind_signing_catches_coordinator_substitution() {
     )
     .unwrap_err();
     assert!(matches!(err, VcError::InvalidInnerProof(_)));
-    assert_eq!(sc.registry.commit_count(&eta), 0);
+    assert_eq!(sc.registry.commit_count(&bound_eta_tr), 0);
 }
 
 #[test]
@@ -700,7 +753,12 @@ fn scenario_4_eudi_vcdm_offline_wallet_and_emergency_revocation() {
 
     // First note presentation passes offline
     let (id0, sk_a0, pk_a0, sk_b0, pk_b0) = note_keys(0);
-    let tx0 = canonical_tx_digest(&root, "DE89-SUPPLIER-100", 120_000, "EUR");
+    let base_tx0 = canonical_tx_digest(&root, "DE89-SUPPLIER-100", 120_000, "EUR");
+    let cb_eudi = [0xC4u8; 32];
+    let aud_eudi = "aud-eudi-verifier";
+    let base_eta0 = nullifier_for(&id0, &batch.batch_id, 0x33);
+    let tx0 = derive_channel_bound_tx_digest(&base_tx0, aud_eudi, "nonce-eudi-1", &cb_eudi);
+    let eta0 = derive_channel_bound_nullifier(&base_eta0, aud_eudi, "nonce-eudi-1", &cb_eudi);
     let mut sp0 = Vec::new();
     ciborium::ser::into_writer(
         &CoreSpendProof {
@@ -714,10 +772,11 @@ fn scenario_4_eudi_vcdm_offline_wallet_and_emergency_revocation() {
         &mut sp0,
     )
     .unwrap();
-    let vp0 = issue_authorization_vp(
+    let vp0 = issue_channel_bound_vp(
         &sc.holder_sk,
         "nonce-eudi-1",
-        "aud-eudi-verifier",
+        aud_eudi,
+        cb_eudi,
         del_vc.clone(),
         batch_vc.clone(),
         InnerTornNoteProof {
@@ -725,16 +784,20 @@ fn scenario_4_eudi_vcdm_offline_wallet_and_emergency_revocation() {
             batch_id: batch.batch_id.clone(),
             note_index: 0,
             merkle_proof: proofs[0].clone(),
-            nullifier: nullifier_for(&id0, &batch.batch_id, 0x33),
+            nullifier: eta0,
             spend_proof: sp0,
         },
     )
     .unwrap();
     let rev_before = RevocationView::from_trust_log(&sc.log, 1).unwrap();
-    verify_and_spend_vp(
+    verify_and_spend_vp_channel_bound(
         &vp0,
         "nonce-eudi-1",
-        "aud-eudi-verifier",
+        aud_eudi,
+        &cb_eudi,
+        &base_tx0,
+        &base_eta0,
+        None,
         &sc.root_sk.verifying_key().to_bytes(),
         &sc.log_pk,
         &sc.origin,
@@ -754,6 +817,9 @@ fn scenario_4_eudi_vcdm_offline_wallet_and_emergency_revocation() {
     drop(wrefs);
 
     let (id1, sk_a1, pk_a1, sk_b1, pk_b1) = note_keys(1);
+    let base_eta1 = nullifier_for(&id1, "batch-eudi-01", 0x33);
+    let tx1 = derive_channel_bound_tx_digest(&base_tx0, aud_eudi, "nonce-eudi-2", &cb_eudi);
+    let eta1 = derive_channel_bound_nullifier(&base_eta1, aud_eudi, "nonce-eudi-2", &cb_eudi);
     let mut sp1 = Vec::new();
     ciborium::ser::into_writer(
         &CoreSpendProof {
@@ -761,34 +827,39 @@ fn scenario_4_eudi_vcdm_offline_wallet_and_emergency_revocation() {
             pub_a_spki: pk_a1,
             pub_b_spki: pk_b1,
             master_sig: None,
-            a_sig: Some(sk_a1.sign(&tx0).to_bytes().to_vec()),
-            b_sig: Some(sk_b1.sign(&tx0).to_bytes().to_vec()),
+            a_sig: Some(sk_a1.sign(&tx1).to_bytes().to_vec()),
+            b_sig: Some(sk_b1.sign(&tx1).to_bytes().to_vec()),
         },
         &mut sp1,
     )
     .unwrap();
-    let vp1 = issue_authorization_vp(
+    let vp1 = issue_channel_bound_vp(
         &sc.holder_sk,
         "nonce-eudi-2",
-        "aud-eudi-verifier",
+        aud_eudi,
+        cb_eudi,
         del_vc,
         batch_vc,
         InnerTornNoteProof {
-            tx_digest: tx0,
+            tx_digest: tx1,
             batch_id: batch.batch_id,
             note_index: 1,
             merkle_proof: proofs[1].clone(),
-            nullifier: nullifier_for(&id1, "batch-eudi-01", 0x33),
+            nullifier: eta1,
             spend_proof: sp1,
         },
     )
     .unwrap();
 
     let rev_after = RevocationView::from_trust_log(&sc.log, 2).unwrap();
-    let err = verify_and_spend_vp(
+    let err = verify_and_spend_vp_channel_bound(
         &vp1,
         "nonce-eudi-2",
-        "aud-eudi-verifier",
+        aud_eudi,
+        &cb_eudi,
+        &base_tx0,
+        &base_eta1,
+        None,
         &sc.root_sk.verifying_key().to_bytes(),
         &sc.log_pk,
         &sc.origin,

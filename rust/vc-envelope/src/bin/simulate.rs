@@ -24,17 +24,18 @@ use torn_note_trust_log::pqc::HybridKeypair;
 use torn_note_trust_log::service::{ServiceError, TrustLog};
 use torn_note_trust_log::witness::{Checkpoint, Witness, WitnessError, WitnessPolicy};
 use torn_note_vc_envelope::cose_vcdm::{
-    issue_authorization_vp, issue_batch_manifest_vc, issue_delegation_vc, verify_and_spend_vp,
-    RevocationView, VcError,
+    issue_batch_manifest_vc, issue_channel_bound_vp, issue_delegation_vc,
+    verify_and_spend_vp_channel_bound, RevocationView, VcError,
 };
 use torn_note_vc_envelope::models::{
-    hash_core_leaf, hash_core_node, verify_core_merkle_strict, BatchManifestSubjectClaims,
-    CoreSpendProof, DelegationSubjectClaims, InnerTornNoteProof, TransparencyLogEvidence,
+    derive_channel_bound_nullifier, derive_channel_bound_tx_digest, hash_core_leaf,
+    hash_core_node, verify_core_merkle_strict, BatchManifestSubjectClaims, CoreSpendProof,
+    DelegationSubjectClaims, InnerTornNoteProof, TransparencyLogEvidence,
     EVIDENCE_TYPE_TRANSPARENCY_RECEIPT,
 };
 use torn_note_zk_stark::{
-    derive_note_key, derive_nullifier_pq, hash_leaf_pq, hash_pair_pq, hash_tx_pq, prove_spend,
-    verify_spend, GoldilocksField, StarkPublicStatement, StarkWitness,
+    derive_channel_nullifier_bytes, prove_ratchet_spend, verify_ratchet_spend, KoalaBear,
+    OuterHash, RatchetPublicStatement, RatchetWitness,
 };
 
 #[derive(Debug, Serialize)]
@@ -177,56 +178,71 @@ fn run_breach() -> ScenarioResult {
     ).unwrap();
 
     let (note_id, sk_a, pk_a, sk_b, pk_b) = note_keys(2);
-    let eta = nullifier_for(&note_id, &batch.batch_id, 0x11);
-    let tx_ok = canonical_tx(&root, "ACCT-4821", 850_000, "INR");
+    let base_eta = nullifier_for(&note_id, &batch.batch_id, 0x11);
+    let base_tx = canonical_tx(&root, "ACCT-4821", 850_000, "INR");
+    let cb = [0xD1u8; 32];
     let mut registry = NullifierRegistry::new("sim-reg", (0..4u8).map(|i| key(60 + i)).collect()).unwrap();
     let rev = RevocationView::from_trust_log(&log, 1).unwrap();
 
     // Step 1: Pre-spend master theft
+    let tx_n1 = derive_channel_bound_tx_digest(&base_tx, "aud", "n1", &cb);
+    let eta_n1 = derive_channel_bound_nullifier(&base_eta, "aud", "n1", &cb);
     let mut subset_bytes = Vec::new();
     ciborium::ser::into_writer(&CoreSpendProof {
         note_id: note_id.clone(), pub_a_spki: pk_a.clone(), pub_b_spki: pk_b.clone(),
-        master_sig: Some(master_sk.sign(&tx_ok).to_bytes().to_vec()),
+        master_sig: Some(master_sk.sign(&tx_n1).to_bytes().to_vec()),
         a_sig: Some(vec![0u8; 64]), b_sig: Some(vec![0u8; 64]),
     }, &mut subset_bytes).unwrap();
-    let vp_subset = issue_authorization_vp(&holder_sk, "n1", "aud", del_vc.clone(), batch_vc.clone(), InnerTornNoteProof {
-        tx_digest: tx_ok, batch_id: batch.batch_id.clone(), note_index: 2, merkle_proof: proofs[2].clone(), nullifier: eta, spend_proof: subset_bytes,
+    let vp_subset = issue_channel_bound_vp(&holder_sk, "n1", "aud", cb, del_vc.clone(), batch_vc.clone(), InnerTornNoteProof {
+        tx_digest: tx_n1, batch_id: batch.batch_id.clone(), note_index: 2, merkle_proof: proofs[2].clone(), nullifier: eta_n1, spend_proof: subset_bytes,
     }).unwrap();
-    let e1 = verify_and_spend_vp(&vp_subset, "n1", "aud", &root_sk.verifying_key().to_bytes(), &log_pk, origin, &witness_policy, &rev, &mut registry, now_ms + 5).unwrap_err();
+    let e1 = verify_and_spend_vp_channel_bound(&vp_subset, "n1", "aud", &cb, &base_tx, &base_eta, None, &root_sk.verifying_key().to_bytes(), &log_pk, origin, &witness_policy, &rev, &mut registry, now_ms + 5).unwrap_err();
     assert!(matches!(e1, VcError::InvalidInnerProof(_)));
     details.push("Step 1 [Pre-Spend Breach]: Stolen `master` alone rejected (InvalidInnerProof)".into());
 
     // Step 2: Tampered tx_digest
+    let tx_n2 = derive_channel_bound_tx_digest(&base_tx, "aud", "n2", &cb);
+    let eta_n2 = derive_channel_bound_nullifier(&base_eta, "aud", "n2", &cb);
     let mut real_bytes = Vec::new();
     ciborium::ser::into_writer(&CoreSpendProof {
         note_id: note_id.clone(), pub_a_spki: pk_a.clone(), pub_b_spki: pk_b.clone(),
-        master_sig: Some(master_sk.sign(&tx_ok).to_bytes().to_vec()),
-        a_sig: Some(sk_a.sign(&tx_ok).to_bytes().to_vec()), b_sig: Some(sk_b.sign(&tx_ok).to_bytes().to_vec()),
+        master_sig: Some(master_sk.sign(&tx_n2).to_bytes().to_vec()),
+        a_sig: Some(sk_a.sign(&tx_n2).to_bytes().to_vec()), b_sig: Some(sk_b.sign(&tx_n2).to_bytes().to_vec()),
     }, &mut real_bytes).unwrap();
-    let vp_tamper = issue_authorization_vp(&holder_sk, "n2", "aud", del_vc.clone(), batch_vc.clone(), InnerTornNoteProof {
-        tx_digest: canonical_tx(&root, "EVIL-9137", 850_000, "INR"), batch_id: batch.batch_id.clone(), note_index: 2, merkle_proof: proofs[2].clone(), nullifier: eta, spend_proof: real_bytes.clone(),
+    let evil_base = canonical_tx(&root, "EVIL-9137", 850_000, "INR");
+    let vp_tamper = issue_channel_bound_vp(&holder_sk, "n2", "aud", cb, del_vc.clone(), batch_vc.clone(), InnerTornNoteProof {
+        tx_digest: derive_channel_bound_tx_digest(&evil_base, "aud", "n2", &cb), batch_id: batch.batch_id.clone(), note_index: 2, merkle_proof: proofs[2].clone(), nullifier: eta_n2, spend_proof: real_bytes.clone(),
     }).unwrap();
-    let e2 = verify_and_spend_vp(&vp_tamper, "n2", "aud", &root_sk.verifying_key().to_bytes(), &log_pk, origin, &witness_policy, &rev, &mut registry, now_ms + 6).unwrap_err();
+    let e2 = verify_and_spend_vp_channel_bound(&vp_tamper, "n2", "aud", &cb, &evil_base, &base_eta, None, &root_sk.verifying_key().to_bytes(), &log_pk, origin, &witness_policy, &rev, &mut registry, now_ms + 6).unwrap_err();
     assert!(matches!(e2, VcError::InvalidInnerProof(_)));
     details.push("Step 2 [MITM Payload Substitution]: Altered tx_digest invalidated Ed25519 spend proofs".into());
 
     // Step 3: Valid spend + post-spend scrape
-    let vp_ok = issue_authorization_vp(&holder_sk, "n3", "aud", del_vc.clone(), batch_vc.clone(), InnerTornNoteProof {
-        tx_digest: tx_ok, batch_id: batch.batch_id.clone(), note_index: 2, merkle_proof: proofs[2].clone(), nullifier: eta, spend_proof: real_bytes,
+    let tx_n3 = derive_channel_bound_tx_digest(&base_tx, "aud", "n3", &cb);
+    let eta_n3 = derive_channel_bound_nullifier(&base_eta, "aud", "n3", &cb);
+    let mut real_bytes_n3 = Vec::new();
+    ciborium::ser::into_writer(&CoreSpendProof {
+        note_id: note_id.clone(), pub_a_spki: pk_a.clone(), pub_b_spki: pk_b.clone(),
+        master_sig: Some(master_sk.sign(&tx_n3).to_bytes().to_vec()),
+        a_sig: Some(sk_a.sign(&tx_n3).to_bytes().to_vec()), b_sig: Some(sk_b.sign(&tx_n3).to_bytes().to_vec()),
+    }, &mut real_bytes_n3).unwrap();
+    let vp_ok = issue_channel_bound_vp(&holder_sk, "n3", "aud", cb, del_vc.clone(), batch_vc.clone(), InnerTornNoteProof {
+        tx_digest: tx_n3, batch_id: batch.batch_id.clone(), note_index: 2, merkle_proof: proofs[2].clone(), nullifier: eta_n3, spend_proof: real_bytes_n3,
     }).unwrap();
-    let (rcpt, _) = verify_and_spend_vp(&vp_ok, "n3", "aud", &root_sk.verifying_key().to_bytes(), &log_pk, origin, &witness_policy, &rev, &mut registry, now_ms + 7).unwrap();
-    details.push(format!("Step 3 [Honest Spend]: Consumed on shard {} (eta={}..)", rcpt.shard_id, &hex::encode(eta)[..12]));
+    let (rcpt, _) = verify_and_spend_vp_channel_bound(&vp_ok, "n3", "aud", &cb, &base_tx, &base_eta, None, &root_sk.verifying_key().to_bytes(), &log_pk, origin, &witness_policy, &rev, &mut registry, now_ms + 7).unwrap();
+    details.push(format!("Step 3 [Honest Spend]: Consumed on shard {} (eta={}..)", rcpt.shard_id, &hex::encode(eta_n3)[..12]));
 
-    let tx_drain = canonical_tx(&root, "EVIL-9137", 9_999_999, "INR");
+    let drain_base = canonical_tx(&root, "EVIL-9137", 9_999_999, "INR");
+    let tx_drain = derive_channel_bound_tx_digest(&drain_base, "aud", "n3", &cb);
     let mut drain_bytes = Vec::new();
     ciborium::ser::into_writer(&CoreSpendProof {
         note_id, pub_a_spki: pk_a, pub_b_spki: pk_b, master_sig: None,
         a_sig: Some(sk_a.sign(&tx_drain).to_bytes().to_vec()), b_sig: Some(sk_b.sign(&tx_drain).to_bytes().to_vec()),
     }, &mut drain_bytes).unwrap();
-    let vp_drain = issue_authorization_vp(&holder_sk, "n4", "aud", del_vc, batch_vc, InnerTornNoteProof {
-        tx_digest: tx_drain, batch_id: batch.batch_id, note_index: 2, merkle_proof: proofs[2].clone(), nullifier: eta, spend_proof: drain_bytes,
+    let vp_drain = issue_channel_bound_vp(&holder_sk, "n3", "aud", cb, del_vc, batch_vc, InnerTornNoteProof {
+        tx_digest: tx_drain, batch_id: batch.batch_id, note_index: 2, merkle_proof: proofs[2].clone(), nullifier: eta_n3, spend_proof: drain_bytes,
     }).unwrap();
-    let e4 = verify_and_spend_vp(&vp_drain, "n4", "aud", &root_sk.verifying_key().to_bytes(), &log_pk, origin, &witness_policy, &rev, &mut registry, now_ms + 8).unwrap_err();
+    let e4 = verify_and_spend_vp_channel_bound(&vp_drain, "n3", "aud", &cb, &drain_base, &base_eta, None, &root_sk.verifying_key().to_bytes(), &log_pk, origin, &witness_policy, &rev, &mut registry, now_ms + 8).unwrap_err();
     assert!(matches!(e4, VcError::Registry(RegistryError::DoubleSpendConflict { .. })));
     details.push("Step 4 [Post-Spend (skA, skB) Scrape]: Rejected with 409 DoubleSpendConflict".into());
 
@@ -245,8 +261,10 @@ fn run_treasury() -> ScenarioResult {
     let t0 = Instant::now();
     let (root, proofs) = build_inventory(4);
     let (note_id, sk_a, pk_a, sk_b, pk_b) = note_keys(1);
-    let honest = canonical_tx(&root, "US89-SUPPLIER-4821", 2_500_000, "USD");
-    let hijacked = canonical_tx(&root, "US89-ATTACKER-9137", 2_500_000, "USD");
+    let cb_tr = [0xD2u8; 32];
+    let honest = derive_channel_bound_tx_digest(&canonical_tx(&root, "US89-SUPPLIER-4821", 2_500_000, "USD"), "aud-tr", "n-tr", &cb_tr);
+    let base_honest = canonical_tx(&root, "US89-SUPPLIER-4821", 2_500_000, "USD");
+    let hijacked = derive_channel_bound_tx_digest(&canonical_tx(&root, "US89-ATTACKER-9137", 2_500_000, "USD"), "aud-tr", "n-tr", &cb_tr);
 
     let mut spend_bytes = Vec::new();
     ciborium::ser::into_writer(&CoreSpendProof {
@@ -282,15 +300,16 @@ fn run_treasury() -> ScenarioResult {
     let del_vc = issue_delegation_vc(&root_sk, now_ms, now_ms + 3_600_000, DelegationSubjectClaims { cert_id: "ct".into(), delegate_id: cert.delegate_id, delegate_pk: cert.delegate_pk, max_note_count: 8, max_batches: 2, scope: cert.asset_scope, revocation_epoch: 1 }, vec![TransparencyLogEvidence { kind: EVIDENCE_TYPE_TRANSPARENCY_RECEIPT.into(), origin: origin.into(), receipt_cbor: d_r, statement_bytes: d_e.statement_bytes }]).unwrap();
     let batch_vc = issue_batch_manifest_vc(&delegate_sk, now_ms, now_ms + 3_600_000, BatchManifestSubjectClaims { batch_id: batch.batch_id.clone(), batch_seq: 0, merkle_root: root, note_count: 4, delegation_cert_id: "ct".into(), delegate_id: "del-tr".into() }, vec![TransparencyLogEvidence { kind: EVIDENCE_TYPE_TRANSPARENCY_RECEIPT.into(), origin: origin.into(), receipt_cbor: b_e.receipt_cbor, statement_bytes: b_e.statement_bytes }]).unwrap();
 
-    let eta = nullifier_for(&note_id, &batch.batch_id, 0x22);
-    let vp = issue_authorization_vp(&holder_sk, "n-tr", "aud-tr", del_vc, batch_vc, InnerTornNoteProof {
-        tx_digest: honest, batch_id: batch.batch_id, note_index: 1, merkle_proof: proofs[1].clone(), nullifier: eta, spend_proof: spend_bytes,
+    let base_eta = nullifier_for(&note_id, &batch.batch_id, 0x22);
+    let bound_eta = derive_channel_bound_nullifier(&base_eta, "aud-tr", "n-tr", &cb_tr);
+    let vp = issue_channel_bound_vp(&holder_sk, "n-tr", "aud-tr", cb_tr, del_vc, batch_vc, InnerTornNoteProof {
+        tx_digest: honest, batch_id: batch.batch_id, note_index: 1, merkle_proof: proofs[1].clone(), nullifier: bound_eta, spend_proof: spend_bytes,
     }).unwrap();
     let mut reg = NullifierRegistry::new("reg-tr", (0..4u8).map(|i| key(60 + i)).collect()).unwrap();
     let rev = RevocationView::from_trust_log(&log, 1).unwrap();
-    let err = verify_and_spend_vp(&vp, "n-tr", "aud-tr", &root_sk.verifying_key().to_bytes(), &log_pk, origin, &policy, &rev, &mut reg, now_ms + 5).unwrap_err();
+    let err = verify_and_spend_vp_channel_bound(&vp, "n-tr", "aud-tr", &cb_tr, &base_honest, &base_eta, None, &root_sk.verifying_key().to_bytes(), &log_pk, origin, &policy, &rev, &mut reg, now_ms + 5).unwrap_err();
     assert!(matches!(err, VcError::InvalidInnerProof(_)));
-    assert_eq!(reg.commit_count(&eta), 0);
+    assert_eq!(reg.commit_count(&bound_eta), 0);
 
     ScenarioResult {
         id: "treasury".into(),
@@ -388,26 +407,33 @@ fn run_wallet() -> ScenarioResult {
     let del_vc = issue_delegation_vc(&root_sk, now_ms, now_ms + 3_600_000, DelegationSubjectClaims { cert_id: "ce".into(), delegate_id: cert.delegate_id, delegate_pk: cert.delegate_pk, max_note_count: 8, max_batches: 4, scope: cert.asset_scope, revocation_epoch: 1 }, vec![TransparencyLogEvidence { kind: EVIDENCE_TYPE_TRANSPARENCY_RECEIPT.into(), origin: origin.into(), receipt_cbor: dr, statement_bytes: de.statement_bytes }]).unwrap();
     let batch_vc = issue_batch_manifest_vc(&delegate_sk, now_ms, now_ms + 3_600_000, BatchManifestSubjectClaims { batch_id: batch.batch_id.clone(), batch_seq: 0, merkle_root: root, note_count: 4, delegation_cert_id: "ce".into(), delegate_id: "del-eudi".into() }, vec![TransparencyLogEvidence { kind: EVIDENCE_TYPE_TRANSPARENCY_RECEIPT.into(), origin: origin.into(), receipt_cbor: be.receipt_cbor, statement_bytes: be.statement_bytes }]).unwrap();
 
+    let cb_w = [0xD4u8; 32];
     let (id0, ska0, pka0, skb0, pkb0) = note_keys(0);
-    let tx0 = canonical_tx(&root, "DE89-SUPPLIER-100", 120_000, "EUR");
+    let base_tx0 = canonical_tx(&root, "DE89-SUPPLIER-100", 120_000, "EUR");
+    let base_eta0 = nullifier_for(&id0, "b-eudi-01", 0x33);
+    let tx0 = derive_channel_bound_tx_digest(&base_tx0, "aud-eudi", "nw1", &cb_w);
+    let eta0 = derive_channel_bound_nullifier(&base_eta0, "aud-eudi", "nw1", &cb_w);
     let mut sp0 = Vec::new();
     ciborium::ser::into_writer(&CoreSpendProof { note_id: id0.clone(), pub_a_spki: pka0, pub_b_spki: pkb0, master_sig: None, a_sig: Some(ska0.sign(&tx0).to_bytes().to_vec()), b_sig: Some(skb0.sign(&tx0).to_bytes().to_vec()) }, &mut sp0).unwrap();
-    let vp0 = issue_authorization_vp(&holder_sk, "nw1", "aud-eudi", del_vc.clone(), batch_vc.clone(), InnerTornNoteProof { tx_digest: tx0, batch_id: batch.batch_id.clone(), note_index: 0, merkle_proof: proofs[0].clone(), nullifier: nullifier_for(&id0, "b-eudi-01", 0x33), spend_proof: sp0 }).unwrap();
+    let vp0 = issue_channel_bound_vp(&holder_sk, "nw1", "aud-eudi", cb_w, del_vc.clone(), batch_vc.clone(), InnerTornNoteProof { tx_digest: tx0, batch_id: batch.batch_id.clone(), note_index: 0, merkle_proof: proofs[0].clone(), nullifier: eta0, spend_proof: sp0 }).unwrap();
 
     let mut reg = NullifierRegistry::new("reg-eudi", (0..4u8).map(|i| key(60 + i)).collect()).unwrap();
     let rev0 = RevocationView::from_trust_log(&log, 1).unwrap();
-    verify_and_spend_vp(&vp0, "nw1", "aud-eudi", &root_sk.verifying_key().to_bytes(), &log_pk, origin, &policy, &rev0, &mut reg, now_ms + 10).unwrap();
+    verify_and_spend_vp_channel_bound(&vp0, "nw1", "aud-eudi", &cb_w, &base_tx0, &base_eta0, None, &root_sk.verifying_key().to_bytes(), &log_pk, origin, &policy, &rev0, &mut reg, now_ms + 10).unwrap();
 
     let mut wrefs: Vec<&mut Witness> = witnesses.iter_mut().collect();
     log.append_with_witnesses(TrustLogEvent::Revoke(RevocationEvent::sign(&root_sk, "del-eudi", 2, "revoked")), &mut wrefs, now_ms + 15).unwrap();
     drop(wrefs);
 
     let (id1, ska1, pka1, skb1, pkb1) = note_keys(1);
+    let base_eta1 = nullifier_for(&id1, "b-eudi-01", 0x33);
+    let tx1 = derive_channel_bound_tx_digest(&base_tx0, "aud-eudi", "nw2", &cb_w);
+    let eta1 = derive_channel_bound_nullifier(&base_eta1, "aud-eudi", "nw2", &cb_w);
     let mut sp1 = Vec::new();
-    ciborium::ser::into_writer(&CoreSpendProof { note_id: id1.clone(), pub_a_spki: pka1, pub_b_spki: pkb1, master_sig: None, a_sig: Some(ska1.sign(&tx0).to_bytes().to_vec()), b_sig: Some(skb1.sign(&tx0).to_bytes().to_vec()) }, &mut sp1).unwrap();
-    let vp1 = issue_authorization_vp(&holder_sk, "nw2", "aud-eudi", del_vc, batch_vc, InnerTornNoteProof { tx_digest: tx0, batch_id: batch.batch_id, note_index: 1, merkle_proof: proofs[1].clone(), nullifier: nullifier_for(&id1, "b-eudi-01", 0x33), spend_proof: sp1 }).unwrap();
+    ciborium::ser::into_writer(&CoreSpendProof { note_id: id1.clone(), pub_a_spki: pka1, pub_b_spki: pkb1, master_sig: None, a_sig: Some(ska1.sign(&tx1).to_bytes().to_vec()), b_sig: Some(skb1.sign(&tx1).to_bytes().to_vec()) }, &mut sp1).unwrap();
+    let vp1 = issue_channel_bound_vp(&holder_sk, "nw2", "aud-eudi", cb_w, del_vc, batch_vc, InnerTornNoteProof { tx_digest: tx1, batch_id: batch.batch_id, note_index: 1, merkle_proof: proofs[1].clone(), nullifier: eta1, spend_proof: sp1 }).unwrap();
     let rev1 = RevocationView::from_trust_log(&log, 2).unwrap();
-    let err = verify_and_spend_vp(&vp1, "nw2", "aud-eudi", &root_sk.verifying_key().to_bytes(), &log_pk, origin, &policy, &rev1, &mut reg, now_ms + 20).unwrap_err();
+    let err = verify_and_spend_vp_channel_bound(&vp1, "nw2", "aud-eudi", &cb_w, &base_tx0, &base_eta1, None, &root_sk.verifying_key().to_bytes(), &log_pk, origin, &policy, &rev1, &mut reg, now_ms + 20).unwrap_err();
     assert!(matches!(err, VcError::Revoked(_)));
 
     ScenarioResult {
@@ -515,66 +541,47 @@ fn run_storm(storm_count: usize) -> ScenarioResult {
 
 fn run_v2_stark() -> ScenarioResult {
     let t0 = Instant::now();
-    let batch_limbs = [2026_02, 1, 0, 0];
-    let batch_f = batch_limbs.map(GoldilocksField);
-    let mut leaves = Vec::with_capacity(8);
-    let mut witnesses_data = Vec::with_capacity(8);
-    for idx in 0..8usize {
-        let x = [100 + idx as u64, 7, 8, 9];
-        let z_a = [200 + idx as u64, 1, 2, 3];
-        let z_b = [300 + idx as u64, 4, 5, 6];
-        let note_id = [900 + idx as u64, 0, 0, 0];
-        let salt = [400 + idx as u64, 2, 0, 0];
-        let kn = derive_note_key(&x.map(GoldilocksField), &z_a.map(GoldilocksField), &z_b.map(GoldilocksField), &note_id.map(GoldilocksField), &batch_f);
-        let eta = derive_nullifier_pq(&kn, &note_id.map(GoldilocksField), &batch_f);
-        leaves.push(hash_leaf_pq(&kn, &note_id.map(GoldilocksField), &salt.map(GoldilocksField), false));
-        witnesses_data.push((x, z_a, z_b, note_id, salt, eta));
-    }
-    let mut levels = vec![leaves];
-    while levels.last().unwrap().len() > 1 {
-        let cur = levels.last().unwrap();
-        let next: Vec<[u8; 32]> = cur.chunks_exact(2).map(|p| hash_pair_pq(&p[0], &p[1])).collect();
-        levels.push(next);
-    }
-    let root = levels.last().unwrap()[0];
-    let mut sibs = Vec::new();
-    let mut bits = Vec::new();
-    let mut cur_idx = 2usize;
-    for lvl in &levels[..levels.len() - 1] {
-        bits.push((cur_idx & 1) == 1);
-        sibs.push(lvl[cur_idx ^ 1]);
-        cur_idx >>= 1;
-    }
-    let (x, z_a, z_b, note_id, salt, eta) = witnesses_data[2];
-    let msg_hash = [555_123, 1, 2, 3];
-    let tx_digest = hash_tx_pq(&root, &batch_f, &eta, &msg_hash.map(GoldilocksField));
-    let w = StarkWitness { x, z_a, z_b, note_id, salt, is_tripwire: false, siblings: sibs, path_bits: bits, message_hash: msg_hash };
-    let stmt = StarkPublicStatement { merkle_root: root, batch_id: batch_limbs, nullifier: eta, tx_digest };
+    let s0: [KoalaBear; 8] = core::array::from_fn(|i| KoalaBear::new(100 + i as u32));
+    let aud = [0x11u8; 32];
+    let nonce = [0x22u8; 32];
+    let cb = [0x33u8; 32];
+    let (c0, eta) = derive_channel_nullifier_bytes(&s0, 3, 2, 365, 16, &aud, &nonce, &cb);
+    let stmt = RatchetPublicStatement {
+        c0,
+        epoch_t: 3,
+        t_max: 365,
+        max_k: 16,
+        aud_digest: aud,
+        nonce_digest: nonce,
+        channel_binding: cb,
+        nullifier: eta,
+    };
+    let w = RatchetWitness { s0, note_j: 2 };
 
-    let rounds = 20u32;
+    let rounds = 10u32;
     let p0 = Instant::now();
     let mut last_proof = None;
     for _ in 0..rounds {
-        last_proof = Some(prove_spend(&w, &stmt).unwrap());
+        last_proof = Some(prove_ratchet_spend(&w, &stmt, OuterHash::Blake3).unwrap());
     }
     let prove_ms = round3((p0.elapsed().as_secs_f64() * 1000.0) / rounds as f64);
     let proof = last_proof.unwrap();
-    let proof_bytes = serde_json::to_vec(&proof).unwrap().len();
+    let proof_bytes = proof.proof_cbor.len();
 
     let v0 = Instant::now();
     for _ in 0..rounds {
-        verify_spend(&proof, &stmt).unwrap();
+        verify_ratchet_spend(&proof, &stmt, Some(OuterHash::Blake3)).unwrap();
     }
     let verify_ms = round3((v0.elapsed().as_secs_f64() * 1000.0) / rounds as f64);
 
     ScenarioResult {
         id: "v2-stark".into(),
-        title: "v0.2.0 Curve-Free Goldilocks Poseidon2 FRI-STARK Prover & Verifier".into(),
+        title: "v0.3 Curve-Free Plonky3 KoalaBear Poseidon2 FRI-STARK Prover & Verifier".into(),
         passed: true,
         elapsed_ms: round3(t0.elapsed().as_secs_f64() * 1000.0),
         assertions: 2,
         details: vec![
-            format!("Prove: {prove_ms:.3} ms avg | Verify: {verify_ms:.3} ms avg | Proof JSON: {proof_bytes} bytes"),
+            format!("Prove: {prove_ms:.3} ms avg | Verify: {verify_ms:.3} ms avg | Proof CBOR: {proof_bytes} bytes"),
             "Zero elliptic curves (zero BN254, zero BabyJubjub, zero pairings)".into(),
         ],
         throughput_ops_sec: Some(round3(1000.0 / verify_ms.max(0.001))),

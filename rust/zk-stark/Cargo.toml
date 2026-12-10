@@ -6,8 +6,26 @@ license = "Apache-2.0"
 description = "Curve-free Goldilocks (p = 2^64 - 2^32 + 1) Poseidon2 + hash-based FRI STARK prover/verifier for Torn Note v0.2.0"
 
 [dependencies]
+blake3 = "1.8"
+ciborium = "0.2"
 hex = "0.4"
+p3-air = { workspace = true }
+p3-blake3 = { workspace = true }
+p3-challenger = { workspace = true }
+p3-commit = { workspace = true }
+p3-dft = { workspace = true }
+p3-field = { workspace = true }
+p3-fri = { workspace = true }
+p3-goldilocks = { workspace = true }
+p3-keccak = { workspace = true }
+p3-koala-bear = { workspace = true }
+p3-matrix = { workspace = true }
+p3-merkle-tree = { workspace = true }
+p3-poseidon2 = { workspace = true }
+p3-symmetric = { workspace = true }
+p3-uni-stark = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+sha3 = "0.10"
 thiserror = "2"

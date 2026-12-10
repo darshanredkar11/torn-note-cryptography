@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::{Mutex, RwLock};
 
 use ed25519_dalek::SigningKey;
 use torn_note_trust_log::merkle::Digest;
@@ -7,6 +8,7 @@ use torn_note_trust_log::pqc::HybridKeypair;
 use torn_note_trust_log::service::TrustLog;
 use torn_note_trust_log::witness::Witness;
 
+use crate::epoch::{EpochGate, EpochWindow};
 use crate::shard::{
     route_shard, AnchoredSpendBatch, NullifierRecord, NullifierShard, RegistryError, SpendReceipt,
 };
@@ -137,6 +139,40 @@ impl NullifierRegistry {
             .ok_or(RegistryError::UnknownShard(shard_id))
     }
 
+    pub fn commit_in_window(
+        &mut self,
+        eta: [u8; 32],
+        tx_digest: [u8; 32],
+        batch_id: &str,
+        note_epoch: u64,
+        window: &EpochWindow,
+        gate: Option<(&dyn EpochGate, Option<&[u8]>)>,
+    ) -> Result<SpendReceipt, RegistryError> {
+        let shard_id = self.shard_id_for(&eta);
+        let res = self.shards[shard_id as usize].commit_in_window(
+            eta, tx_digest, batch_id, note_epoch, window, gate,
+        );
+        if let Err(RegistryError::TripwireTriggeredBatchRevoked { .. }) = &res {
+            for (idx, s) in self.shards.iter_mut().enumerate() {
+                if idx != shard_id as usize {
+                    s.mark_batch_revoked(batch_id, eta)?;
+                }
+            }
+        }
+        res
+    }
+
+    pub fn advance_epoch(&mut self, new_active_epoch: u64, delta: u64) -> usize {
+        self.shards
+            .iter_mut()
+            .map(|s| s.advance_epoch(new_active_epoch, delta))
+            .sum()
+    }
+
+    pub fn total_retained_nullifiers(&self) -> usize {
+        self.shards.iter().map(NullifierShard::retained_nullifier_count).sum()
+    }
+
     pub fn commit(
         &mut self,
         eta: [u8; 32],
@@ -202,5 +238,93 @@ impl NullifierRegistry {
     ) -> Result<AnchoredSpendBatch, RegistryError> {
         let shard = self.shard_mut(shard_id)?;
         shard.anchor_spend_batch(log, witnesses, now_ms)
+    }
+}
+
+/// Lock-sharded concurrent registry isolating each deterministic shard under its own `Mutex`
+/// and coordinating atomic epoch rollover via a lightweight `RwLock<EpochWindow>`.
+pub struct ShardedConcurrentRegistry {
+    num_shards: u32,
+    window: RwLock<EpochWindow>,
+    shards: Vec<Mutex<NullifierShard>>,
+}
+
+impl ShardedConcurrentRegistry {
+    pub fn new(
+        registry_id: impl Into<String>,
+        shard_keys: Vec<SigningKey>,
+        initial_window: EpochWindow,
+    ) -> Result<Self, RegistryError> {
+        if shard_keys.is_empty() {
+            return Err(RegistryError::ZeroShards);
+        }
+        let registry_id = registry_id.into();
+        let num_shards = u32::try_from(shard_keys.len()).expect("shard count fits u32");
+        let mut shards = Vec::with_capacity(shard_keys.len());
+        for (i, sk) in shard_keys.into_iter().enumerate() {
+            shards.push(Mutex::new(NullifierShard::new(
+                &registry_id,
+                i as u32,
+                num_shards,
+                sk,
+            )?));
+        }
+        Ok(Self {
+            num_shards,
+            window: RwLock::new(initial_window),
+            shards,
+        })
+    }
+
+    pub fn current_window(&self) -> EpochWindow {
+        *self.window.read().expect("window rwlock")
+    }
+
+    pub fn commit_in_current_window(
+        &self,
+        eta: [u8; 32],
+        tx_digest: [u8; 32],
+        batch_id: &str,
+        note_epoch: u64,
+        gate: Option<(&dyn EpochGate, Option<&[u8]>)>,
+    ) -> Result<SpendReceipt, RegistryError> {
+        let win = *self.window.read().expect("window rwlock");
+        let shard_id = route_shard(&eta, self.num_shards)? as usize;
+        let mut guard = self.shards[shard_id].lock().expect("shard mutex");
+        let res = guard.commit_in_window(eta, tx_digest, batch_id, note_epoch, &win, gate);
+        if let Err(RegistryError::TripwireTriggeredBatchRevoked { .. }) = &res {
+            drop(guard);
+            for (idx, m) in self.shards.iter().enumerate() {
+                if idx != shard_id {
+                    m.lock()
+                        .expect("shard mutex")
+                        .mark_batch_revoked(batch_id, eta)?;
+                }
+            }
+        }
+        res
+    }
+
+    /// Atomically rolls over `EpochWindow` and evicts expired buckets `< new_active_epoch - delta`.
+    /// Read-lock holders never observe an evicted bucket for an active boundary epoch.
+    pub fn rollover_epoch(&self, new_active_epoch: u64, delta: u64) -> usize {
+        let mut win_guard = self.window.write().expect("window write lock");
+        win_guard.active_epoch = new_active_epoch;
+        win_guard.delta = delta;
+        let mut evicted = 0usize;
+        for m in &self.shards {
+            evicted += m
+                .lock()
+                .expect("shard mutex")
+                .advance_epoch(new_active_epoch, delta);
+        }
+        evicted
+    }
+
+    pub fn total_retained_nullifiers(&self) -> usize {
+        self.shards
+            .iter()
+            .map(|m| m.lock().expect("shard mutex").retained_nullifier_count())
+            .sum()
     }
 }

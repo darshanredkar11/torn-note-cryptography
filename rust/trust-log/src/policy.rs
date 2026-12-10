@@ -11,6 +11,7 @@ const DELEGATE_DOMAIN: &[u8] = b"TORN-TRUSTLOG/delegate/v1\0";
 const BATCH_DOMAIN: &[u8] = b"TORN-TRUSTLOG/batch/v1\0";
 const REVOKE_DOMAIN: &[u8] = b"TORN-TRUSTLOG/revoke/v1\0";
 const SPEND_ANCHOR_DOMAIN: &[u8] = b"TORN-TRUSTLOG/spend-batch-anchor/v1\0";
+const KLEIN_TRAP_DOMAIN: &[u8] = b"TORN-TRUSTLOG/klein-trap/v1\0";
 const POLICY_V2_DOMAIN: &[u8] = b"TORN-TRUSTLOG/v2-ext\0";
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -159,12 +160,25 @@ pub struct SpendBatchAnchor {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KleinTrapTelemetry {
+    pub telemetry_id: String,
+    pub claimed_c0: Digest,
+    pub claimed_eta: [u8; 32],
+    pub channel_fingerprint: [u8; 32],
+    pub trap_depth: u32,
+    pub emitted_at_ms: u64,
+    pub reporter_pk: [u8; 32],
+    pub signature: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TrustLogEvent {
     Delegate(DelegationCert),
     Batch(BatchManifest),
     Revoke(RevocationEvent),
     SpendBatchAnchor(SpendBatchAnchor),
+    KleinTrap(KleinTrapTelemetry),
 }
 
 fn push_len_prefixed(buf: &mut Vec<u8>, bytes: &[u8]) {
@@ -472,6 +486,44 @@ impl SpendBatchAnchor {
         anchor.signature = hybrid_sig.ed25519_sig;
         anchor.pq_signature = hybrid_sig.pq_sig;
         anchor
+    }
+}
+
+impl KleinTrapTelemetry {
+    pub fn canonical_signing_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::from(KLEIN_TRAP_DOMAIN);
+        push_len_prefixed(&mut out, self.telemetry_id.as_bytes());
+        out.extend_from_slice(&self.claimed_c0);
+        out.extend_from_slice(&self.claimed_eta);
+        out.extend_from_slice(&self.channel_fingerprint);
+        out.extend_from_slice(&self.trap_depth.to_be_bytes());
+        out.extend_from_slice(&self.emitted_at_ms.to_be_bytes());
+        out.extend_from_slice(&self.reporter_pk);
+        out
+    }
+
+    pub fn sign(
+        reporter_key: &SigningKey,
+        telemetry_id: impl Into<String>,
+        claimed_c0: Digest,
+        claimed_eta: [u8; 32],
+        channel_fingerprint: [u8; 32],
+        trap_depth: u32,
+        emitted_at_ms: u64,
+    ) -> Self {
+        let mut ev = Self {
+            telemetry_id: telemetry_id.into(),
+            claimed_c0,
+            claimed_eta,
+            channel_fingerprint,
+            trap_depth,
+            emitted_at_ms,
+            reporter_pk: reporter_key.verifying_key().to_bytes(),
+            signature: Vec::new(),
+        };
+        let sig = reporter_key.sign(&ev.canonical_signing_bytes());
+        ev.signature = sig.to_bytes().to_vec();
+        ev
     }
 }
 
@@ -800,6 +852,12 @@ impl RegistrationPolicy {
                 }
                 self.next_anchor_epoch.insert(key, expected_epoch + 1);
                 Ok(())
+            }
+            TrustLogEvent::KleinTrap(tel) => {
+                if tel.trap_depth == 0 || tel.telemetry_id.is_empty() {
+                    return Err(PolicyError::SerializationFailed);
+                }
+                verify_ed25519(&tel.reporter_pk, &tel.canonical_signing_bytes(), &tel.signature)
             }
         }
     }

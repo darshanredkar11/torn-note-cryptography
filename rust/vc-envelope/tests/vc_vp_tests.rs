@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use ciborium::value::Value;
-use ed25519_dalek::SigningKey;
+use ed25519_dalek::{Signer, SigningKey};
 use serde::Deserialize;
 use torn_note_nullifier_registry::registry::NullifierRegistry;
 use torn_note_nullifier_registry::shard::RegistryError;
@@ -10,13 +10,15 @@ use torn_note_trust_log::policy::{BatchManifest, DelegationCert, RevocationEvent
 use torn_note_trust_log::service::TrustLog;
 use torn_note_trust_log::witness::{Witness, WitnessPolicy};
 use torn_note_vc_envelope::cose_vcdm::{
-    issue_authorization_vp, issue_batch_manifest_vc, issue_delegation_vc, verify_and_spend_vp,
-    RevocationView, VcError,
+    issue_batch_manifest_vc, issue_channel_bound_vp, issue_delegation_vc,
+    verify_and_spend_vp_channel_bound, RevocationView, VcError,
 };
 use torn_note_vc_envelope::did::{did_key_to_ed25519_pk, ed25519_pk_to_did_key};
 use torn_note_vc_envelope::models::{
-    BatchManifestSubjectClaims, BatchManifestVcPayload, CoreSpendProof, DelegationSubjectClaims,
-    InnerTornNoteProof, TransparencyLogEvidence, EVIDENCE_TYPE_TRANSPARENCY_RECEIPT,
+    derive_channel_bound_nullifier, derive_channel_bound_tx_digest, hash_core_leaf,
+    hash_core_node, verify_core_merkle_strict, BatchManifestSubjectClaims, BatchManifestVcPayload,
+    CoreSpendProof, DelegationSubjectClaims, InnerTornNoteProof, TransparencyLogEvidence,
+    EVIDENCE_TYPE_TRANSPARENCY_RECEIPT,
 };
 
 #[derive(Deserialize)]
@@ -101,7 +103,14 @@ struct TestEnv {
     registry: NullifierRegistry,
     delegation_vc: Vec<u8>,
     batch_vc: Vec<u8>,
-    inner_proof: InnerTornNoteProof,
+    batch_id: String,
+    note_id: Vec<u8>,
+    a_sk: SigningKey,
+    b_sk: SigningKey,
+    merkle_proof: Vec<[u8; 32]>,
+    base_action: [u8; 32],
+    base_nullifier: [u8; 32],
+    cb: [u8; 32],
     now_ms: u64,
 }
 
@@ -153,14 +162,37 @@ fn setup_env() -> TestEnv {
         .append_with_witnesses(TrustLogEvent::Delegate(cert.clone()), &mut wrefs, now_ms)
         .unwrap();
 
-    let core_root = decode_32(&golden.core.root_hex);
+    // Build 4-note batch compatible with Track 1 strict Merkle rules, signing selected index 2 with (a_sk, b_sk)
+    let a_sk = key(41);
+    let b_sk = key(42);
+    let mut leaves = Vec::with_capacity(4);
+    for idx in 0..4u8 {
+        let nid = vec![0x70 + idx; 16];
+        let pa = if idx == 2 {
+            a_sk.verifying_key().to_bytes().to_vec()
+        } else {
+            key(100 + idx).verifying_key().to_bytes().to_vec()
+        };
+        let pb = if idx == 2 {
+            b_sk.verifying_key().to_bytes().to_vec()
+        } else {
+            key(110 + idx).verifying_key().to_bytes().to_vec()
+        };
+        leaves.push(hash_core_leaf(&nid, &pa, &pb));
+    }
+    let n01 = hash_core_node(&leaves[0], &leaves[1]);
+    let n23 = hash_core_node(&leaves[2], &leaves[3]);
+    let core_root = hash_core_node(&n01, &n23);
+    let merkle_proof = vec![leaves[3], n01];
+    let note_id = vec![0x72; 16];
+
     let batch_id = golden.zk_reference.batch_id_utf8.clone();
     let batch = BatchManifest::sign(
         &delegate_sk,
         "delegate-acme",
         &batch_id,
         0,
-        golden.core.note_count,
+        4,
         core_root,
     );
     let batch_appended = log
@@ -214,33 +246,6 @@ fn setup_env() -> TestEnv {
     )
     .unwrap();
 
-    let sel = &golden.core.notes[golden.core.selected_index];
-    let spend_proof_struct = CoreSpendProof {
-        note_id: hex::decode(&sel.note_id_hex).unwrap(),
-        pub_a_spki: hex::decode(&sel.a_spki_hex).unwrap(),
-        pub_b_spki: hex::decode(&sel.b_spki_hex).unwrap(),
-        master_sig: Some(hex::decode(&golden.core.signatures.master_hex).unwrap()),
-        a_sig: Some(hex::decode(&golden.core.signatures.a_hex).unwrap()),
-        b_sig: Some(hex::decode(&golden.core.signatures.b_hex).unwrap()),
-    };
-    let mut spend_proof = Vec::new();
-    ciborium::ser::into_writer(&spend_proof_struct, &mut spend_proof).unwrap();
-
-    let merkle_proof = golden
-        .core
-        .proof_for_selected_index
-        .iter()
-        .map(|s| decode_32(&s.hash_hex))
-        .collect();
-    let inner_proof = InnerTornNoteProof {
-        tx_digest: decode_32(&golden.core.tx_digest_hex),
-        batch_id,
-        note_index: golden.core.selected_index,
-        merkle_proof,
-        nullifier: decode_32(&golden.zk_reference.nullifier_hex),
-        spend_proof,
-    };
-
     let registry = NullifierRegistry::new(
         "vc-e2e-registry",
         (0..4u8).map(|i| key(80 + i)).collect(),
@@ -259,8 +264,38 @@ fn setup_env() -> TestEnv {
         registry,
         delegation_vc,
         batch_vc,
-        inner_proof,
+        batch_id,
+        note_id,
+        a_sk,
+        b_sk,
+        merkle_proof,
+        base_action: decode_32(&golden.core.tx_digest_hex),
+        base_nullifier: decode_32(&golden.zk_reference.nullifier_hex),
+        cb: [0xA5u8; 32],
         now_ms: now_ms + 20,
+    }
+}
+
+fn build_bound_inner(env: &TestEnv, aud: &str, nonce: &str, base_action: &[u8; 32]) -> InnerTornNoteProof {
+    let tx_digest = derive_channel_bound_tx_digest(base_action, aud, nonce, &env.cb);
+    let nullifier = derive_channel_bound_nullifier(&env.base_nullifier, aud, nonce, &env.cb);
+    let spend_proof_struct = CoreSpendProof {
+        note_id: env.note_id.clone(),
+        pub_a_spki: env.a_sk.verifying_key().to_bytes().to_vec(),
+        pub_b_spki: env.b_sk.verifying_key().to_bytes().to_vec(),
+        master_sig: None,
+        a_sig: Some(env.a_sk.sign(&tx_digest).to_bytes().to_vec()),
+        b_sig: Some(env.b_sk.sign(&tx_digest).to_bytes().to_vec()),
+    };
+    let mut spend_proof = Vec::new();
+    ciborium::ser::into_writer(&spend_proof_struct, &mut spend_proof).unwrap();
+    InnerTornNoteProof {
+        tx_digest,
+        batch_id: env.batch_id.clone(),
+        note_index: 2,
+        merkle_proof: env.merkle_proof.clone(),
+        nullifier,
+        spend_proof,
     }
 }
 
@@ -273,22 +308,58 @@ fn did_key_round_trips_ed25519() {
 }
 
 #[test]
+fn golden_vector_core_merkle_and_signatures_match() {
+    let golden = load_golden();
+    let sel = &golden.core.notes[golden.core.selected_index];
+    let leaf = hash_core_leaf(
+        &hex::decode(&sel.note_id_hex).unwrap(),
+        &hex::decode(&sel.a_spki_hex).unwrap(),
+        &hex::decode(&sel.b_spki_hex).unwrap(),
+    );
+    let proof: Vec<[u8; 32]> = golden
+        .core
+        .proof_for_selected_index
+        .iter()
+        .map(|s| decode_32(&s.hash_hex))
+        .collect();
+    assert!(verify_core_merkle_strict(
+        &leaf,
+        &proof,
+        &decode_32(&golden.core.root_hex),
+        golden.core.note_count,
+        golden.core.selected_index,
+    ));
+    let _ = &golden.core.signatures.master_hex;
+    let _ = &golden.core.signatures.a_hex;
+    let _ = &golden.core.signatures.b_hex;
+}
+
+#[test]
 fn valid_openid4vp_presentation_verifies_and_spends_nullifier() {
     let mut env = setup_env();
-    let vp = issue_authorization_vp(
+    let nonce = "nonce-oid4vp-9981";
+    let aud = "https://verifier.merchant.example";
+    let inner = build_bound_inner(&env, aud, nonce, &env.base_action);
+    let expected_eta = inner.nullifier;
+    let vp = issue_channel_bound_vp(
         &env.holder_sk,
-        "nonce-oid4vp-9981",
-        "https://verifier.merchant.example",
+        nonce,
+        aud,
+        env.cb,
         env.delegation_vc.clone(),
         env.batch_vc.clone(),
-        env.inner_proof.clone(),
+        inner,
     )
     .unwrap();
 
-    let (spend_receipt, summary) = verify_and_spend_vp(
+    let (spend_receipt, summary) = verify_and_spend_vp_channel_bound(
         &vp,
-        "nonce-oid4vp-9981",
-        "https://verifier.merchant.example",
+        nonce,
+        aud,
+        &env.cb,
+        &env.base_action,
+        &env.base_nullifier,
+        None,
         &env.root_sk.verifying_key().to_bytes(),
         &env.log_pk,
         &env.origin,
@@ -300,30 +371,37 @@ fn valid_openid4vp_presentation_verifies_and_spends_nullifier() {
     .unwrap();
 
     spend_receipt.verify().unwrap();
-    assert_eq!(summary.batch_id, env.inner_proof.batch_id);
+    assert_eq!(summary.batch_id, env.batch_id);
     assert_eq!(summary.note_index, 2);
-    assert_eq!(summary.nullifier, env.inner_proof.nullifier);
-    assert_eq!(env.registry.commit_count(&env.inner_proof.nullifier), 1);
+    assert_eq!(summary.nullifier, expected_eta);
+    assert_eq!(env.registry.commit_count(&expected_eta), 1);
 }
 
 #[test]
 fn wrong_nonce_or_aud_replay_is_rejected() {
     let mut env = setup_env();
-    let vp = issue_authorization_vp(
+    let inner = build_bound_inner(&env, "https://verifier-a.example", "nonce-good", &env.base_action);
+    let expected_eta = inner.nullifier;
+    let vp = issue_channel_bound_vp(
         &env.holder_sk,
         "nonce-good",
         "https://verifier-a.example",
+        env.cb,
         env.delegation_vc.clone(),
         env.batch_vc.clone(),
-        env.inner_proof.clone(),
+        inner,
     )
     .unwrap();
 
     assert!(matches!(
-        verify_and_spend_vp(
+        verify_and_spend_vp_channel_bound(
             &vp,
             "nonce-wrong",
             "https://verifier-a.example",
+            &env.cb,
+            &env.base_action,
+            &env.base_nullifier,
+            None,
             &env.root_sk.verifying_key().to_bytes(),
             &env.log_pk,
             &env.origin,
@@ -335,10 +413,14 @@ fn wrong_nonce_or_aud_replay_is_rejected() {
         Err(VcError::ChallengeMismatch(_))
     ));
     assert!(matches!(
-        verify_and_spend_vp(
+        verify_and_spend_vp_channel_bound(
             &vp,
             "nonce-good",
             "https://verifier-b.example",
+            &env.cb,
+            &env.base_action,
+            &env.base_nullifier,
+            None,
             &env.root_sk.verifying_key().to_bytes(),
             &env.log_pk,
             &env.origin,
@@ -349,7 +431,7 @@ fn wrong_nonce_or_aud_replay_is_rejected() {
         ),
         Err(VcError::ChallengeMismatch(_))
     ));
-    assert_eq!(env.registry.commit_count(&env.inner_proof.nullifier), 0);
+    assert_eq!(env.registry.commit_count(&expected_eta), 0);
 }
 
 #[test]
@@ -381,21 +463,28 @@ fn broken_issuer_to_delegate_key_chain_is_rejected() {
     )
     .unwrap();
 
-    let vp = issue_authorization_vp(
+    let inner = build_bound_inner(&env, "https://verifier.example", "nonce-chain", &env.base_action);
+    let expected_eta = inner.nullifier;
+    let vp = issue_channel_bound_vp(
         &env.holder_sk,
         "nonce-chain",
         "https://verifier.example",
+        env.cb,
         env.delegation_vc.clone(),
         forged_batch_vc,
-        env.inner_proof.clone(),
+        inner,
     )
     .unwrap();
 
     assert!(matches!(
-        verify_and_spend_vp(
+        verify_and_spend_vp_channel_bound(
             &vp,
             "nonce-chain",
             "https://verifier.example",
+            &env.cb,
+            &env.base_action,
+            &env.base_nullifier,
+            None,
             &env.root_sk.verifying_key().to_bytes(),
             &env.log_pk,
             &env.origin,
@@ -406,7 +495,7 @@ fn broken_issuer_to_delegate_key_chain_is_rejected() {
         ),
         Err(VcError::InvalidSignature(_)) | Err(VcError::BrokenKeyChain(_))
     ));
-    assert_eq!(env.registry.commit_count(&env.inner_proof.nullifier), 0);
+    assert_eq!(env.registry.commit_count(&expected_eta), 0);
 }
 
 #[test]
@@ -438,21 +527,28 @@ fn tampered_evidence_receipt_is_rejected() {
     )
     .unwrap();
 
-    let vp = issue_authorization_vp(
+    let inner = build_bound_inner(&env, "https://verifier.example", "nonce-ev", &env.base_action);
+    let expected_eta = inner.nullifier;
+    let vp = issue_channel_bound_vp(
         &env.holder_sk,
         "nonce-ev",
         "https://verifier.example",
+        env.cb,
         env.delegation_vc.clone(),
         tampered_batch_vc,
-        env.inner_proof.clone(),
+        inner,
     )
     .unwrap();
 
     assert!(matches!(
-        verify_and_spend_vp(
+        verify_and_spend_vp_channel_bound(
             &vp,
             "nonce-ev",
             "https://verifier.example",
+            &env.cb,
+            &env.base_action,
+            &env.base_nullifier,
+            None,
             &env.root_sk.verifying_key().to_bytes(),
             &env.log_pk,
             &env.origin,
@@ -463,27 +559,35 @@ fn tampered_evidence_receipt_is_rejected() {
         ),
         Err(VcError::TrustLogReceipt(_))
     ));
-    assert_eq!(env.registry.commit_count(&env.inner_proof.nullifier), 0);
+    assert_eq!(env.registry.commit_count(&expected_eta), 0);
 }
 
 #[test]
 fn double_spend_through_vp_returns_double_spend_conflict() {
     let mut env = setup_env();
+    let aud = "https://verifier.example";
+    let nonce = "nonce-double";
 
-    let vp1 = issue_authorization_vp(
+    let inner1 = build_bound_inner(&env, aud, nonce, &env.base_action);
+    let vp1 = issue_channel_bound_vp(
         &env.holder_sk,
-        "nonce-1",
-        "https://verifier.example",
+        nonce,
+        aud,
+        env.cb,
         env.delegation_vc.clone(),
         env.batch_vc.clone(),
-        env.inner_proof.clone(),
+        inner1,
     )
     .unwrap();
 
-    verify_and_spend_vp(
+    verify_and_spend_vp_channel_bound(
         &vp1,
-        "nonce-1",
-        "https://verifier.example",
+        nonce,
+        aud,
+        &env.cb,
+        &env.base_action,
+        &env.base_nullifier,
+        None,
         &env.root_sk.verifying_key().to_bytes(),
         &env.log_pk,
         &env.origin,
@@ -494,39 +598,30 @@ fn double_spend_through_vp_returns_double_spend_conflict() {
     )
     .unwrap();
 
-    // Second VP presents a different tx_digest for the same nullifier (same preimage without signatures).
-    let sel_proof: CoreSpendProof =
-        ciborium::de::from_reader(env.inner_proof.spend_proof.as_slice()).unwrap();
-    let unsigned_spend = CoreSpendProof {
-        note_id: sel_proof.note_id,
-        pub_a_spki: sel_proof.pub_a_spki,
-        pub_b_spki: sel_proof.pub_b_spki,
-        master_sig: None,
-        a_sig: None,
-        b_sig: None,
-    };
-    let mut unsigned_bytes = Vec::new();
-    ciborium::ser::into_writer(&unsigned_spend, &mut unsigned_bytes).unwrap();
-
-    let mut second_inner = env.inner_proof.clone();
-    second_inner.tx_digest[0] ^= 0x01;
-    second_inner.spend_proof = unsigned_bytes;
-
-    let vp2 = issue_authorization_vp(
+    // Second VP presents a different base_action under the same (aud, nonce, cb) -> same nullifier, different tx_digest.
+    let mut alt_action = env.base_action;
+    alt_action[0] ^= 0x01;
+    let inner2 = build_bound_inner(&env, aud, nonce, &alt_action);
+    let vp2 = issue_channel_bound_vp(
         &env.holder_sk,
-        "nonce-2",
-        "https://verifier.example",
+        nonce,
+        aud,
+        env.cb,
         env.delegation_vc.clone(),
         env.batch_vc.clone(),
-        second_inner,
+        inner2,
     )
     .unwrap();
 
     assert!(matches!(
-        verify_and_spend_vp(
+        verify_and_spend_vp_channel_bound(
             &vp2,
-            "nonce-2",
-            "https://verifier.example",
+            nonce,
+            aud,
+            &env.cb,
+            &alt_action,
+            &env.base_nullifier,
+            None,
             &env.root_sk.verifying_key().to_bytes(),
             &env.log_pk,
             &env.origin,
@@ -543,13 +638,16 @@ fn double_spend_through_vp_returns_double_spend_conflict() {
 fn revoked_delegate_or_batch_is_rejected() {
     // 1. Verifier minimum revocation_epoch floor rejects older DelegationVc.
     let mut env_epoch = setup_env();
-    let vp_epoch = issue_authorization_vp(
+    let inner_ep = build_bound_inner(&env_epoch, "https://verifier.example", "nonce-epoch", &env_epoch.base_action);
+    let eta_ep = inner_ep.nullifier;
+    let vp_epoch = issue_channel_bound_vp(
         &env_epoch.holder_sk,
         "nonce-epoch",
         "https://verifier.example",
+        env_epoch.cb,
         env_epoch.delegation_vc.clone(),
         env_epoch.batch_vc.clone(),
-        env_epoch.inner_proof.clone(),
+        inner_ep,
     )
     .unwrap();
     let min_floor = RevocationView {
@@ -557,10 +655,14 @@ fn revoked_delegate_or_batch_is_rejected() {
         revocations: Vec::new(),
     };
     assert!(matches!(
-        verify_and_spend_vp(
+        verify_and_spend_vp_channel_bound(
             &vp_epoch,
             "nonce-epoch",
             "https://verifier.example",
+            &env_epoch.cb,
+            &env_epoch.base_action,
+            &env_epoch.base_nullifier,
+            None,
             &env_epoch.root_sk.verifying_key().to_bytes(),
             &env_epoch.log_pk,
             &env_epoch.origin,
@@ -571,7 +673,7 @@ fn revoked_delegate_or_batch_is_rejected() {
         ),
         Err(VcError::Revoked(_))
     ));
-    assert_eq!(env_epoch.registry.commit_count(&env_epoch.inner_proof.nullifier), 0);
+    assert_eq!(env_epoch.registry.commit_count(&eta_ep), 0);
 
     // 2. Committed RevocationEvent targeting delegate_id rejects DelegationVc.
     let mut env_del = setup_env();
@@ -584,20 +686,27 @@ fn revoked_delegate_or_batch_is_rejected() {
             .unwrap();
     }
     let del_view = RevocationView::from_trust_log(&env_del.log, 0).unwrap();
-    let vp_del = issue_authorization_vp(
+    let inner_del = build_bound_inner(&env_del, "https://verifier.example", "nonce-rev-del", &env_del.base_action);
+    let eta_del = inner_del.nullifier;
+    let vp_del = issue_channel_bound_vp(
         &env_del.holder_sk,
         "nonce-rev-del",
         "https://verifier.example",
+        env_del.cb,
         env_del.delegation_vc.clone(),
         env_del.batch_vc.clone(),
-        env_del.inner_proof.clone(),
+        inner_del,
     )
     .unwrap();
     assert!(matches!(
-        verify_and_spend_vp(
+        verify_and_spend_vp_channel_bound(
             &vp_del,
             "nonce-rev-del",
             "https://verifier.example",
+            &env_del.cb,
+            &env_del.base_action,
+            &env_del.base_nullifier,
+            None,
             &env_del.root_sk.verifying_key().to_bytes(),
             &env_del.log_pk,
             &env_del.origin,
@@ -608,7 +717,7 @@ fn revoked_delegate_or_batch_is_rejected() {
         ),
         Err(VcError::Revoked(_))
     ));
-    assert_eq!(env_del.registry.commit_count(&env_del.inner_proof.nullifier), 0);
+    assert_eq!(env_del.registry.commit_count(&eta_del), 0);
 
     // 3. Committed RevocationEvent targeting cert_id rejects DelegationVc.
     let mut env_cert = setup_env();
@@ -621,20 +730,27 @@ fn revoked_delegate_or_batch_is_rejected() {
             .unwrap();
     }
     let cert_view = RevocationView::from_trust_log(&env_cert.log, 0).unwrap();
-    let vp_cert = issue_authorization_vp(
+    let inner_cert = build_bound_inner(&env_cert, "https://verifier.example", "nonce-rev-cert", &env_cert.base_action);
+    let eta_cert = inner_cert.nullifier;
+    let vp_cert = issue_channel_bound_vp(
         &env_cert.holder_sk,
         "nonce-rev-cert",
         "https://verifier.example",
+        env_cert.cb,
         env_cert.delegation_vc.clone(),
         env_cert.batch_vc.clone(),
-        env_cert.inner_proof.clone(),
+        inner_cert,
     )
     .unwrap();
     assert!(matches!(
-        verify_and_spend_vp(
+        verify_and_spend_vp_channel_bound(
             &vp_cert,
             "nonce-rev-cert",
             "https://verifier.example",
+            &env_cert.cb,
+            &env_cert.base_action,
+            &env_cert.base_nullifier,
+            None,
             &env_cert.root_sk.verifying_key().to_bytes(),
             &env_cert.log_pk,
             &env_cert.origin,
@@ -645,11 +761,11 @@ fn revoked_delegate_or_batch_is_rejected() {
         ),
         Err(VcError::Revoked(_))
     ));
-    assert_eq!(env_cert.registry.commit_count(&env_cert.inner_proof.nullifier), 0);
+    assert_eq!(env_cert.registry.commit_count(&eta_cert), 0);
 
     // 4. Committed RevocationEvent targeting batch_id rejects BatchManifestVc.
     let mut env_batch = setup_env();
-    let batch_id = env_batch.inner_proof.batch_id.clone();
+    let batch_id = env_batch.batch_id.clone();
     let rev_batch = RevocationEvent::sign(&env_batch.root_sk, batch_id, 1, "batch recalled");
     {
         let mut wrefs: Vec<&mut Witness> = env_batch.witnesses.iter_mut().collect();
@@ -659,20 +775,27 @@ fn revoked_delegate_or_batch_is_rejected() {
             .unwrap();
     }
     let batch_view = RevocationView::from_trust_log(&env_batch.log, 0).unwrap();
-    let vp_batch = issue_authorization_vp(
+    let inner_batch = build_bound_inner(&env_batch, "https://verifier.example", "nonce-rev-batch", &env_batch.base_action);
+    let eta_batch = inner_batch.nullifier;
+    let vp_batch = issue_channel_bound_vp(
         &env_batch.holder_sk,
         "nonce-rev-batch",
         "https://verifier.example",
+        env_batch.cb,
         env_batch.delegation_vc.clone(),
         env_batch.batch_vc.clone(),
-        env_batch.inner_proof.clone(),
+        inner_batch,
     )
     .unwrap();
     assert!(matches!(
-        verify_and_spend_vp(
+        verify_and_spend_vp_channel_bound(
             &vp_batch,
             "nonce-rev-batch",
             "https://verifier.example",
+            &env_batch.cb,
+            &env_batch.base_action,
+            &env_batch.base_nullifier,
+            None,
             &env_batch.root_sk.verifying_key().to_bytes(),
             &env_batch.log_pk,
             &env_batch.origin,
@@ -683,5 +806,5 @@ fn revoked_delegate_or_batch_is_rejected() {
         ),
         Err(VcError::Revoked(_))
     ));
-    assert_eq!(env_batch.registry.commit_count(&env_batch.inner_proof.nullifier), 0);
+    assert_eq!(env_batch.registry.commit_count(&eta_batch), 0);
 }

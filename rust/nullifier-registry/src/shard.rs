@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
@@ -11,6 +11,7 @@ use torn_note_trust_log::pqc::{HybridKeypair, PqPublicKey, PqSignature, PqSignin
 use torn_note_trust_log::service::{ServiceError, TrustLog};
 use torn_note_trust_log::witness::Witness;
 
+use crate::epoch::{EpochGate, EpochWindow};
 use crate::wal::{ShardWal, WalEntry, WalError};
 
 const SPEND_RECEIPT_DOMAIN: &[u8] = b"TORN-NULLIFIER/spend-receipt/v1\0";
@@ -51,6 +52,12 @@ pub enum RegistryError {
     BatchRevoked { batch_id: String },
     #[error("shard WAL failure: {0}")]
     Wal(#[from] WalError),
+    #[error("400 FutureEpochRejected: note epoch {note_epoch} exceeds active window max {max_accepted}")]
+    FutureEpochRejected { note_epoch: u64, max_accepted: u64 },
+    #[error("400 ExpiredEpochRejected: note epoch {note_epoch} is below retained window floor {min_accepted}")]
+    ExpiredEpochRejected { note_epoch: u64, min_accepted: u64 },
+    #[error("403 EpochGateRejected: {0}")]
+    EpochGateRejected(String),
 }
 
 /// Deterministic shard routing: `shard_id = u32::from_be_bytes(eta[0..4]) % num_shards`.
@@ -155,6 +162,8 @@ pub struct NullifierShard {
     pq_signing_key: Option<PqSigningKey>,
     shard_epoch: u64,
     records: HashMap<[u8; 32], NullifierRecord>,
+    epoch_buckets: BTreeMap<u64, Vec<[u8; 32]>>,
+    min_retained_epoch: u64,
     unanchored_etas: Vec<[u8; 32]>,
     batch_tripwires: HashMap<String, HashSet<Digest>>,
     revoked_batches: HashSet<String>,
@@ -182,6 +191,8 @@ impl NullifierShard {
             pq_signing_key: None,
             shard_epoch: 0,
             records: HashMap::new(),
+            epoch_buckets: BTreeMap::new(),
+            min_retained_epoch: 0,
             unanchored_etas: Vec::new(),
             batch_tripwires: HashMap::new(),
             revoked_batches: HashSet::new(),
@@ -309,6 +320,69 @@ impl NullifierShard {
 
     pub fn unanchored_count(&self) -> usize {
         self.unanchored_etas.len()
+    }
+
+    pub fn retained_nullifier_count(&self) -> usize {
+        self.records.len()
+    }
+
+    pub fn active_epoch_buckets(&self) -> usize {
+        self.epoch_buckets.len()
+    }
+
+    pub fn min_retained_epoch(&self) -> u64 {
+        self.min_retained_epoch
+    }
+
+    /// Atomically advance epoch rollover floor and evict expired nullifier buckets `< active_epoch - delta`
+    /// while preserving all boundary buckets in `[active_epoch - delta, active_epoch + delta]`.
+    pub fn advance_epoch(&mut self, new_active_epoch: u64, delta: u64) -> usize {
+        let new_floor = new_active_epoch.saturating_sub(delta);
+        if new_floor <= self.min_retained_epoch {
+            return 0;
+        }
+        self.min_retained_epoch = new_floor;
+        let expired_keys: Vec<u64> = self
+            .epoch_buckets
+            .range(..new_floor)
+            .map(|(k, _)| *k)
+            .collect();
+        let mut evicted = 0usize;
+        for epoch_key in expired_keys {
+            if let Some(etas) = self.epoch_buckets.remove(&epoch_key) {
+                for eta in etas {
+                    if self.records.remove(&eta).is_some() {
+                        evicted += 1;
+                    }
+                }
+            }
+        }
+        self.records.shrink_to_fit();
+        evicted
+    }
+
+    /// Window- and EpochGate-hardened commit preventing future-epoch pre-computation,
+    /// expired-epoch post-eviction replay, and boundary rollover replay.
+    #[allow(clippy::too_many_arguments)]
+    pub fn commit_in_window(
+        &mut self,
+        eta: [u8; 32],
+        tx_digest: [u8; 32],
+        batch_id: &str,
+        note_epoch: u64,
+        window: &EpochWindow,
+        gate: Option<(&dyn EpochGate, Option<&[u8]>)>,
+    ) -> Result<SpendReceipt, RegistryError> {
+        window.validate(note_epoch, self.min_retained_epoch)?;
+        if let Some((epoch_gate, token)) = gate {
+            epoch_gate.authorize_epoch(note_epoch, window, token)?;
+        }
+        let existed = self.records.contains_key(&eta);
+        let receipt = self.commit(eta, tx_digest, batch_id)?;
+        if !existed {
+            self.epoch_buckets.entry(note_epoch).or_default().push(eta);
+        }
+        Ok(receipt)
     }
 
     pub fn commit(

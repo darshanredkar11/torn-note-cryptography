@@ -2,6 +2,7 @@ use coset::iana;
 use coset::{CoseSign1, CoseSign1Builder, HeaderBuilder, TaggedCborSerializable};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use thiserror::Error;
+use torn_note_nullifier_registry::epoch::{EpochGate, EpochWindow};
 use torn_note_nullifier_registry::registry::NullifierRegistry;
 use torn_note_nullifier_registry::shard::{RegistryError, SpendReceipt};
 use torn_note_trust_log::cose::{verify_inclusion_receipt, CoseError};
@@ -11,22 +12,34 @@ use torn_note_trust_log::witness::WitnessPolicy;
 
 use crate::did::{did_key_to_ed25519_pk, ed25519_pk_to_did_key, DidKeyError};
 use crate::models::{
-    hash_core_leaf, verify_core_merkle_strict, AuthorizationVpPayload, BatchManifestSubjectClaims,
-    BatchManifestVcPayload, CoreSpendProof, DelegationSubjectClaims, DelegationVcPayload,
-    InnerTornNoteProof, TransparencyLogEvidence, VerifiedPresentationSummary,
-    EVIDENCE_TYPE_TRANSPARENCY_RECEIPT, VCDM2_CONTEXT, VC_COSE_CONTENT_TYPE,
-    VC_TYPE_BASE, VC_TYPE_BATCH_MANIFEST, VC_TYPE_DELEGATION, VP_COSE_CONTENT_TYPE,
-    VP_TYPE_AUTHORIZATION, VP_TYPE_BASE,
+    aud_context_digest, derive_channel_bound_nullifier, derive_channel_bound_tx_digest,
+    hash_core_leaf, nonce_context_digest, verify_core_merkle_strict, AuthorizationVpPayload,
+    BatchManifestSubjectClaims, BatchManifestVcPayload, CoreSpendProof, DelegationSubjectClaims,
+    DelegationVcPayload, InnerTornNoteProof, TransparencyLogEvidence, VerifiedPresentationSummary,
+    EVIDENCE_TYPE_TRANSPARENCY_RECEIPT, VCDM2_CONTEXT, VC_COSE_CONTENT_TYPE, VC_TYPE_BASE,
+    VC_TYPE_BATCH_MANIFEST, VC_TYPE_DELEGATION, VP_COSE_CONTENT_TYPE, VP_TYPE_AUTHORIZATION,
+    VP_TYPE_BASE,
 };
 use serde::{Deserialize, Serialize};
-use torn_note_zk_stark::{verify_spend as verify_pq_stark_spend, StarkProof, StarkPublicStatement};
+use torn_note_zk_stark::{
+    verify_epoch_checkpoint, verify_ratchet_spend, verify_spend_step, EpochCheckpoint,
+    RatchetPublicStatement, RatchetSpendProof, SpendStepStatement,
+};
 
-/// Envelope selector for `InnerTornNoteProof.spend_proof` supporting `v0.2.0` curve-free Goldilocks STARK proofs.
+/// Envelope selector for `InnerTornNoteProof.spend_proof` carrying Plonky3 PQ STARK proofs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SpendProofV2 {
-    CurveFreeStark {
-        proof: StarkProof,
-        batch_id_limbs: [u64; 4],
+    /// Complete sound Plonky3 `TornNoteRatchetAir` proof constraining C_0 -> S_t -> N_{t,j} -> eta.
+    Plonky3Ratchet {
+        proof: RatchetSpendProof,
+        epoch_t: u32,
+        t_max: u32,
+        max_k: u32,
+    },
+    /// O(1) constant-size `SpendStepAir` proof paired with an `EpochGate`-attested `EpochCheckpoint`.
+    Plonky3FoldedSpend {
+        checkpoint: EpochCheckpoint,
+        spend_proof: RatchetSpendProof,
     },
 }
 
@@ -207,6 +220,10 @@ pub fn issue_batch_manifest_vc(
 }
 
 /// Issue an OpenID4VP-compatible W3C VCDM 2.0 `TornNoteAuthorizationPresentation` (`application/vp+cose`).
+#[deprecated(
+    since = "0.3.0",
+    note = "Unbound VPs are rejected by v0.3 verifiers; use `issue_channel_bound_vp`."
+)]
 pub fn issue_authorization_vp(
     holder_signing_key: &SigningKey,
     nonce: impl Into<String>,
@@ -222,6 +239,33 @@ pub fn issue_authorization_vp(
         holder: holder.clone(),
         nonce: nonce.into(),
         aud: aud.into(),
+        channel_binding: None,
+        verifiable_credential: vec![delegation_vc_cose, batch_manifest_vc_cose],
+        torn_note_authorization,
+    };
+    sign_vcdm_cose(holder_signing_key, VP_COSE_CONTENT_TYPE, &holder, &payload)
+}
+
+/// Issue an AiTM-resistant channel-bound `TornNoteAuthorizationPresentation` (`application/vp+cose`)
+/// carrying mandatory TLS `tls-exporter` / hybrid `X25519MLKEM768` transport session binding.
+#[allow(clippy::too_many_arguments)]
+pub fn issue_channel_bound_vp(
+    holder_signing_key: &SigningKey,
+    nonce: impl Into<String>,
+    aud: impl Into<String>,
+    channel_binding: [u8; 32],
+    delegation_vc_cose: Vec<u8>,
+    batch_manifest_vc_cose: Vec<u8>,
+    torn_note_authorization: InnerTornNoteProof,
+) -> Result<Vec<u8>, VcError> {
+    let holder = ed25519_pk_to_did_key(&holder_signing_key.verifying_key().to_bytes());
+    let payload = AuthorizationVpPayload {
+        context: vec![VCDM2_CONTEXT.to_string()],
+        kinds: vec![VP_TYPE_BASE.to_string(), VP_TYPE_AUTHORIZATION.to_string()],
+        holder: holder.clone(),
+        nonce: nonce.into(),
+        aud: aud.into(),
+        channel_binding: Some(channel_binding),
         verifiable_credential: vec![delegation_vc_cose, batch_manifest_vc_cose],
         torn_note_authorization,
     };
@@ -320,11 +364,15 @@ impl RevocationView {
 ///    matching a committed `RevocationEvent` (for `cert_id`, `delegate_id`, or `batch_id`) or below `min_revocation_epoch`.
 /// 4. Verify inner Torn Note Merkle inclusion path and `batch_id` against `BatchManifestVc.credentialSubject.merkle_root`.
 /// 5. Atomically commit `nullifier` in `NullifierRegistry` and return `(SpendReceipt, VerifiedPresentationSummary)`.
+pub type EpochCheck<'a> = (u64, &'a EpochWindow, Option<(&'a dyn EpochGate, Option<&'a [u8]>)>);
+
 #[allow(clippy::too_many_arguments)]
-pub fn verify_and_spend_vp(
+fn verify_and_spend_vp_inner(
     vp_cose: &[u8],
     expected_nonce: &str,
     expected_aud: &str,
+    channel_check: Option<(&[u8; 32], &[u8; 32], &[u8; 32])>,
+    epoch_check: Option<EpochCheck<'_>>,
     trusted_root_pk: &[u8; 32],
     trusted_log_pk: &[u8; 32],
     trusted_log_origin: &str,
@@ -333,6 +381,12 @@ pub fn verify_and_spend_vp(
     registry: &mut NullifierRegistry,
     now_ms: u64,
 ) -> Result<(SpendReceipt, VerifiedPresentationSummary), VcError> {
+    if let Some((note_epoch, win, gate)) = &epoch_check {
+        win.validate(*note_epoch, 0)?;
+        if let Some((g, tok)) = gate {
+            g.authorize_epoch(*note_epoch, win, *tok)?;
+        }
+    }
     // 1. Decode holder key from VP, verify outer COSE_Sign1 signature, schema, nonce, and aud.
     let (_, holder_pk) = decode_unverified_vp_holder(vp_cose)?;
     let (vp, vp_kid): (AuthorizationVpPayload, String) =
@@ -548,7 +602,7 @@ pub fn verify_and_spend_vp(
         }
     }
 
-    // 5. Verify inner Torn Note inclusion path (either CoreV1 SHA-256 Merkle/Ed25519 OR v0.2.0 Goldilocks FRI-STARK).
+    // 5. Verify inner Torn Note proof (either v0.3 Plonky3 STARK OR CoreV1 SHA-256 Merkle/Ed25519).
     let inner = &vp.torn_note_authorization;
     if inner.batch_id != batch_vc.credential_subject.batch_id {
         return Err(VcError::InvalidInnerProof(format!(
@@ -556,18 +610,117 @@ pub fn verify_and_spend_vp(
             inner.batch_id, batch_vc.credential_subject.batch_id
         )));
     }
-    if let Ok(SpendProofV2::CurveFreeStark { proof, batch_id_limbs }) =
-        ciborium::de::from_reader::<SpendProofV2, _>(inner.spend_proof.as_slice())
-    {
-        let stmt = StarkPublicStatement {
-            merkle_root: batch_vc.credential_subject.merkle_root,
-            batch_id: batch_id_limbs,
-            nullifier: inner.nullifier,
-            tx_digest: inner.tx_digest,
+    let mut stark_context_verified = false;
+    if let Ok(v2_proof) = ciborium::de::from_reader::<SpendProofV2, _>(inner.spend_proof.as_slice()) {
+        let cb_for_air = match (channel_check, vp.channel_binding) {
+            (Some((expected_cb, _, _)), Some(vp_cb)) if vp_cb == *expected_cb => *expected_cb,
+            (Some(_), Some(_)) => {
+                return Err(VcError::ChallengeMismatch(
+                    "channel_binding token mismatch (possible AiTM relay)".to_string(),
+                ))
+            }
+            (_, None) | (None, _) => {
+                return Err(VcError::ChallengeMismatch(
+                    "missing mandatory channel_binding token".to_string(),
+                ))
+            }
         };
-        verify_pq_stark_spend(&proof, &stmt).map_err(|e| {
-            VcError::InvalidInnerProof(format!("v0.2.0 curve-free STARK verification failed: {e}"))
-        })?;
+        let aud_dig = aud_context_digest(expected_aud);
+        let nonce_dig = nonce_context_digest(expected_nonce);
+        match v2_proof {
+            SpendProofV2::Plonky3Ratchet {
+                proof,
+                epoch_t,
+                t_max,
+                max_k,
+            } => {
+                if (max_k as u64) > batch_vc.credential_subject.note_count
+                    || batch_vc.credential_subject.note_count > del_vc.credential_subject.max_note_count
+                {
+                    return Err(VcError::InvalidInnerProof(format!(
+                        "velocity cap {max_k} exceeds BatchManifest ({}) / DelegationCert ({}) quota",
+                        batch_vc.credential_subject.note_count,
+                        del_vc.credential_subject.max_note_count
+                    )));
+                }
+                if let Some((note_epoch, _, _)) = &epoch_check {
+                    if *note_epoch != epoch_t as u64 {
+                        return Err(VcError::InvalidInnerProof(format!(
+                            "epoch_t mismatch: STARK {epoch_t}, EpochWindow {note_epoch}"
+                        )));
+                    }
+                }
+                let stmt = RatchetPublicStatement {
+                    c0: batch_vc.credential_subject.merkle_root,
+                    epoch_t,
+                    t_max,
+                    max_k,
+                    aud_digest: aud_dig,
+                    nonce_digest: nonce_dig,
+                    channel_binding: cb_for_air,
+                    nullifier: inner.nullifier,
+                };
+                verify_ratchet_spend(&proof, &stmt, None).map_err(|e| {
+                    VcError::InvalidInnerProof(format!(
+                        "v0.3 Plonky3 ratchet STARK verification failed: {e}"
+                    ))
+                })?;
+                stark_context_verified = true;
+            }
+            SpendProofV2::Plonky3FoldedSpend {
+                checkpoint,
+                spend_proof,
+            } => {
+                // Architectural boundary: without in-circuit p3-recursion, O(1) folded SpendStepAir
+                // requires an authenticated EpochGate (hardware/TEE counter) in epoch_check.
+                let has_epoch_gate_auth = matches!(
+                    &epoch_check,
+                    Some((ep, _, Some((gate, Some(_)))))
+                        if *ep == checkpoint.epoch_t as u64 && gate.is_hardware_enforced()
+                );
+                if !has_epoch_gate_auth {
+                    return Err(VcError::InvalidInnerProof(
+                        "Plonky3FoldedSpend requires matching EpochGate hardware/TEE attestation"
+                            .to_string(),
+                    ));
+                }
+                if checkpoint.c0 != batch_vc.credential_subject.merkle_root {
+                    return Err(VcError::InvalidInnerProof(
+                        "EpochCheckpoint c0 does not match BatchManifestVc.merkle_root".to_string(),
+                    ));
+                }
+                if (checkpoint.max_k as u64) > batch_vc.credential_subject.note_count
+                    || batch_vc.credential_subject.note_count > del_vc.credential_subject.max_note_count
+                {
+                    return Err(VcError::InvalidInnerProof(
+                        "EpochCheckpoint max_k exceeds BatchManifest / DelegationCert quota"
+                            .to_string(),
+                    ));
+                }
+                verify_epoch_checkpoint(&checkpoint).map_err(|e| {
+                    VcError::InvalidInnerProof(format!(
+                        "EpochCheckpoint STARK verification failed: {e}"
+                    ))
+                })?;
+                let stmt = SpendStepStatement {
+                    c0: checkpoint.c0,
+                    epoch_state_commit: checkpoint.state_commit,
+                    epoch_t: checkpoint.epoch_t,
+                    t_max: checkpoint.t_max,
+                    max_k: checkpoint.max_k,
+                    aud_digest: aud_dig,
+                    nonce_digest: nonce_dig,
+                    channel_binding: cb_for_air,
+                    nullifier: inner.nullifier,
+                };
+                verify_spend_step(&spend_proof, &stmt, None).map_err(|e| {
+                    VcError::InvalidInnerProof(format!(
+                        "O(1) SpendStepAir verification failed: {e}"
+                    ))
+                })?;
+                stark_context_verified = true;
+            }
+        }
     } else {
         let spend_proof: CoreSpendProof = ciborium::de::from_reader(inner.spend_proof.as_slice())
             .map_err(|e| VcError::InvalidInnerProof(format!("malformed spend_proof CBOR: {e}")))?;
@@ -598,8 +751,59 @@ pub fn verify_and_spend_vp(
         }
     }
 
-    // 6. Commit nullifier atomically in NullifierRegistry.
-    let receipt = registry.commit(inner.nullifier, inner.tx_digest, &inner.batch_id)?;
+    if let Some((expected_cb, base_action_digest, base_nullifier)) = channel_check {
+        match vp.channel_binding {
+            Some(cb) if cb == *expected_cb => {}
+            Some(_) => {
+                return Err(VcError::ChallengeMismatch(
+                    "channel_binding token mismatch (possible AiTM relay)".to_string(),
+                ))
+            }
+            None => {
+                return Err(VcError::ChallengeMismatch(
+                    "missing mandatory channel_binding token".to_string(),
+                ))
+            }
+        }
+        let expected_bound_tx = derive_channel_bound_tx_digest(
+            base_action_digest,
+            expected_aud,
+            expected_nonce,
+            expected_cb,
+        );
+        if vp.torn_note_authorization.tx_digest != expected_bound_tx {
+            return Err(VcError::InvalidInnerProof(
+                "inner tx_digest does not bind (aud, nonce, channel_binding)".to_string(),
+            ));
+        }
+        if !stark_context_verified {
+            let expected_bound_eta = derive_channel_bound_nullifier(
+                base_nullifier,
+                expected_aud,
+                expected_nonce,
+                expected_cb,
+            );
+            if vp.torn_note_authorization.nullifier != expected_bound_eta {
+                return Err(VcError::InvalidInnerProof(
+                    "inner nullifier does not bind (aud, nonce, channel_binding)".to_string(),
+                ));
+            }
+        }
+    }
+
+    // 6. Commit nullifier atomically in NullifierRegistry (windowed if epoch_check present).
+    let receipt = if let Some((note_epoch, win, gate)) = epoch_check {
+        registry.commit_in_window(
+            inner.nullifier,
+            inner.tx_digest,
+            &inner.batch_id,
+            note_epoch,
+            win,
+            gate,
+        )?
+    } else {
+        registry.commit(inner.nullifier, inner.tx_digest, &inner.batch_id)?
+    };
     let summary = VerifiedPresentationSummary {
         holder: vp.holder,
         root_issuer: del_vc.issuer,
@@ -614,4 +818,46 @@ pub fn verify_and_spend_vp(
         shard_id: receipt.shard_id,
     };
     Ok((receipt, summary))
+}
+
+/// Hardened OpenID4VP verifier enforcing mandatory AiTM channel binding (`expected_channel_binding`),
+/// cryptographic commitment of `(aud, nonce, channel_binding)` inside BOTH `tx_digest` AND `nullifier`,
+/// and pre-commit `[t_now - delta, t_now + delta]` epoch window + `EpochGate` validation.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_and_spend_vp_channel_bound(
+    vp_cose: &[u8],
+    expected_nonce: &str,
+    expected_aud: &str,
+    expected_channel_binding: &[u8; 32],
+    base_action_digest: &[u8; 32],
+    base_nullifier: &[u8; 32],
+    epoch_check: Option<EpochCheck<'_>>,
+    trusted_root_pk: &[u8; 32],
+    trusted_log_pk: &[u8; 32],
+    trusted_log_origin: &str,
+    witness_policy: &WitnessPolicy,
+    revocation_view: &RevocationView,
+    registry: &mut NullifierRegistry,
+    now_ms: u64,
+) -> Result<(SpendReceipt, VerifiedPresentationSummary), VcError> {
+    if expected_aud.is_empty() || expected_nonce.is_empty() {
+        return Err(VcError::ChallengeMismatch(
+            "expected_aud and expected_nonce must be non-empty".to_string(),
+        ));
+    }
+
+    verify_and_spend_vp_inner(
+        vp_cose,
+        expected_nonce,
+        expected_aud,
+        Some((expected_channel_binding, base_action_digest, base_nullifier)),
+        epoch_check,
+        trusted_root_pk,
+        trusted_log_pk,
+        trusted_log_origin,
+        witness_policy,
+        revocation_view,
+        registry,
+        now_ms,
+    )
 }

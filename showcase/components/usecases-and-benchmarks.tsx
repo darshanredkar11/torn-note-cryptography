@@ -70,11 +70,16 @@ const leanCatalog = [
   { module: "CurveFreeZKRelation", name: "curve_free_relation_rejects_tripwire", bug: false, summary: "v0.2.0: Any valid curve-free spend relation strictly forces isTripwire = false & canonical limbs < p.", axioms: "propext, Quot.sound" },
   { module: "TripwireRevocation", name: "tripwire_spend_revokes_batch", bug: false, summary: "v0.2.0: Spending any decoy commitment atomically transitions batch_id to REVOKED, blocking all future spends.", axioms: "propext, Classical.choice, Quot.sound" },
   { module: "VelocityPolicy", name: "velocity_bound_invariant", bug: false, summary: "v0.2.0: Sliding-window RFC 9943 policy bounds admitted notes in any window of length W below cap.", axioms: "propext, Classical.choice, Quot.sound" },
+  { module: "KleinBottle", name: "shadow_is_absorbing", bug: false, summary: "v0.3.5 Gate K5: Once sigma = Shadow (-1), no finite sequence of advance_shadow_session steps can produce Real (+1).", axioms: "propext, Classical.choice, Quot.sound" },
+  { module: "KleinBottle", name: "shadow_zero_registry_pollution", bug: false, summary: "v0.3.5 Gate K5: Every invalid/replayed/mutated input leaves next_state.registry unchanged and forces Orientation.Shadow.", axioms: "propext" },
+  { module: "KleinBottle", name: "real_single_spend_conservation", bug: false, summary: "v0.3.5 Gate K5: Valid Real (+1) spend burns eta so any repeat transition with the same eta flips to Shadow (-1).", axioms: "propext, Classical.choice, Quot.sound" },
+  { module: "KleinBottle", name: "neck_revocation_termination", bug: false, summary: "v0.3.5 Gate K5: Stepping a Shadow session D_neck times deterministically inserts claimed_c0 into revoked_c0s and appends trust_log.", axioms: "propext, Classical.choice, Quot.sound" },
 ];
 
 const cliCommands = [
-  { label: "Lean 4 Formal Build (9 Modules)", cmd: "cd lean && lake clean && lake build" },
+  { label: "Lean 4 Formal Build (10 Modules)", cmd: "cd lean && lake clean && lake build" },
   { label: "Rust 5-Crate PQC Workspace", cmd: "cd rust && cargo test --offline --workspace --all-targets" },
+  { label: "Klein Bottle Benchmark (v0.3.5)", cmd: "cd rust && SEED=0x544F524E_00000002 cargo run --offline --release --example klein_bench" },
   { label: "Offline Goldilocks STARK Verifier", cmd: "cd rust && cargo run --offline --release --bin generate_and_verify_proofs -- --v2-stark --verify-only" },
   { label: "Offline Evidence Bundle Verifier", cmd: "cd rust && cargo run --offline --release --bin generate_and_verify_proofs -- --verify-only" },
   { label: "All v0.1 + v0.2 Simulations", cmd: "./simulations/run_simulations.sh --scenario all" },
@@ -280,7 +285,7 @@ export function UseCasesAndBenchmarks() {
                   />
                 </div>
                 <select value={modFilter} onChange={(e) => setModFilter(e.target.value)}>
-                  <option value="ALL">All 9 Modules</option>
+                  <option value="ALL">All 10 Modules</option>
                   <option value="Merkle">Merkle.lean</option>
                   <option value="Authorization">Authorization.lean</option>
                   <option value="SpendStateMachine">SpendStateMachine.lean</option>
@@ -290,6 +295,7 @@ export function UseCasesAndBenchmarks() {
                   <option value="CurveFreeZKRelation">CurveFreeZKRelation.lean</option>
                   <option value="TripwireRevocation">TripwireRevocation.lean</option>
                   <option value="VelocityPolicy">VelocityPolicy.lean</option>
+                  <option value="KleinBottle">KleinBottle.lean</option>
                 </select>
                 <label className="sandbox-toggle" style={{ padding: "6px 10px" }}>
                   <input type="checkbox" checked={bugsOnly} onChange={(e) => setBugsOnly(e.target.checked)} />

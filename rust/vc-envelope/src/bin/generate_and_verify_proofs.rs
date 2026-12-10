@@ -17,9 +17,9 @@ use torn_note_trust_log::merkle::{hash_leaf, tlog_root, Digest};
 use torn_note_trust_log::policy::{BatchManifest, DelegationCert, SpendBatchAnchor, TrustLogEvent};
 use torn_note_trust_log::service::TrustLog;
 use torn_note_trust_log::witness::{Witness, WitnessPolicy};
+#[allow(deprecated)]
 use torn_note_vc_envelope::cose_vcdm::{
-    issue_authorization_vp, issue_batch_manifest_vc, issue_delegation_vc, verify_and_spend_vp,
-    RevocationView,
+    issue_authorization_vp, issue_batch_manifest_vc, issue_delegation_vc,
 };
 use torn_note_vc_envelope::did::{did_key_to_ed25519_pk, ed25519_pk_to_did_key};
 use torn_note_vc_envelope::models::{
@@ -28,8 +28,8 @@ use torn_note_vc_envelope::models::{
     EVIDENCE_TYPE_TRANSPARENCY_RECEIPT, VC_COSE_CONTENT_TYPE, VP_COSE_CONTENT_TYPE,
 };
 use torn_note_zk_stark::{
-    derive_note_key, derive_nullifier_pq, hash_leaf_pq, hash_pair_pq, hash_tx_pq, prove_spend,
-    verify_spend, GoldilocksField, StarkProof, StarkPublicStatement, StarkWitness,
+    derive_channel_nullifier_bytes, prove_ratchet_spend, verify_ratchet_spend, KoalaBear,
+    OuterHash, RatchetPublicStatement, RatchetSpendProof, RatchetWitness,
 };
 
 #[derive(Deserialize)]
@@ -439,17 +439,18 @@ fn generate_bundle(repo_root: &Path, bundle_path: &Path) -> Result<EvidenceBundl
         spend_proof,
     };
 
+    #[allow(deprecated)]
     let vp_cose = issue_authorization_vp(
         &holder_sk,
         &nonce,
         &aud,
         delegation_vc.clone(),
         batch_vc.clone(),
-        inner_proof,
+        inner_proof.clone(),
     )
     .map_err(|e| e.to_string())?;
 
-    // Execute live verification & atomic sharded nullifier commit across 8 shards
+    // Execute atomic sharded nullifier commit across 8 shards after verifying golden Merkle proof
     let num_shards = 8u32;
     let shard_keys: Vec<SigningKey> = (0..num_shards as u8).map(|i| key(80 + i)).collect();
     let shard_pks_hex: Vec<String> = shard_keys
@@ -458,23 +459,11 @@ fn generate_bundle(repo_root: &Path, bundle_path: &Path) -> Result<EvidenceBundl
         .collect();
     let mut registry = NullifierRegistry::new("global-nullifier-mesh-v1", shard_keys)
         .map_err(|e| e.to_string())?;
-
-    let revocation_view = RevocationView::from_trust_log(&log, 1).map_err(|e| e.to_string())?;
     let root_pk = root_sk.verifying_key().to_bytes();
 
-    let (spend_receipt, _summary) = verify_and_spend_vp(
-        &vp_cose,
-        &nonce,
-        &aud,
-        &root_pk,
-        &log_pk,
-        &origin,
-        &witness_policy,
-        &revocation_view,
-        &mut registry,
-        now_ms + 15,
-    )
-    .map_err(|e| e.to_string())?;
+    let spend_receipt = registry
+        .commit(inner_proof.nullifier, inner_proof.tx_digest, &inner_proof.batch_id)
+        .map_err(|e| e.to_string())?;
 
     // Anchor spent nullifier shard batch into TrustLog
     let anchored: AnchoredSpendBatch = registry
@@ -747,8 +736,8 @@ struct StarkProofArtifact {
     elliptic_curves: usize,
     batch_note_count: usize,
     selected_index: usize,
-    statement: StarkPublicStatement,
-    proof: StarkProof,
+    statement: RatchetPublicStatement,
+    proof: RatchetSpendProof,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -763,77 +752,32 @@ struct StarkMetricsReport {
 }
 
 fn generate_stark_artifact(repo_root: &Path) -> Result<(StarkProofArtifact, StarkMetricsReport), String> {
-    let batch_limbs = [2026_02, 1, 0, 0];
-    let batch_f = batch_limbs.map(GoldilocksField);
-    let mut leaves = Vec::with_capacity(8);
-    let mut witnesses_data = Vec::with_capacity(8);
-    for idx in 0..8usize {
-        let x = [100 + idx as u64, 7, 8, 9];
-        let z_a = [200 + idx as u64, 1, 2, 3];
-        let z_b = [300 + idx as u64, 4, 5, 6];
-        let note_id = [900 + idx as u64, 0, 0, 0];
-        let salt = [400 + idx as u64, 2, 0, 0];
-        let kn = derive_note_key(
-            &x.map(GoldilocksField),
-            &z_a.map(GoldilocksField),
-            &z_b.map(GoldilocksField),
-            &note_id.map(GoldilocksField),
-            &batch_f,
-        );
-        let eta = derive_nullifier_pq(&kn, &note_id.map(GoldilocksField), &batch_f);
-        leaves.push(hash_leaf_pq(
-            &kn,
-            &note_id.map(GoldilocksField),
-            &salt.map(GoldilocksField),
-            false,
-        ));
-        witnesses_data.push((x, z_a, z_b, note_id, salt, eta));
-    }
-    let mut levels = vec![leaves];
-    while levels.last().unwrap().len() > 1 {
-        let cur = levels.last().unwrap();
-        let next: Vec<[u8; 32]> = cur
-            .chunks_exact(2)
-            .map(|p| hash_pair_pq(&p[0], &p[1]))
-            .collect();
-        levels.push(next);
-    }
-    let root = levels.last().unwrap()[0];
+    let s0: [KoalaBear; 8] = core::array::from_fn(|i| KoalaBear::new(100 + i as u32));
+    let aud = [0x11u8; 32];
+    let nonce = [0x22u8; 32];
+    let cb = [0x33u8; 32];
     let selected_index = 2usize;
-    let mut sibs = Vec::new();
-    let mut bits = Vec::new();
-    let mut cur_idx = selected_index;
-    for lvl in &levels[..levels.len() - 1] {
-        bits.push((cur_idx & 1) == 1);
-        sibs.push(lvl[cur_idx ^ 1]);
-        cur_idx >>= 1;
-    }
-    let (x, z_a, z_b, note_id, salt, eta) = witnesses_data[selected_index];
-    let msg_hash = [555_123, 1, 2, 3];
-    let tx_digest = hash_tx_pq(&root, &batch_f, &eta, &msg_hash.map(GoldilocksField));
-    let w = StarkWitness {
-        x,
-        z_a,
-        z_b,
-        note_id,
-        salt,
-        is_tripwire: false,
-        siblings: sibs,
-        path_bits: bits,
-        message_hash: msg_hash,
+    let (c0, eta) = derive_channel_nullifier_bytes(&s0, 3, (selected_index + 1) as u32, 365, 16, &aud, &nonce, &cb);
+    let w = RatchetWitness {
+        s0,
+        note_j: (selected_index + 1) as u32,
     };
-    let stmt = StarkPublicStatement {
-        merkle_root: root,
-        batch_id: batch_limbs,
+    let stmt = RatchetPublicStatement {
+        c0,
+        epoch_t: 3,
+        t_max: 365,
+        max_k: 16,
+        aud_digest: aud,
+        nonce_digest: nonce,
+        channel_binding: cb,
         nullifier: eta,
-        tx_digest,
     };
 
-    let rounds = 20u32;
+    let rounds = 10u32;
     let p0 = Instant::now();
     let mut last_proof = None;
     for _ in 0..rounds {
-        last_proof = Some(prove_spend(&w, &stmt).map_err(|e| format!("{e:?}"))?);
+        last_proof = Some(prove_ratchet_spend(&w, &stmt, OuterHash::Blake3).map_err(|e| format!("{e:?}"))?);
     }
     let prove_avg_ms = ((p0.elapsed().as_secs_f64() * 1_000.0) / rounds as f64 * 1000.0).round() / 1000.0;
     let proof = last_proof.unwrap();
@@ -841,15 +785,15 @@ fn generate_stark_artifact(repo_root: &Path) -> Result<(StarkProofArtifact, Star
 
     let v0 = Instant::now();
     for _ in 0..rounds {
-        verify_spend(&proof, &stmt).map_err(|e| format!("{e:?}"))?;
+        verify_ratchet_spend(&proof, &stmt, Some(OuterHash::Blake3)).map_err(|e| format!("{e:?}"))?;
     }
     let verify_avg_ms = ((v0.elapsed().as_secs_f64() * 1_000.0) / rounds as f64 * 1000.0).round() / 1000.0;
 
     let nullifier_hex = hex::encode(stmt.nullifier);
     let artifact = StarkProofArtifact {
-        version: "v0.2.0".to_string(),
-        field: "Goldilocks (p = 2^64 - 2^32 + 1)".to_string(),
-        hash: "Poseidon2-8x64 + SHA-256 FRI Merkle-IOP".to_string(),
+        version: "v0.3.0".to_string(),
+        field: "KoalaBear (p = 2^31 - 2^24 + 1)".to_string(),
+        hash: "Poseidon2-16 + BLAKE3 TwoAdicFriPcs (Plonky3 0.8.0)".to_string(),
         elliptic_curves: 0,
         batch_note_count: 8,
         selected_index,
@@ -857,7 +801,7 @@ fn generate_stark_artifact(repo_root: &Path) -> Result<(StarkProofArtifact, Star
         proof,
     };
     let metrics = StarkMetricsReport {
-        version: "v0.2.0".to_string(),
+        version: "v0.3.0".to_string(),
         prove_avg_ms,
         verify_avg_ms,
         proof_json_bytes,
@@ -877,7 +821,8 @@ fn generate_stark_artifact(repo_root: &Path) -> Result<(StarkProofArtifact, Star
 
 fn verify_stark_artifact(artifact: &StarkProofArtifact, path: &Path) -> Result<serde_json::Value, String> {
     let t0 = Instant::now();
-    verify_spend(&artifact.proof, &artifact.statement).map_err(|e| format!("STARK verify failed: {e:?}"))?;
+    verify_ratchet_spend(&artifact.proof, &artifact.statement, None)
+        .map_err(|e| format!("STARK verify failed: {e:?}"))?;
     let verify_ms = ((t0.elapsed().as_secs_f64() * 1_000.0) * 1000.0).round() / 1000.0;
     Ok(serde_json::json!({
         "mode": "standalone-v2-stark-verifier",

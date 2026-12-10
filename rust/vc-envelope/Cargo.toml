@@ -6,6 +6,7 @@ license = "Apache-2.0"
 description = "W3C VCDM 2.0 COSE envelopes (vc+cose / vp+cose) and OpenID4VP verifier pipeline for Torn Note"
 
 [dependencies]
+blake3 = "1.8"
 ciborium = "0.2"
 coset = "0.3"
 ed25519-dalek = { version = "2", features = ["pkcs8"] }
@@ -18,3 +19,6 @@ torn-note-nullifier-registry = { path = "../nullifier-registry" }
 torn-note-oblivious-relay = { path = "../oblivious-relay" }
 torn-note-trust-log = { path = "../trust-log" }
 torn-note-zk-stark = { path = "../zk-stark" }
+
+[dev-dependencies]
+sha3 = "0.10"

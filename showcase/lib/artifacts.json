@@ -1,6 +1,6 @@
 {
-  "version": "0.2.0",
-  "generatedAt": "2026-12-09T08:25:23.209Z",
+  "version": "0.3.5",
+  "generatedAt": "2026-12-09T20:30:58.598Z",
   "goldenVector": {
     "version": "v1",
     "emptyLeafHex": "ad970fbf62b5f32d94e58762ab952964fd83daa06fa6d5de7697aaabeb2405fb",
@@ -29,7 +29,7 @@
   },
   "lean": {
     "version": "v4.36.0",
-    "lakeJobs": 22,
+    "lakeJobs": 24,
     "sorryCount": 0,
     "modules": [
       "Merkle.lean",
@@ -40,7 +40,8 @@
       "TrustLog.lean",
       "CurveFreeZKRelation.lean",
       "TripwireRevocation.lean",
-      "VelocityPolicy.lean"
+      "VelocityPolicy.lean",
+      "KleinBottle.lean"
     ],
     "axiomAudits": [
       {
@@ -408,5 +409,80 @@
       "overheadUs": 37.62,
       "overheadPct": 1.43
     }
+  },
+  "kleinBottle": {
+    "version": "0.3.5",
+    "seed": "0x544F524E_00000002",
+    "tokenWireBytes": 203,
+    "challengeWireBytes": 416,
+    "swarmRequestsExecuted": 110000,
+    "swarmThroughputReqSec": 50727.104,
+    "registryNullifierDelta": 0,
+    "serverStructBytes": 296,
+    "realP50Ms": 5.51,
+    "realP95Ms": 5.715,
+    "realP99Ms": 6.478,
+    "shadowP50Ms": 5.496,
+    "shadowP95Ms": 5.705,
+    "shadowP99Ms": 5.718,
+    "neckDepth": 4,
+    "botCumulativeDepth10Bytes": 87008,
+    "depthCurve": [
+      {
+        "depth": 0,
+        "stepBytes": 416,
+        "cumulativeBytes": 416
+      },
+      {
+        "depth": 1,
+        "stepBytes": 1184,
+        "cumulativeBytes": 1600
+      },
+      {
+        "depth": 2,
+        "stepBytes": 2208,
+        "cumulativeBytes": 3808
+      },
+      {
+        "depth": 3,
+        "stepBytes": 3744,
+        "cumulativeBytes": 7552
+      },
+      {
+        "depth": 4,
+        "stepBytes": 6304,
+        "cumulativeBytes": 13856
+      },
+      {
+        "depth": 5,
+        "stepBytes": 10912,
+        "cumulativeBytes": 24768
+      },
+      {
+        "depth": 6,
+        "stepBytes": 11424,
+        "cumulativeBytes": 36192
+      },
+      {
+        "depth": 7,
+        "stepBytes": 11936,
+        "cumulativeBytes": 48128
+      },
+      {
+        "depth": 8,
+        "stepBytes": 12448,
+        "cumulativeBytes": 60576
+      },
+      {
+        "depth": 9,
+        "stepBytes": 12960,
+        "cumulativeBytes": 73536
+      },
+      {
+        "depth": 10,
+        "stepBytes": 13472,
+        "cumulativeBytes": 87008
+      }
+    ]
   }
 }

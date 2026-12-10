@@ -15,7 +15,8 @@ flowchart TB
 
 | Document | Description |
 | :--- | :--- |
-| [`ARCHITECTURE_AND_PHILOSOPHY.md`](core/ARCHITECTURE_AND_PHILOSOPHY.md) | Diagram-first overview of Zero-Utility Compromise ("Let the Attacker Attack"), 3-of-3 split custody, witnessed RFC 9942/9943 Chain of Trust, and 9 Lean 4 verification modules |
+| [`KLEIN_BOTTLE_STATE_MACHINE.md`](KLEIN_BOTTLE_STATE_MACHINE.md) | `v0.3.5` Klein Bottle non-orientable active defense ($\sigma \in \{+1, -1\}$), constant-time twist padder, $O(1)$ server / $O(N)$ bot asymmetry, Gates K1–K4 benchmarks & Gate K5 Lean 4 proofs |
+| [`ARCHITECTURE_AND_PHILOSOPHY.md`](core/ARCHITECTURE_AND_PHILOSOPHY.md) | Diagram-first overview of Zero-Utility Compromise ("Let the Attacker Attack"), 3-of-3 split custody, witnessed RFC 9942/9943 Chain of Trust, and 10 Lean 4 verification modules |
 | [`MATHEMATICAL_OPERABILITY_REFERENCE.md`](core/MATHEMATICAL_OPERABILITY_REFERENCE.md) | Bottom-up formal specification (`encodeTuple` through `OpenID4VP` + `v0.2.0` Goldilocks STARK, tripwires, velocity breakers, `BlindRelay`, and `ShardWal`) with Master Cross-Reference Matrix |
 | [`BUSINESS_USE_CASES_AND_DEPLOYMENT.md`](core/BUSINESS_USE_CASES_AND_DEPLOYMENT.md) | Real-world enterprise problem domains, blast-radius comparisons, multi-org cloud topologies, compliance mapping, and phased rollout |
 

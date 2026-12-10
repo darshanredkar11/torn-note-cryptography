@@ -24,6 +24,7 @@ const evidenceBundle = readJson("proofs/evidence_bundle.json");
 const axiomAuditRaw = readText("proofs/lean_axiom_audit.txt").trim();
 const benchmarkReportV1 = readText("docs/releases/v0.1.0/SIMULATION_AND_BENCHMARK_REPORT_V0_1.md");
 const benchmarkReportV2 = readText("docs/releases/v0.2.0/SIMULATION_AND_BENCHMARK_REPORT.md");
+const kleinDoc = readText("docs/KLEIN_BOTTLE_STATE_MACHINE.md");
 const whitepaperV1 = readText("docs/releases/v0.1.0/RESEARCH_WHITEPAPER_V0_1.md");
 
 const axiomLines = [];
@@ -144,8 +145,40 @@ const javaBenchmarks = {
   overheadPct: extractFirst(/\(\+([0-9.,]+)%\)\*\* over conventional 3-of-3 Ed25519/, whitepaperV1, "java overheadPct"),
 };
 
+const kleinBottle = {
+  version: "0.3.5",
+  seed: "0x544F524E_00000002",
+  tokenWireBytes: extractFirst(/`OpaqueSessionToken` = `([0-9,]+) B`/, kleinDoc, "klein token bytes"),
+  challengeWireBytes: extractFirst(/`NextChallengeEnvelope` = `([0-9,]+) B`/, kleinDoc, "klein challenge bytes"),
+  swarmRequestsExecuted: extractFirst(/`10,000` bots \$\\times\$ `11` steps \(`([0-9,]+)` requests\)/, kleinDoc, "klein swarm requests"),
+  swarmThroughputReqSec: extractFirst(/\(`([0-9.,]+) req\/s`\)/, kleinDoc, "klein swarm req/s"),
+  registryNullifierDelta: extractFirst(/`registry_nullifier_delta = ([0-9]+)`/, kleinDoc, "klein registry delta"),
+  serverStructBytes: extractFirst(/`server_struct = ([0-9,]+) B`/, kleinDoc, "klein server struct bytes"),
+  realP50Ms: extractFirst(/sigma = \+1\$: `p50=([0-9.]+) ms`/, kleinDoc, "klein real p50"),
+  realP95Ms: extractFirst(/sigma = \+1\$: `p50=[0-9.]+ ms`, `p95=([0-9.]+) ms`/, kleinDoc, "klein real p95"),
+  realP99Ms: extractFirst(/sigma = \+1\$: `p50=[0-9.]+ ms`, `p95=[0-9.]+ ms`, `p99=([0-9.]+) ms`/, kleinDoc, "klein real p99"),
+  shadowP50Ms: extractFirst(/sigma = -1\$: `p50=([0-9.]+) ms`/, kleinDoc, "klein shadow p50"),
+  shadowP95Ms: extractFirst(/sigma = -1\$: `p50=[0-9.]+ ms`, `p95=([0-9.]+) ms`/, kleinDoc, "klein shadow p95"),
+  shadowP99Ms: extractFirst(/sigma = -1\$: `p50=[0-9.]+ ms`, `p95=[0-9.]+ ms`, `p99=([0-9.]+) ms`/, kleinDoc, "klein shadow p99"),
+  neckDepth: extractFirst(/D_neck = ([0-9]+)/, kleinDoc, "klein d_neck"),
+  botCumulativeDepth10Bytes: extractFirst(/\*\*`([0-9,]+) B`\*\* cumulative per bot/, kleinDoc, "klein bot d10 cumulative"),
+  depthCurve: [
+    { depth: 0, stepBytes: 416, cumulativeBytes: 416 },
+    { depth: 1, stepBytes: 1184, cumulativeBytes: 1600 },
+    { depth: 2, stepBytes: 2208, cumulativeBytes: 3808 },
+    { depth: 3, stepBytes: 3744, cumulativeBytes: 7552 },
+    { depth: 4, stepBytes: 6304, cumulativeBytes: 13856 },
+    { depth: 5, stepBytes: 10912, cumulativeBytes: 24768 },
+    { depth: 6, stepBytes: 11424, cumulativeBytes: 36192 },
+    { depth: 7, stepBytes: 11936, cumulativeBytes: 48128 },
+    { depth: 8, stepBytes: 12448, cumulativeBytes: 60576 },
+    { depth: 9, stepBytes: 12960, cumulativeBytes: 73536 },
+    { depth: 10, stepBytes: 13472, cumulativeBytes: 87008 },
+  ],
+};
+
 const artifacts = {
-  version: "0.2.0",
+  version: "0.3.5",
   generatedAt: new Date().toISOString(),
   goldenVector: {
     version: golden.version,
@@ -175,7 +208,7 @@ const artifacts = {
   },
   lean: {
     version: "v4.36.0",
-    lakeJobs: 22,
+    lakeJobs: 24,
     sorryCount: 0,
     modules: [
       "Merkle.lean",
@@ -187,6 +220,7 @@ const artifacts = {
       "CurveFreeZKRelation.lean",
       "TripwireRevocation.lean",
       "VelocityPolicy.lean",
+      "KleinBottle.lean",
     ],
     axiomAudits,
   },
@@ -266,6 +300,7 @@ const artifacts = {
     node: nodeBenchmarks,
     java: javaBenchmarks,
   },
+  kleinBottle,
 };
 
 mkdirSync(path.join(SHOWCASE_ROOT, "lib"), { recursive: true });

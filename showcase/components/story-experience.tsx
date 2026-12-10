@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 
 import { ProtocolDiagram } from "@/components/protocol-diagram";
+import { KleinBottleSection } from "@/components/klein-bottle-section";
 import { InteractiveSandboxes } from "@/components/interactive-sandboxes";
 import { UseCasesAndBenchmarks } from "@/components/usecases-and-benchmarks";
 import artifacts from "@/lib/artifacts.json";
@@ -170,7 +171,11 @@ const proofArtifacts = [
 'TornNoteFormal.CurveFreeZKRelation.nullifier_binds_secrets_pq' -> NO AXIOMS
 'TornNoteFormal.CurveFreeZKRelation.curve_free_relation_rejects_tripwire' -> [propext, Quot.sound]
 'TornNoteFormal.TripwireRevocation.tripwire_spend_revokes_batch' -> [propext, Classical.choice, Quot.sound]
-'TornNoteFormal.VelocityPolicy.velocity_bound_invariant' -> [propext, Classical.choice, Quot.sound]`,
+'TornNoteFormal.VelocityPolicy.velocity_bound_invariant' -> [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.KleinBottle.shadow_is_absorbing'           -> [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.KleinBottle.shadow_zero_registry_pollution' -> [propext]
+'TornNoteFormal.KleinBottle.real_single_spend_conservation' -> [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.KleinBottle.neck_revocation_termination'   -> [propext, Classical.choice, Quot.sound]`,
   },
   {
     id: "groth16",
@@ -254,7 +259,7 @@ export function StoryExperience() {
     <main className="story-site">
       <header className="story-header">
         <a href="#" className="story-brand"><span className="story-brand-mark"><NoteGlyph small /></span><span>TORN <i>NOTE</i></span><span className="v010-badge">v{artifacts.version}</span></a>
-        <nav><a href="#protocol">Architecture</a><a href="#sandboxes">Sandboxes</a><a href="#use-cases">Use Cases</a><a href="#benchmarks">Benchmarks</a><a href="#simulations">Proofs</a><a href="identity-wallet/">Identity Wallet</a></nav>
+        <nav><a href="#protocol">Architecture</a><a href="#klein-bottle">Klein Defense</a><a href="#sandboxes">Sandboxes</a><a href="#use-cases">Use Cases</a><a href="#benchmarks">Benchmarks</a><a href="#simulations">Proofs</a><a href="identity-wallet/">Identity Wallet</a></nav>
         <a className="story-github" href="https://github.com/darshanredkar11/torn-note-cryptography/releases/tag/v0.2.0" target="_blank" rel="noreferrer">Release v0.2.0 <ArrowUpRight size={14}/></a>
       </header>
 
@@ -522,12 +527,14 @@ export function StoryExperience() {
         </div>
       </section>
 
+      <KleinBottleSection />
+
       <section className="story-research" id="research">
         <div className="story-container research-grid">
           <div>
-            <div className="story-eyebrow">v0.2.0 FORMAL VERIFICATION &amp; DOCS</div>
+            <div className="story-eyebrow">v0.3.5 FORMAL VERIFICATION &amp; DOCS</div>
             <h2>Machine-checked math. Zero elliptic curves in PQC mode.</h2>
-            <p>All nine Lean 4 formal modules compile with zero <code>sorry</code> placeholders—adding Goldilocks curve-free key derivation, tripwire batch kill switches, and sliding-window velocity caps alongside core <code>v1_golden.json</code> parity.</p>
+            <p>All ten Lean 4 formal modules compile with zero <code>sorry</code> placeholders and zero custom axioms—adding Klein Bottle non-orientable state transitions, Goldilocks curve-free key derivation, tripwire batch kill switches, and sliding-window velocity caps alongside core <code>v1_golden.json</code> parity.</p>
             <div className="lean-meta-strip">
               <span>Merkle.lean</span>
               <span>Authorization.lean</span>
@@ -538,6 +545,7 @@ export function StoryExperience() {
               <span>CurveFreeZKRelation.lean</span>
               <span>TripwireRevocation.lean</span>
               <span>VelocityPolicy.lean</span>
+              <span>KleinBottle.lean</span>
             </div>
             <div className="doc-pills">
               <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/core/ARCHITECTURE_AND_PHILOSOPHY.md" target="_blank" rel="noreferrer">Core Architecture <ArrowUpRight size={13}/></a>
@@ -550,7 +558,7 @@ export function StoryExperience() {
             </div>
           </div>
           <div className="research-facts">
-            <div><span>01</span><strong>Lean 4 Proof Suite (9 Modules, Zero <code>sorry</code>)</strong><small>Covers Merkle soundness, strict subset &amp; fabrication impossibility, single-spend shards, GF(256) Shamir secrecy, <code>2k &gt; n + f</code> quorums, curve-free Goldilocks PQ key derivation, tripwire batch kill switches, and velocity limits.</small></div>
+            <div><span>01</span><strong>Lean 4 Proof Suite (10 Modules, Zero <code>sorry</code>)</strong><small>Covers Merkle soundness, strict subset &amp; fabrication impossibility, single-spend shards, GF(256) Shamir secrecy, <code>2k &gt; n + f</code> quorums, curve-free Goldilocks PQ key derivation, tripwire batch kill switches, velocity limits, and Klein Bottle σ ∈ &#123;+1,-1&#125; non-orientable state absorption.</small></div>
             <div><span>02</span><strong>Curve-Free Goldilocks STARK &amp; HybridPq</strong><small>Eliminates BN254/BabyJubjub via 64-bit Goldilocks Poseidon2 FRI-STARKs (<code>1.783 ms</code> prove / <code>0.522 ms</code> verify) and dual Ed25519 + SLH-DSA-SHA2-FORS signatures.</small></div>
             <div><span>03</span><strong>Rust 5-Crate Chain-of-Trust &amp; Nullification Workspace</strong><small><code>trust-log</code>, <code>nullifier-registry</code> (SHA-256 <code>ShardWal</code> + tripwires), <code>zk-stark</code>, <code>oblivious-relay</code> (<code>BlindRelay</code>), and <code>vc-envelope</code> (W3C VCDM 2.0 / OpenID4VP).</small></div>
             <div><span>04</span><strong>Java, Node.js &amp; Frozen v0.1.0 Differential Baseline</strong><small>Java Spring Boot + <code>YubicoWebAuthnAssertionEngine</code> + MongoDB identity wallet, Node.js WebCrypto/Shamir lab, plus frozen <code>v0.1.0</code> Circom reference under <code>docs/releases/v0.1.0/</code>.</small></div>
@@ -563,7 +571,7 @@ export function StoryExperience() {
           <div className="story-eyebrow">HONEST ABOUT v0.2.0</div>
           <h2>Verified protocol &amp; reference stack, <span>not a turnkey SaaS product.</span></h2>
           <div className="status-columns">
-            <div><div className="status-column-label done"><Check size={15}/> VERIFIED &amp; IMPLEMENTED IN v0.2.0</div><ul><li>9 zero-<code>sorry</code> Lean 4 formal modules verified across 22 Lake jobs</li><li>Curve-free Goldilocks Poseidon2 FRI-STARK (<code>torn-note-zk-stark</code>) &amp; <code>SignatureSuite::HybridPq</code></li><li>Active-breach tripwire decoys, velocity breakers, oblivious <code>BlindRelay</code>, and persistent <code>ShardWal</code></li><li>Cross-runtime <code>v1_golden.json</code> parity + Java WebAuthn wallet, Node.js lab, and Next.js showcase</li></ul></div>
+            <div><div className="status-column-label done"><Check size={15}/> VERIFIED &amp; IMPLEMENTED IN v0.3.5</div><ul><li>10 zero-<code>sorry</code> Lean 4 formal modules verified across 24 Lake jobs (including Gate K5 <code>KleinBottle.lean</code>)</li><li>Curve-free <code>Plonky3 0.8.0</code> Ratchet + <code>O(1)</code> Folded IVC (<code>torn-note-zk-stark</code>) &amp; <code>SignatureSuite::HybridPq</code></li><li>Klein Bottle <code>v0.3.5</code> non-orientable state machine, active-breach tripwire decoys, velocity breakers, oblivious <code>BlindRelay</code>, and persistent <code>ShardWal</code></li><li>Cross-runtime <code>v1_golden.json</code> parity + Java WebAuthn wallet, Node.js lab, and Next.js showcase</li></ul></div>
             <div><div className="status-column-label planned">NEXT ENGINEERING WORK</div><ul><li>Multi-organization WAN witness &amp; sharded nullifier Raft cluster operations</li><li>NIST ML-DSA-65 hardware HSM/KMS integration alongside SLH-DSA-SHA2-FORS</li><li>External third-party cryptographic audit of Rust PQC crates and Lean axioms</li><li>Hyperswitch multi-region payout latency &amp; chaos benchmark lab</li></ul></div>
           </div>
           <p className="status-disclaimer">The animated scenes and attack lab on this page are educational browser simulations; the Identity Wallet page executes local browser Web Crypto (AES-256-GCM &amp; GF(256) Shamir) on synthetic data only. For runnable tests and full specifications, inspect the verified Lean 4, Rust, Java, Node.js, and historical Circom suites in the v0.2.0 repository.</p>

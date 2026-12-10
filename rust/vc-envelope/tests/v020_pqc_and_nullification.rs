@@ -18,16 +18,18 @@ use torn_note_trust_log::pqc::HybridKeypair;
 use torn_note_trust_log::service::{ServiceError, TrustLog};
 use torn_note_trust_log::witness::{verify_witness_quorum, Witness, WitnessError, WitnessPolicy};
 use torn_note_vc_envelope::cose_vcdm::{
-    issue_authorization_vp, issue_batch_manifest_vc, issue_delegation_vc, verify_and_spend_vp,
-    RevocationView, SpendProofV2,
+    issue_batch_manifest_vc, issue_channel_bound_vp, issue_delegation_vc,
+    verify_and_spend_vp_channel_bound, RevocationView, SpendProofV2,
 };
 use torn_note_vc_envelope::models::{
+    aud_context_digest, derive_channel_bound_tx_digest, nonce_context_digest,
     BatchManifestSubjectClaims, DelegationSubjectClaims, InnerTornNoteProof,
     TransparencyLogEvidence, EVIDENCE_TYPE_TRANSPARENCY_RECEIPT,
 };
 use torn_note_zk_stark::{
-    derive_note_key, derive_nullifier_pq, hash_leaf_pq, hash_pair_pq, hash_tx_pq, prove_spend,
-    GoldilocksField, StarkPublicStatement, StarkWitness,
+    derive_channel_nullifier_bytes, derive_note_key, derive_nullifier_pq, hash_leaf_pq,
+    hash_pair_pq, prove_ratchet_spend, GoldilocksField, KoalaBear, OuterHash,
+    RatchetPublicStatement, RatchetWitness,
 };
 
 fn build_pq_tree(leaves: &[[u8; 32]]) -> (Vec<Vec<[u8; 32]>>, [u8; 32]) {
@@ -42,17 +44,6 @@ fn build_pq_tree(leaves: &[[u8; 32]]) -> (Vec<Vec<[u8; 32]>>, [u8; 32]) {
     }
     let root = levels.last().unwrap()[0];
     (levels, root)
-}
-
-fn path_for(levels: &[Vec<[u8; 32]>], mut idx: usize) -> (Vec<[u8; 32]>, Vec<bool>) {
-    let mut sibs = Vec::new();
-    let mut bits = Vec::new();
-    for lvl in &levels[..levels.len() - 1] {
-        bits.push((idx & 1) == 1);
-        sibs.push(lvl[idx ^ 1]);
-        idx >>= 1;
-    }
-    (sibs, bits)
 }
 
 fn unique_temp_dir(label: &str) -> PathBuf {
@@ -154,13 +145,26 @@ fn hybrid_pq_witnessed_chain_and_curve_free_stark_e2e() {
         .append_with_witnesses(TrustLogEvent::Delegate(cert.clone()), &mut wrefs, now_ms)
         .unwrap();
 
+    // Generate v0.3 Plonky3 enrolled root C_0 for `batch_manifest.merkle_root` + derive PQ channel-bound eta
+    let s0: [KoalaBear; 8] = core::array::from_fn(|i| KoalaBear::new(7700 + i as u32));
+    let cb = [0x99u8; 32];
+    let aud = "aud-pq";
+    let nonce = "nonce-pq-01";
+    let aud_dig = aud_context_digest(aud);
+    let nonce_dig = nonce_context_digest(nonce);
+    let epoch_t = 3u32;
+    let t_max = 365u32;
+    let max_k = 8u32;
+    let (c0_root, bound_eta) =
+        derive_channel_nullifier_bytes(&s0, epoch_t, 2, t_max, max_k, &aud_dig, &nonce_dig, &cb);
+
     let batch = BatchManifest::sign_v2_hybrid(
         &delegate_kp,
         "delegate-pq-treasury",
         batch_id_str,
         0,
         8,
-        pq_root,
+        c0_root,
         10,
         tripwire_commits.clone(),
     );
@@ -214,7 +218,7 @@ fn hybrid_pq_witnessed_chain_and_curve_free_stark_e2e() {
         BatchManifestSubjectClaims {
             batch_id: batch.batch_id.clone(),
             batch_seq: 0,
-            merkle_root: pq_root,
+            merkle_root: c0_root,
             note_count: 8,
             delegation_cert_id: "cert-pq-01".into(),
             delegate_id: "delegate-pq-treasury".into(),
@@ -228,51 +232,51 @@ fn hybrid_pq_witnessed_chain_and_curve_free_stark_e2e() {
     )
     .unwrap();
 
-    let (x, z_a, z_b, note_id, salt, eta) = note_data[2];
-    let (siblings, path_bits) = path_for(&levels, 2);
-    let msg_hash = [555_123, 1, 2, 3];
-    let tx_digest = hash_tx_pq(&pq_root, &batch_f, &eta, &msg_hash.map(GoldilocksField));
-    let stark_witness = StarkWitness {
-        x,
-        z_a,
-        z_b,
-        note_id,
-        salt,
-        is_tripwire: false,
-        siblings,
-        path_bits,
-        message_hash: msg_hash,
+    let _ = (levels, pq_root);
+    let base_action = [0x55u8; 32];
+    let bound_tx = derive_channel_bound_tx_digest(&base_action, aud, nonce, &cb);
+    let ratchet_stmt = RatchetPublicStatement {
+        c0: c0_root,
+        epoch_t,
+        t_max,
+        max_k,
+        aud_digest: aud_dig,
+        nonce_digest: nonce_dig,
+        channel_binding: cb,
+        nullifier: bound_eta,
     };
-    let stark_stmt = StarkPublicStatement {
-        merkle_root: pq_root,
-        batch_id: batch_limbs,
-        nullifier: eta,
-        tx_digest,
-    };
-    let stark_proof = prove_spend(&stark_witness, &stark_stmt).unwrap();
+    let stark_proof = prove_ratchet_spend(
+        &RatchetWitness { s0, note_j: 2 },
+        &ratchet_stmt,
+        OuterHash::Blake3,
+    )
+    .unwrap();
 
     let mut spend_proof_cbor = Vec::new();
     ciborium::ser::into_writer(
-        &SpendProofV2::CurveFreeStark {
+        &SpendProofV2::Plonky3Ratchet {
             proof: stark_proof,
-            batch_id_limbs: batch_limbs,
+            epoch_t,
+            t_max,
+            max_k,
         },
         &mut spend_proof_cbor,
     )
     .unwrap();
 
-    let vp = issue_authorization_vp(
+    let vp = issue_channel_bound_vp(
         &holder_sk,
-        "nonce-pq-01",
-        "aud-pq",
+        nonce,
+        aud,
+        cb,
         del_vc,
         batch_vc,
         InnerTornNoteProof {
-            tx_digest,
+            tx_digest: bound_tx,
             batch_id: batch_id_str.into(),
             note_index: 2,
             merkle_proof: vec![],
-            nullifier: eta,
+            nullifier: bound_eta,
             spend_proof: spend_proof_cbor,
         },
     )
@@ -283,10 +287,14 @@ fn hybrid_pq_witnessed_chain_and_curve_free_stark_e2e() {
     registry.register_batch_tripwires(batch_id_str, tripwire_commits).unwrap();
 
     let rev = RevocationView::from_trust_log(&log, 1).unwrap();
-    let (receipt, summary) = verify_and_spend_vp(
+    let (receipt, summary) = verify_and_spend_vp_channel_bound(
         &vp,
-        "nonce-pq-01",
-        "aud-pq",
+        nonce,
+        aud,
+        &cb,
+        &base_action,
+        &bound_eta,
+        None,
         &root_kp.ed25519.verifying_key().to_bytes(),
         &log_pk,
         origin,
@@ -297,7 +305,7 @@ fn hybrid_pq_witnessed_chain_and_curve_free_stark_e2e() {
     )
     .unwrap();
     receipt.verify().unwrap();
-    assert_eq!(summary.nullifier, eta);
+    assert_eq!(summary.nullifier, bound_eta);
 
     // Now simulate attacker stealing RAM and hitting a decoy tripwire nullifier (idx 6)
     let mut wrefs: Vec<&mut Witness> = witnesses.iter_mut().collect();
