@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+  "adapter",
   "trust-log",
   "nullifier-registry",
   "vc-envelope",

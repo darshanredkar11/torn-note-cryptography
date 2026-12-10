@@ -85,8 +85,8 @@ cd rust && SEED=0x544F524E_00000002 CARGO_INCREMENTAL=0 cargo run --offline --re
 | Gate | Invariant Verified | Outcome | Observed Evidence |
 |---|---|---|---|
 | **Gate K1** | Wire, schema & entropy indistinguishability ($\sigma = +1$ vs $\sigma = -1$) | **PASS** | `OpaqueSessionToken` = `203 B` (`+1` & `-1`); `NextChallengeEnvelope` = `416 B` (`+1` & `-1`) |
-| **Gate K2** | Zero registry pollution & $O(1)$ server RAM across `100k+` swarm requests | **PASS** | `10,000` bots $\times$ `11` steps (`110,000` requests) in `2,168.466 ms` (`50,727.104 req/s`); `registry_nullifier_delta = 0`; `server_struct = 296 B` |
-| **Gate K3** | Constant-time orientation-flip indistinguishability (`500` real vs `500` forged) | **PASS** | $\sigma = +1$: `p50=5.510 ms`, `p95=5.715 ms`, `p99=6.478 ms` \| $\sigma = -1$: `p50=5.496 ms`, `p95=5.705 ms`, `p99=5.718 ms` |
+| **Gate K2** | Zero registry pollution & $O(1)$ server RAM across `100k+` swarm requests | **PASS** | `10,000` bots $\times$ `11` steps (`110,000` requests) in `2,152.937 ms` (`51,092.995 req/s`); `registry_nullifier_delta = 0`; `server_struct = 296 B` |
+| **Gate K3** | Constant-time orientation-flip indistinguishability (`500` real vs `500` forged) | **PASS** | $\sigma = +1$: `p50=5.797 ms`, `p95=6.005 ms`, `p99=7.156 ms` \| $\sigma = -1$: `p50=5.781 ms`, `p95=5.991 ms`, `p99=6.012 ms` |
 | **Gate K4** | Self-intersection "Neck" (`D_neck = 4`) telemetry & Delta CRL block | **PASS** | Appended `TrustLogEvent::KleinTrap` (`tree_size = 3`, RFC 9942 verified); `RevocationDeltaFilter::is_commitment_revoked(claimed_c0) = true` |
 
 ### 3.2 Measured Bot Labyrinth Escalation Curve (`klein_bench`)

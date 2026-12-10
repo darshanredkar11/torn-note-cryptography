@@ -921,6 +921,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "torn-note-adapter"
+version = "0.4.0"
+dependencies = [
+ "blake3",
+ "ciborium",
+ "coset",
+ "ed25519-dalek",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "torn-note-nullifier-registry",
+ "torn-note-trust-log",
+ "torn-note-vc-envelope",
+ "torn-note-zk-stark",
+]
+
+[[package]]
 name = "torn-note-nullifier-registry"
 version = "0.2.0"
 dependencies = [

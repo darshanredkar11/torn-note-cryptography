@@ -4,11 +4,16 @@ import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowDown, ArrowRight, ArrowUpRight, Check, CheckCircle2, Fingerprint,
-  LockKeyhole, RefreshCw, ShieldCheck, ShieldX, Wallet, X,
+  LockKeyhole, RefreshCw, ShieldAlert, ShieldCheck, ShieldX, Wallet, X,
 } from "lucide-react";
 
 import { ProtocolDiagram } from "@/components/protocol-diagram";
+import { KleinBottleVisualizer } from "@/components/klein-bottle-visualizer";
+import { FourPillarsSection } from "@/components/four-pillars-section";
+import { StackIntegrationSection } from "@/components/stack-integration-section";
+import { ReleaseTimeline } from "@/components/release-timeline";
 import { KleinBottleSection } from "@/components/klein-bottle-section";
+import { AdapterSection } from "@/components/adapter-section";
 import { InteractiveSandboxes } from "@/components/interactive-sandboxes";
 import { UseCasesAndBenchmarks } from "@/components/usecases-and-benchmarks";
 import artifacts from "@/lib/artifacts.json";
@@ -175,7 +180,11 @@ const proofArtifacts = [
 'TornNoteFormal.KleinBottle.shadow_is_absorbing'           -> [propext, Classical.choice, Quot.sound]
 'TornNoteFormal.KleinBottle.shadow_zero_registry_pollution' -> [propext]
 'TornNoteFormal.KleinBottle.real_single_spend_conservation' -> [propext, Classical.choice, Quot.sound]
-'TornNoteFormal.KleinBottle.neck_revocation_termination'   -> [propext, Classical.choice, Quot.sound]`,
+'TornNoteFormal.KleinBottle.neck_revocation_termination'   -> [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.PasswordlessAdapter.no_401_403_oracle_on_token_exchange' -> [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.PasswordlessAdapter.shadow_token_never_active_on_honest_introspect' -> [propext]
+'TornNoteFormal.PasswordlessAdapter.header_and_query_ingress_never_mutates_registry' -> [propext]
+'TornNoteFormal.PasswordlessAdapter.jwks_pqc_isolation_preserves_legacy_parser' -> [propext]`,
   },
   {
     id: "groth16",
@@ -206,25 +215,57 @@ function NoteGlyph({ small = false }: { small?: boolean }) {
   );
 }
 
-function HeroAnimation() {
+function HeroDefenseCard({ viewMode }: { viewMode: "product" | "math" }) {
+  const kb = artifacts.kleinBottle;
+  const adp = artifacts.passwordlessAdapter;
   return (
-    <div className="story-hero-art" aria-label="Illustration of a one-time authorization note moving through verification">
+    <div className="story-hero-art" style={{ padding: 24, display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 14 }} aria-label="Live Product Defense Summary">
       <div className="art-orbit orbit-one" /><div className="art-orbit orbit-two" />
-      <motion.div className="art-passkey" animate={{ y: [0, -8, 0] }} transition={{ duration: 5, repeat: Infinity, ease: "easeInOut" }}>
-        <Fingerprint size={23} /><span>IDENTITY</span><strong>It's you</strong>
-      </motion.div>
-      <motion.div className="art-note" initial={{ opacity: 0, scale: .82, rotate: -9 }} animate={{ opacity: 1, scale: 1, rotate: 4 }} transition={{ duration: 1, delay: .25, type: "spring", stiffness: 90 }}>
-        <NoteGlyph />
-        <span className="art-note-tag">ONE-TIME NOTE</span>
-        <strong>AUTHORIZATION</strong>
-        <small>Issued · Bound · Verifiable</small>
-      </motion.div>
-      <motion.div className="art-verifier" animate={{ y: [0, 8, 0] }} transition={{ duration: 5, delay: 1, repeat: Infinity, ease: "easeInOut" }}>
-        <ShieldCheck size={22} /><span>VERIFIER</span><strong>Check the action</strong>
-      </motion.div>
-      <motion.div className="art-particle particle-a" animate={{ x: [0, 38, 0], y: [0, -18, 0], opacity: [.2, 1, .2] }} transition={{ duration: 4, repeat: Infinity }} />
-      <motion.div className="art-particle particle-b" animate={{ x: [0, -28, 0], y: [0, 22, 0], opacity: [.2, 1, .2] }} transition={{ duration: 5, repeat: Infinity }} />
-      <div className="art-caption"><span className="pulse-dot" /> A capability, not another password</div>
+      <div style={{ position: "relative", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <span className="story-eyebrow"><span className="pulse-dot" /> ZERO-ORACLE EDGE</span>
+        <span style={{ fontSize: 11, color: "#9bf1d4", fontFamily: "ui-monospace, monospace" }}>v{artifacts.version} · {artifacts.rustWorkspace.testsPassed}/{artifacts.rustWorkspace.testsPassed} TESTS</span>
+      </div>
+
+      <div style={{ position: "relative", display: "grid", gap: 10 }}>
+        <div style={{ padding: "12px 14px", borderRadius: 12, background: "rgba(11, 24, 24, 0.9)", border: "1px solid rgba(134, 242, 209, 0.35)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "#86f2d1", marginBottom: 4 }}>
+            <span>● REAL USER (σ = +1)</span>
+            <strong>{kb.realP50Ms} ms login</strong>
+          </div>
+          <div style={{ fontSize: 12.5, color: "#e8f6f2" }}>
+            {viewMode === "product"
+              ? `Exits cleanly with a ${adp.accessTokenB64uBytes} B standard Bearer token accepted by Spring Boot, Keycloak & Okta.`
+              : `Plonky3 Poseidon2 AIR + 271 B BLAKE3-MAC token (${adp.tokenCombinedReqSec} req/s, 165,730 req/s RFC 7662).`}
+          </div>
+        </div>
+
+        <div style={{ padding: "12px 14px", borderRadius: 12, background: "rgba(28, 12, 18, 0.88)", border: "1px solid rgba(255, 107, 125, 0.38)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "#ff8d9c", marginBottom: 4 }}>
+            <span>● AI BOT SWARM (σ = -1)</span>
+            <strong>{kb.botCumulativeDepth10Bytes.toLocaleString()} B+ bot bloat</strong>
+          </div>
+          <div style={{ fontSize: 12.5, color: "#f6e5e8" }}>
+            {viewMode === "product"
+              ? `Zero 401/403 walls to learn from. Bots sink into an endless shadow labyrinth while your server stays locked at ${kb.serverStructBytes} B.`
+              : `ConstantTimeTwistPadder p50=${kb.shadowP50Ms} ms · 110k swarm = ${kb.registryNullifierDelta} DB writes · Auto-CRL at D_neck=${kb.neckDepth}.`}
+          </div>
+        </div>
+      </div>
+
+      <div style={{ position: "relative", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+        <div style={{ padding: "9px 11px", borderRadius: 10, background: "rgba(7, 13, 19, 0.85)", border: "1px solid rgba(178, 214, 207, 0.16)" }}>
+          <div style={{ fontSize: 10, color: "#8ba19c" }}>SERVER SESSION RAM</div>
+          <strong style={{ color: "#9bf1d4", fontSize: 14 }}>{kb.serverStructBytes} B Flat</strong>
+        </div>
+        <div style={{ padding: "9px 11px", borderRadius: 10, background: "rgba(7, 13, 19, 0.85)", border: "1px solid rgba(178, 214, 207, 0.16)" }}>
+          <div style={{ fontSize: 10, color: "#8ba19c" }}>FORMAL VERIFICATION</div>
+          <strong style={{ color: "#9bf1d4", fontSize: 14 }}>{artifacts.lean.theoremCount} Theorems · 0 sorry</strong>
+        </div>
+      </div>
+
+      <div className="art-caption" style={{ position: "relative" }}>
+        <ShieldAlert size={13} style={{ color: "#86f2d1" }} /> Scroll to launch an interactive AI bot swarm
+      </div>
     </div>
   );
 }
@@ -245,6 +286,7 @@ function StoryStep({ stage, index }: { stage: typeof stages[number]; index: numb
 }
 
 export function StoryExperience() {
+  const [viewMode, setViewMode] = useState<"product" | "math">("product");
   const [attack, setAttack] = useState("replay");
   const [scenarioId, setScenarioId] = useState(scenarios[0].id);
   const [scenarioStep, setScenarioStep] = useState(4);
@@ -259,41 +301,119 @@ export function StoryExperience() {
     <main className="story-site">
       <header className="story-header">
         <a href="#" className="story-brand"><span className="story-brand-mark"><NoteGlyph small /></span><span>TORN <i>NOTE</i></span><span className="v010-badge">v{artifacts.version}</span></a>
-        <nav><a href="#protocol">Architecture</a><a href="#klein-bottle">Klein Defense</a><a href="#sandboxes">Sandboxes</a><a href="#use-cases">Use Cases</a><a href="#benchmarks">Benchmarks</a><a href="#simulations">Proofs</a><a href="identity-wallet/">Identity Wallet</a></nav>
-        <a className="story-github" href="https://github.com/darshanredkar11/torn-note-cryptography/releases/tag/v0.2.0" target="_blank" rel="noreferrer">Release v0.2.0 <ArrowUpRight size={14}/></a>
+        <nav>
+          <a href="#klein-bottle">Klein Trap</a>
+          <a href="#pillars">4 Pillars</a>
+          <a href="#stack-integration">IAM Sidecar</a>
+          <a href="#benchmarks">Benchmarks</a>
+          <a href="#simulations" onClick={() => setViewMode("math")}>Proofs</a>
+          <a href="identity-wallet/">Identity Wallet</a>
+        </nav>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ display: "inline-flex", padding: 3, borderRadius: 999, background: "#09131b", border: "1px solid rgba(155, 241, 212, 0.24)" }}>
+            <button
+              type="button"
+              className={viewMode === "product" ? "proof-tab-btn active" : "proof-tab-btn"}
+              style={{ border: 0, borderRadius: 999, padding: "5px 10px", fontSize: 11 }}
+              onClick={() => setViewMode("product")}
+            >
+              Product &amp; Defense
+            </button>
+            <button
+              type="button"
+              className={viewMode === "math" ? "proof-tab-btn active" : "proof-tab-btn"}
+              style={{ border: 0, borderRadius: 999, padding: "5px 10px", fontSize: 11 }}
+              onClick={() => setViewMode("math")}
+            >
+              Math &amp; Proofs
+            </button>
+          </div>
+          <a className="story-github" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer">v{artifacts.version} <ArrowUpRight size={14}/></a>
+        </div>
       </header>
 
       <section className="story-hero">
         <div className="story-hero-grid" />
         <div className="story-container story-hero-inner">
           <motion.div className="story-hero-copy" initial="hidden" animate="visible" variants={rise}>
-            <div className="story-eyebrow"><span className="pulse-dot" /> v{artifacts.version} · CURVE-FREE PQC &amp; IMPACT NULLIFICATION</div>
-            <h1>Let the attacker attack.<br/><span>Stolen keys yield garbage.</span></h1>
-            <p>Assume the attacker already scraped endpoint RAM, hijacked relays, or breached a delegate KMS. Torn Note v0.2.0 combines 3-of-3 single-use custody, curve-free Goldilocks Poseidon2 FRI-STARKs, HybridPq signatures, tripwire decoys, and velocity breakers.</p>
-            <p className="story-hero-answer">Verified across {artifacts.lean.modules.length} zero-<code>sorry</code> Lean 4 modules ({artifacts.lean.lakeJobs} jobs), 5 Rust crates with persistent SHA-256 WALs, and zero elliptic curves in the spend relation.</p>
+            <div className="story-eyebrow"><span className="pulse-dot" /> POST-QUANTUM BOT DEFENSE &amp; OIDC SIDECAR · v{artifacts.version}</div>
+            <h1>Stop AI Bot Swarms by Trapping Them in a <span>Login That Never Ends.</span></h1>
+            <p>
+              Traditional <code>401/403</code> walls teach AI bots how to break in. Torn Note removes the wall—real users log in with post-quantum proofs in <strong>5.8 ms</strong>, while AI bots slide into a stateless mathematical labyrinth that burns <em>their</em> memory (<strong>{Math.round(artifacts.kleinBottle.botCumulativeDepth10Bytes / 1024)} KB+</strong>) while keeping your server flat at <strong>{artifacts.kleinBottle.serverStructBytes} bytes</strong>.
+            </p>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 14 }}>
+              <span className="auth-badge" style={{ borderColor: "rgba(134, 242, 209, 0.38)" }}><CheckCircle2 size={13}/> {artifacts.kleinBottle.serverStructBytes} B Server RAM vs 100k Bots</span>
+              <span className="auth-badge" style={{ borderColor: "rgba(134, 242, 209, 0.38)" }}><CheckCircle2 size={13}/> Zero 401/403 Bot Oracles</span>
+              <span className="auth-badge" style={{ borderColor: "rgba(134, 242, 209, 0.38)" }}><CheckCircle2 size={13}/> Drop-In OAuth 2.0 Sidecar (RFC 8693)</span>
+            </div>
             <div className="doc-pills" style={{ marginTop: 22 }}>
-              <a className="story-primary-link" style={{ marginTop: 0 }} href="#protocol">Explore Protocol &amp; Live Demos <ArrowDown size={16}/></a>
-              <a className="doc-pill" href="identity-wallet/">Open Identity Wallet Lab <ArrowUpRight size={13}/></a>
+              <a className="story-primary-link" style={{ marginTop: 0 }} href="#klein-bottle">Watch Live Klein Bottle Trap <ArrowDown size={16}/></a>
+              <button
+                type="button"
+                className="doc-pill"
+                style={{ cursor: "pointer" }}
+                onClick={() => setViewMode(viewMode === "product" ? "math" : "product")}
+              >
+                {viewMode === "product" ? "Switch to Math & Proofs View" : "Switch to Product & Defense View"}
+              </button>
+              <a className="doc-pill" href="identity-wallet/">Identity Wallet Lab <ArrowUpRight size={13}/></a>
             </div>
           </motion.div>
-          <HeroAnimation />
+          <HeroDefenseCard viewMode={viewMode} />
         </div>
-        <div className="story-scroll-hint">SCROLL TO UNFOLD THE ARCHITECTURE <span /></div>
+        <div className="story-scroll-hint">SCROLL TO LAUNCH THE AI BOT SWARM <span /></div>
       </section>
 
       <section className="auth-ribbon" aria-label="Cryptographic authenticity badges">
         <div className="story-container auth-ribbon-inner">
-          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/tree/main/lean/TornNoteFormal" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> Lean 4: {artifacts.lean.modules.length} Modules · {artifacts.lean.lakeJobs} Jobs · 0 sorry</a>
-          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/proofs/stark_proof.json" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> Goldilocks FRI-STARK ({artifacts.stark.verifyAvgMs} ms · 0 curves)</a>
-          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/proofs/evidence_bundle.json" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> proofs/evidence_bundle.json ({artifacts.evidenceBundle.offlineVerifyReleaseMs} ms verify)</a>
-          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/core/ARCHITECTURE_AND_PHILOSOPHY.md" target="_blank" rel="noreferrer">Architecture</a>
-          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/releases/v0.2.0/ATTACK_NULLIFICATION_PLAYBOOK.md" target="_blank" rel="noreferrer">Attack Playbook</a>
-          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/core/MATHEMATICAL_OPERABILITY_REFERENCE.md" target="_blank" rel="noreferrer">Math Spec</a>
-          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/core/BUSINESS_USE_CASES_AND_DEPLOYMENT.md" target="_blank" rel="noreferrer">Use Cases</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/tree/main/lean/TornNoteFormal" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> Lean 4: {artifacts.lean.theoremCount} Theorems · {artifacts.lean.modules.length} Modules · 0 sorry</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> Rust {artifacts.rustWorkspace.testsPassed}/{artifacts.rustWorkspace.testsPassed} Tests ({artifacts.rustWorkspace.crates} Crates)</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/POST_QUANTUM_PASSWORDLESS_ADAPTER.md" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> v0.4.0 Sidecar ({artifacts.passwordlessAdapter.accessTokenB64uBytes} B Token)</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/KLEIN_BOTTLE_STATE_MACHINE.md" target="_blank" rel="noreferrer">Klein Bottle Spec</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noreferrer">Benchmarks</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer">Changelog</a>
         </div>
       </section>
 
-      <section className="story-problem" id="problem">
+      <KleinBottleVisualizer viewMode={viewMode} />
+
+      <FourPillarsSection viewMode={viewMode} />
+
+      <StackIntegrationSection />
+
+      <UseCasesAndBenchmarks />
+
+      {viewMode === "product" ? (
+        <section className="story-simulations" id="simulations">
+          <div className="story-container">
+            <div className="sandbox-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 16 }}>
+              <div>
+                <div className="story-eyebrow">DEEP TECHNICAL APPENDIX · PRODUCT &amp; DEFENSE MODE ACTIVE</div>
+                <h3 style={{ margin: "6px 0 4px", color: "#ebf5f1" }}>Need Plonky3 AIR polynomials, interactive crypto sandboxes, or Lean 4 axioms?</h3>
+                <p style={{ margin: 0, fontSize: 12.5, color: "#9fb5b0" }}>
+                  Inspect all {artifacts.lean.theoremCount} Lean 4 theorems ({artifacts.lean.modules.length} modules, 0 <code>sorry</code>), live 3-of-3 &amp; <code>2k &gt; n + f</code> interactive simulators, W3C VCDM 2.0 COSE bundles, and release-by-release technical breakdowns.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="story-primary-link"
+                style={{ marginTop: 0, cursor: "pointer", border: 0 }}
+                onClick={() => setViewMode("math")}
+              >
+                Open Math &amp; Proofs View <ArrowRight size={15} />
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : (
+        <>
+          <ReleaseTimeline />
+
+          <AdapterSection />
+
+          <KleinBottleSection />
+
+          <section className="story-problem" id="problem">
         <div className="story-container problem-grid">
           <motion.div className="problem-copy" variants={rise} initial="hidden" whileInView="visible" viewport={{ once: true }}>
             <div className="story-eyebrow">THE EVERYDAY PROBLEM</div>
@@ -414,8 +534,6 @@ export function StoryExperience() {
         </div>
       </section>
 
-      <UseCasesAndBenchmarks />
-
       <section className="story-simulations" id="simulations">
         <div className="story-container">
           <div className="story-section-heading">
@@ -527,14 +645,12 @@ export function StoryExperience() {
         </div>
       </section>
 
-      <KleinBottleSection />
-
       <section className="story-research" id="research">
         <div className="story-container research-grid">
           <div>
-            <div className="story-eyebrow">v0.3.5 FORMAL VERIFICATION &amp; DOCS</div>
+            <div className="story-eyebrow">v0.4.0 FORMAL VERIFICATION &amp; DOCS</div>
             <h2>Machine-checked math. Zero elliptic curves in PQC mode.</h2>
-            <p>All ten Lean 4 formal modules compile with zero <code>sorry</code> placeholders and zero custom axioms—adding Klein Bottle non-orientable state transitions, Goldilocks curve-free key derivation, tripwire batch kill switches, and sliding-window velocity caps alongside core <code>v1_golden.json</code> parity.</p>
+            <p>All {artifacts.lean.modules.length} Lean 4 formal modules ({artifacts.lean.theoremCount} theorems) compile with zero <code>sorry</code> placeholders and zero custom axioms—adding v0.4.0 Passwordless Adapter invariants, Klein Bottle non-orientable state transitions, Goldilocks curve-free key derivation, tripwire batch kill switches, and sliding-window velocity caps alongside core <code>v1_golden.json</code> parity.</p>
             <div className="lean-meta-strip">
               <span>Merkle.lean</span>
               <span>Authorization.lean</span>
@@ -546,6 +662,7 @@ export function StoryExperience() {
               <span>TripwireRevocation.lean</span>
               <span>VelocityPolicy.lean</span>
               <span>KleinBottle.lean</span>
+              <span>PasswordlessAdapter.lean</span>
             </div>
             <div className="doc-pills">
               <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/core/ARCHITECTURE_AND_PHILOSOPHY.md" target="_blank" rel="noreferrer">Core Architecture <ArrowUpRight size={13}/></a>
@@ -558,27 +675,29 @@ export function StoryExperience() {
             </div>
           </div>
           <div className="research-facts">
-            <div><span>01</span><strong>Lean 4 Proof Suite (10 Modules, Zero <code>sorry</code>)</strong><small>Covers Merkle soundness, strict subset &amp; fabrication impossibility, single-spend shards, GF(256) Shamir secrecy, <code>2k &gt; n + f</code> quorums, curve-free Goldilocks PQ key derivation, tripwire batch kill switches, velocity limits, and Klein Bottle σ ∈ &#123;+1,-1&#125; non-orientable state absorption.</small></div>
+            <div><span>01</span><strong>Lean 4 Proof Suite ({artifacts.lean.theoremCount} Theorems, {artifacts.lean.modules.length} Modules, 0 <code>sorry</code>)</strong><small>Covers Merkle soundness, strict subset &amp; fabrication impossibility, single-spend shards, GF(256) Shamir secrecy, <code>2k &gt; n + f</code> quorums, curve-free Goldilocks PQ key derivation, tripwire batch kill switches, velocity limits, Klein Bottle σ ∈ &#123;+1,-1&#125; absorption, and RFC 8693/7662/9964 adapter guarantees.</small></div>
             <div><span>02</span><strong>Curve-Free Goldilocks STARK &amp; HybridPq</strong><small>Eliminates BN254/BabyJubjub via 64-bit Goldilocks Poseidon2 FRI-STARKs (<code>1.783 ms</code> prove / <code>0.522 ms</code> verify) and dual Ed25519 + SLH-DSA-SHA2-FORS signatures.</small></div>
-            <div><span>03</span><strong>Rust 5-Crate Chain-of-Trust &amp; Nullification Workspace</strong><small><code>trust-log</code>, <code>nullifier-registry</code> (SHA-256 <code>ShardWal</code> + tripwires), <code>zk-stark</code>, <code>oblivious-relay</code> (<code>BlindRelay</code>), and <code>vc-envelope</code> (W3C VCDM 2.0 / OpenID4VP).</small></div>
+            <div><span>03</span><strong>Rust 6-Crate PQC, Klein &amp; Adapter Workspace</strong><small><code>adapter</code> (RFC 8693/7662/9964 OIDC sidecar), <code>trust-log</code>, <code>nullifier-registry</code> (<code>ShardWal</code> + tripwires), <code>zk-stark</code> (<code>Plonky3 0.8.0</code>), <code>oblivious-relay</code>, and <code>vc-envelope</code>.</small></div>
             <div><span>04</span><strong>Java, Node.js &amp; Frozen v0.1.0 Differential Baseline</strong><small>Java Spring Boot + <code>YubicoWebAuthnAssertionEngine</code> + MongoDB identity wallet, Node.js WebCrypto/Shamir lab, plus frozen <code>v0.1.0</code> Circom reference under <code>docs/releases/v0.1.0/</code>.</small></div>
           </div>
         </div>
       </section>
+      </>
+      )}
 
       <section className="story-status">
         <div className="story-container">
           <div className="story-eyebrow">HONEST ABOUT v0.2.0</div>
           <h2>Verified protocol &amp; reference stack, <span>not a turnkey SaaS product.</span></h2>
           <div className="status-columns">
-            <div><div className="status-column-label done"><Check size={15}/> VERIFIED &amp; IMPLEMENTED IN v0.3.5</div><ul><li>10 zero-<code>sorry</code> Lean 4 formal modules verified across 24 Lake jobs (including Gate K5 <code>KleinBottle.lean</code>)</li><li>Curve-free <code>Plonky3 0.8.0</code> Ratchet + <code>O(1)</code> Folded IVC (<code>torn-note-zk-stark</code>) &amp; <code>SignatureSuite::HybridPq</code></li><li>Klein Bottle <code>v0.3.5</code> non-orientable state machine, active-breach tripwire decoys, velocity breakers, oblivious <code>BlindRelay</code>, and persistent <code>ShardWal</code></li><li>Cross-runtime <code>v1_golden.json</code> parity + Java WebAuthn wallet, Node.js lab, and Next.js showcase</li></ul></div>
+            <div><div className="status-column-label done"><Check size={15}/> VERIFIED &amp; IMPLEMENTED IN v0.4.0</div><ul><li>11 zero-<code>sorry</code> Lean 4 formal modules verified across 26 Lake jobs (including Gate K5 <code>KleinBottle.lean</code> &amp; Gate A5 <code>PasswordlessAdapter.lean</code>)</li><li>Curve-free <code>Plonky3 0.8.0</code> Ratchet + <code>O(1)</code> Folded IVC (<code>torn-note-zk-stark</code>) &amp; <code>SignatureSuite::HybridPq</code></li><li>Klein Bottle <code>v0.3.5</code> non-orientable state machine + <code>torn-note-adapter</code> <code>v0.4.0</code> RFC 8693 / RFC 7662 / RFC 9964 sidecar (<code>47/47</code> Rust tests)</li><li>Cross-runtime <code>v1_golden.json</code> parity + Java WebAuthn wallet, Node.js lab, and Next.js showcase</li></ul></div>
             <div><div className="status-column-label planned">NEXT ENGINEERING WORK</div><ul><li>Multi-organization WAN witness &amp; sharded nullifier Raft cluster operations</li><li>NIST ML-DSA-65 hardware HSM/KMS integration alongside SLH-DSA-SHA2-FORS</li><li>External third-party cryptographic audit of Rust PQC crates and Lean axioms</li><li>Hyperswitch multi-region payout latency &amp; chaos benchmark lab</li></ul></div>
           </div>
           <p className="status-disclaimer">The animated scenes and attack lab on this page are educational browser simulations; the Identity Wallet page executes local browser Web Crypto (AES-256-GCM &amp; GF(256) Shamir) on synthetic data only. For runnable tests and full specifications, inspect the verified Lean 4, Rust, Java, Node.js, and historical Circom suites in the v0.2.0 repository.</p>
         </div>
       </section>
 
-      <footer className="story-footer"><div className="story-container footer-story-inner"><a href="#" className="story-brand"><span className="story-brand-mark"><NoteGlyph small/></span><span>TORN <i>NOTE</i></span></a><p>Torn Note Cryptography v0.2.0 · Assume compromise; collapse stolen secrets into zero utility.</p><a href="https://github.com/darshanredkar11/torn-note-cryptography/releases/tag/v0.2.0" target="_blank" rel="noreferrer">Open v0.2.0 release <ArrowUpRight size={14}/></a></div></footer>
+      <footer className="story-footer"><div className="story-container footer-story-inner"><a href="#" className="story-brand"><span className="story-brand-mark"><NoteGlyph small/></span><span>TORN <i>NOTE</i></span></a><p>Torn Note Cryptography v0.4.0 · Assume compromise; collapse stolen secrets into zero utility.</p><a href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer">Open CHANGELOG.md <ArrowUpRight size={14}/></a></div></footer>
     </main>
   );
 }

@@ -1,0 +1,21 @@
+[package]
+name = "torn-note-adapter"
+version = "0.4.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Post-Quantum Passwordless OIDC / OAuth 2.0 (RFC 8693, RFC 7662, RFC 9964 AKP) Sidecar Adapter with Klein Bottle Active Defense"
+
+[dependencies]
+blake3 = "1.8"
+ciborium = "0.2"
+coset = "0.3"
+ed25519-dalek = { version = "2", features = ["pkcs8"] }
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+torn-note-nullifier-registry = { path = "../nullifier-registry" }
+torn-note-trust-log = { path = "../trust-log" }
+torn-note-vc-envelope = { path = "../vc-envelope" }
+torn-note-zk-stark = { path = "../zk-stark" }

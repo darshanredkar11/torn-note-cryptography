@@ -1,6 +1,6 @@
 {
-  "version": "0.3.5",
-  "generatedAt": "2026-12-09T20:30:58.598Z",
+  "version": "0.4.0",
+  "generatedAt": "2026-12-10T09:48:44.892Z",
   "goldenVector": {
     "version": "v1",
     "emptyLeafHex": "ad970fbf62b5f32d94e58762ab952964fd83daa06fa6d5de7697aaabeb2405fb",
@@ -29,8 +29,9 @@
   },
   "lean": {
     "version": "v4.36.0",
-    "lakeJobs": 24,
+    "lakeJobs": 26,
     "sorryCount": 0,
+    "theoremCount": 93,
     "modules": [
       "Merkle.lean",
       "Authorization.lean",
@@ -41,7 +42,8 @@
       "CurveFreeZKRelation.lean",
       "TripwireRevocation.lean",
       "VelocityPolicy.lean",
-      "KleinBottle.lean"
+      "KleinBottle.lean",
+      "PasswordlessAdapter.lean"
     ],
     "axiomAudits": [
       {
@@ -157,6 +159,10 @@
         "raw": "'TornNoteFormal.VelocityPolicy.velocity_bound_invariant' depends on axioms: [propext, Classical.choice, Quot.sound]"
       }
     ]
+  },
+  "rustWorkspace": {
+    "crates": 6,
+    "testsPassed": 47
   },
   "stark": {
     "version": "v0.2.0",
@@ -416,15 +422,15 @@
     "tokenWireBytes": 203,
     "challengeWireBytes": 416,
     "swarmRequestsExecuted": 110000,
-    "swarmThroughputReqSec": 50727.104,
+    "swarmThroughputReqSec": 51092.995,
     "registryNullifierDelta": 0,
     "serverStructBytes": 296,
-    "realP50Ms": 5.51,
-    "realP95Ms": 5.715,
-    "realP99Ms": 6.478,
-    "shadowP50Ms": 5.496,
-    "shadowP95Ms": 5.705,
-    "shadowP99Ms": 5.718,
+    "realP50Ms": 5.797,
+    "realP95Ms": 6.005,
+    "realP99Ms": 7.156,
+    "shadowP50Ms": 5.781,
+    "shadowP95Ms": 5.991,
+    "shadowP99Ms": 6.012,
     "neckDepth": 4,
     "botCumulativeDepth10Bytes": 87008,
     "depthCurve": [
@@ -482,6 +488,106 @@
         "depth": 10,
         "stepBytes": 13472,
         "cumulativeBytes": 87008
+      }
+    ]
+  },
+  "passwordlessAdapter": {
+    "version": "0.4.0",
+    "seed": "0x544f524e00000004",
+    "coseVpBytes": 190651,
+    "accessTokenB64uBytes": 271,
+    "nextChallengeB64uBytes": 555,
+    "tokenRealP50Ms": 6.092,
+    "tokenRealP95Ms": 6.288,
+    "tokenRealP99Ms": 6.846,
+    "tokenShadowP50Ms": 6.121,
+    "tokenShadowP95Ms": 6.398,
+    "tokenShadowP99Ms": 6.94,
+    "tokenCombinedReqSec": 162.855,
+    "introspectRealP50Ms": 0.003,
+    "introspectRealP95Ms": 0.004,
+    "introspectShadowP50Ms": 0.007,
+    "introspectShadowP95Ms": 0.007,
+    "introspectReqSec": 165729.824,
+    "shadowNullifierDelta": 0,
+    "shadowSessionDelta": 0
+  },
+  "hardeningV020": {
+    "seed": "0x544F524E_00000001",
+    "gate1PrecomputeUs": 107.625,
+    "gate2RolloverOpsSec": 145154.823,
+    "gate2PeakRetained": 64,
+    "gate3GossipConvergenceMs": 3.025,
+    "gate5MutatedRejected": 3
+  },
+  "plonky3Scaling": {
+    "seed": "0x544F524E_00000001",
+    "rows": [
+      {
+        "horizon": "Ratchet t = 1",
+        "hash": "SHAKE256",
+        "proveMs": 1.367,
+        "verifyMs": 1.132,
+        "ramKb": 125,
+        "coseBytes": 91617
+      },
+      {
+        "horizon": "Ratchet t = 1",
+        "hash": "BLAKE3",
+        "proveMs": 1.049,
+        "verifyMs": 1.267,
+        "ramKb": 125,
+        "coseBytes": 92140
+      },
+      {
+        "horizon": "Ratchet t = 100",
+        "hash": "SHAKE256",
+        "proveMs": 6.079,
+        "verifyMs": 1.786,
+        "ramKb": 1000,
+        "coseBytes": 126150
+      },
+      {
+        "horizon": "Ratchet t = 100",
+        "hash": "BLAKE3",
+        "proveMs": 2.293,
+        "verifyMs": 1.34,
+        "ramKb": 1000,
+        "coseBytes": 123047
+      },
+      {
+        "horizon": "Ratchet t = 365",
+        "hash": "SHAKE256",
+        "proveMs": 22.08,
+        "verifyMs": 2.125,
+        "ramKb": 4000,
+        "coseBytes": 151779
+      },
+      {
+        "horizon": "Ratchet t = 365",
+        "hash": "BLAKE3",
+        "proveMs": 7.708,
+        "verifyMs": 1.694,
+        "ramKb": 4000,
+        "coseBytes": 149959
+      },
+      {
+        "horizon": "O(1) Folded (t = 1..365)",
+        "hash": "SHAKE256",
+        "proveMs": 1.348,
+        "verifyMs": 2.288,
+        "ramKb": 124,
+        "coseBytes": 181447,
+        "foldMs": 1.311
+      },
+      {
+        "horizon": "O(1) Folded (t = 1..365)",
+        "hash": "BLAKE3",
+        "proveMs": 0.846,
+        "verifyMs": 1.99,
+        "ramKb": 124,
+        "coseBytes": 180611,
+        "foldMs": 0.825
       }
     ]
   }

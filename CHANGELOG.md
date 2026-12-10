@@ -1,50 +1,71 @@
 # Changelog
 
-All notable milestones for `torn-note-cryptography` are documented in this file.
+All notable changes to `torn-note-cryptography` are documented in this file.
 
-## [v0.2.0] - 2026-12-09
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-### Curve-Free Post-Quantum Migration (PQC)
-- **Retired BN254 & BabyJubjub Dependencies (`docs/releases/v0.1.0/BN254_DEPRECATION_ADVISORY.md`):** Documented the classical/quantum security deprecation of BN254 pairings and BabyJubjub elliptic-curve spend proofs; preserved `v0.1.0` Groth16 circuit/reference purely as an opt-in differential benchmark baseline.
-- **`torn-note-zk-stark` (`rust/zk-stark/`):** Implemented a curve-free 64-bit Goldilocks ($p = 2^{64} - 2^{32} + 1$) + 8-wide Poseidon2 arithmetic engine and hash-based FRI / Merkle-IOP STARK prover & verifier with zero elliptic curves, rejecting out-of-range limb aliases, tripwire leaves, wrong `batch_id`, and tampered FRI openings.
-- **Hybrid Post-Quantum Signatures (`rust/trust-log/src/pqc.rs`):** Added `SignatureSuite::HybridPq` pairing Ed25519 with stateless hash-based SLH-DSA-SHA2-FORS (`PqSigningKey` / `PqPublicKey` / `PqSignature`) across `DelegationCert`, `BatchManifest`, `RevocationEvent`, `SpendBatchAnchor`, witness checkpoints, and `SpendReceipt`s, plus STARK integration (`SpendProofV2::CurveFreeStark`) in `rust/vc-envelope/src/cose_vcdm.rs`.
+## [Unreleased]
 
-### Active-Breach Impact Nullification ("Let the Attacker Attack")
-- **Cryptographic Tripwire Decoy Leaves (`rust/trust-log/src/policy.rs`, `rust/nullifier-registry/src/registry.rs`):** Added indistinguishable decoy leaf commitments inside `BatchManifest` that atomically mark the parent `batch_id` revoked (`BATCH_REVOKED`) and record a `RevocationEvent` in `TrustLog` upon any triggered spend.
-- **RFC 9943 Velocity Circuit Breakers (`rust/trust-log/src/policy.rs`):** Added sliding-window batch issuance caps (`VelocityPolicyConfig`: `max_notes_per_window`, `window_epochs`, `quarantine_threshold`, `quarantine_epochs`) blocking burst issuance under compromised delegate keys.
-- **Zero-Trust Oblivious Relay (`rust/oblivious-relay/`):** Added `BlindRelay` encrypted factor-challenge routing alongside per-device "No Blind Signing" `CanonicalTxPreview` inspection across `master`, `Half A`, and `Half B`.
-- **Crash-Safe Persistent Shard WAL (`rust/nullifier-registry/src/wal.rs`):** Implemented `ShardWal` with `TNWL` headers, CBOR records, SHA-256 checksums, `sync_data()`, crash-tail truncation, and fail-closed corruption detection.
+- Hardware HSM/KMS signer integration for NIST `ML-DSA-65` and multi-organization WAN witness quorum benchmarks.
 
-### Formal Verification & Documentation Restructure
-- Added three Lean 4 modules (`CurveFreeZKRelation.lean`, `TripwireRevocation.lean`, `VelocityPolicy.lean`) bringing the suite to **9 modules** verified with zero `sorry` placeholders (`proofs/lean_axiom_audit.txt`).
-- Reorganized `docs/` cleanly into [`docs/core/`](docs/core/), [`docs/releases/v0.1.0/`](docs/releases/v0.1.0/), and [`docs/releases/v0.2.0/`](docs/releases/v0.2.0/), adding the accessible diagram-first architecture guide and the 6-attack Nullification Playbook.
+## [0.4.0] - 2026-12-10
 
-## [v0.1.0] - 2026-12-07
+### Added
+- **`torn-note-adapter` crate ([`rust/adapter/`](rust/adapter/)):** Drop-in Post-Quantum Passwordless OIDC / OAuth 2.0 sidecar wrapping `KleinBottleStateMachine` and `verify_and_spend_vp_channel_bound`.
+  - `POST /v1/auth/challenge`: Issues channel-bound single-use nonces (`tn4_<b64u>`) tracked in a bounded FIFO (`MAX_PENDING_CHALLENGES = 16_384`), returning `(epoch_t, delta, base_action_digest_hex, ["BLAKE3", "SHAKE256"], d_neck)`.
+  - `POST /v1/oauth/token` (RFC 8693 + Klein Edge): Strict POST-body ingress (`application/cose` or `application/x-www-form-urlencoded`, capped at `MAX_ADAPTER_BODY_BYTES = 524_288`) projecting `190,651 B` `AuthorizationVp` COSE presentations into compact `271 B` (`< 300 B`) opaque Bearer tokens and `555 B` challenge envelopes across both manifolds (`HTTP 200 OK`, `162.855 req/s`, `+1` `p50=6.092 ms` vs `-1` `p50=6.121 ms`).
+  - `POST /v1/oauth/introspect` (RFC 7662): Authenticated Resource Servers receive `"active": true` exclusively for $\sigma = +1$ and `"active": false` for $\sigma = -1$; unauthenticated probes trigger stateless labyrinth escalation up to `D_neck = 4` (`165,729.824 req/s`, `(0, 0)` `-1` registry/session delta).
+  - `GET /.well-known/jwks.json` & `GET /.well-known/jwks-pqc.json` (RFC 9964): Isolates legacy `OKP` (`Ed25519` / `EdDSA`) discovery from opt-in PQC `AKP` (`ML-DSA-65`, `ML-DSA-44`) keys.
+- **Lean 4 Gate A5 ([`PasswordlessAdapter.lean`](lean/TornNoteFormal/PasswordlessAdapter.lean)):** Proved `no_401_403_oracle_on_token_exchange`, `shadow_token_never_active_on_honest_introspect`, `header_and_query_ingress_never_mutates_registry`, and `jwks_pqc_isolation_preserves_legacy_parser` (`26` Lake jobs, `0 sorry`, standard Lean axioms `[propext, Classical.choice, Quot.sound]`).
+- **Adversarial Adapter Suite (`SEED=0x544F524E_00000004`):** Added [`adversarial_adapter_gates.rs`](rust/adapter/tests/adversarial_adapter_gates.rs) (Gates A1–A3) and [`adapter_bench.rs`](rust/adapter/examples/adapter_bench.rs) (Gate A4), bringing Rust workspace coverage to `47/47` tests across `6` crates.
+- Documentation [`docs/POST_QUANTUM_PASSWORDLESS_ADAPTER.md`](docs/POST_QUANTUM_PASSWORDLESS_ADAPTER.md) and [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
-### Formal Verification (Lean 4 `v4.36.0`)
-- Verified six self-contained Lean 4 modules in `lean/TornNoteFormal/` (`16` Lake build jobs, zero `sorry`, zero warnings):
-  - `Merkle.lean`: length-prefixed `encodeTuple` injectivity, domain-separated `EMPTY_LEAF` padding, strict depth/index bounds, and Circom boolean selector constraint proofs.
-  - `Authorization.lean`: `verifyCore_complete`, strict-subset compromise resistance across all 7 strict subsets of `{master, A, B}`, anti-fabrication provenance (`no_out_of_inventory_fabrication`), action binding, V1/legacy domain separation, anti-note-splicing, and additive key-homomorphism scaffolding (`s = x + zA + zB => sG = X + ZA + ZB`).
-  - `SpendStateMachine.lean`: inductive trace invariant proving `commitCount k <= 1`, `spentNotes k = true <-> commitCount k = 1`, outbox consistency, and terminal state immutability (`consumed`, `invalid`, `expired`).
-  - `ZKRelation.lean`: transaction-independent nullifiers (`same_note_distinct_tx_same_nullifier`), injective witness secret binding, subgroup scalar alias elimination (`0 < s < babyJubSubOrder`), and zero-scalar rejection (`circom_rejects_zero_scalar`).
-  - `ShamirGF256.lean`: exact `GF(2^8)` (`0x11b`) ring/field laws (`bv_decide` LRAT proofs), Lagrange recovery, $(t - 1)$-share secrecy ($t \in \{2, 3\}$), and enrollment-bound share admission (`admitAll_sound`).
-  - `TrustLog.lean`: RFC 6962 / C2SP `LogCRHF` prefix consistency soundness (`consistency_proof_sound`), Byzantine witness quorum anti-equivocation (`quorum_honest_intersection` enforcing `2k > n + f`), and preventive delegation quota invariants (`delegation_quota_invariant`).
-- Surfaced and proved five formal counterexamples: odd-leaf duplication root collision, unconstrained selector malleability, zero-scalar boundary acceptance, insufficiency of `2k > n` under $f \ge 1$ Byzantine witnesses, and detective-only unpoliced log over-issuance.
+### Security
+- Enforced single-use bounded challenge redemption inside `TornNoteAdapter::exchange_token` so replaying an already-redeemed `(AuthorizationVp, nonce)` twists to $\sigma = -1$ without triggering `NullifierRegistry` payment idempotency.
+- Blocked query-string (`400`), `GET` (`405`), `Cookie` / `Authorization` / `X-TornNote-Subject-Token` header (`400`), and `> 512 KiB` (`413`) COSE ingress on `/v1/oauth/token`.
 
-### Track 1 Cross-Language Parity & Hardening
-- Resolved all five specification discrepancies across Lean 4, Rust, Java 21, Node.js, and Circom `2.2.3`:
-  - Replaced odd-leaf trailing duplication with `EMPTY_LEAF = SHA-256(0x02 || "TORN-NOTE/empty-leaf/v1")` padding to `2^expectedDepth(noteCount)` and enforced `noteCount >= 1`, `0 <= index < noteCount`, `proof.length == expectedDepth(noteCount)`, and `(index >>> proof.length) == 0`.
-  - Mandated domain-separated `0x00 || encodeTuple(...)` leaves and `0x01 || left || right` internal nodes, gating legacy raw concatenation behind explicit opt-in flags.
-  - Bound public `batch_id` into both nullifier `eta` and `txDigest` in `zk/circuit/TornNote.circom`, `zk/reference.js`, and `ZKRelation.lean`.
-  - Added `IsZero()` non-zero scalar guards (`0 < s < subOrder`) in `ValidBabyJubScalar` (`TornNote.circom`) and `circomScalarValid`.
-  - Fixed NUL byte literal in `TransactionEnvelopeV1.idempotencyKey()` (`"TORN-NOTE/idempotency-key/v1\0"`).
-- Locked all runtimes byte-for-byte to [`vectors/v1_golden.json`](vectors/v1_golden.json) and added Lean 4 & Rust CI verification in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+## [0.3.5] - 2026-12-09
 
-### Phase 2 Rust Chain-of-Trust Workspace (`rust/`)
-- **`torn-note-trust-log` (`rust/trust-log/`):** Implemented RFC 6962 / C2SP `tlog-tiles` append-only log (`LogCRHF`), RFC 9943 admission quotas & revocations, tagged RFC 9942 `COSE_Sign1` receipts (`vds = 395`, `vdp = 396`), `2k > n + f` witness co-signing (`409 Conflict` on equivocation/rollback), HTTP endpoints, and `SpendBatchAnchor` support.
-- **`torn-note-nullifier-registry` (`rust/nullifier-registry/`):** Implemented deterministic shard routing (`u32::from_be_bytes(eta[0..4]) % num_shards`), atomic per-shard spend state (`commit_count <= 1`, idempotent retries, `409 Conflict` double-spend rejection), Ed25519 `SpendReceipt` signing, and periodic `TrustLog` anchoring.
-- **`torn-note-vc-envelope` (`rust/vc-envelope/`):** Implemented W3C VCDM 2.0 `COSE_Sign1` envelopes (`application/vc+cose`, `application/vp+cose`, `did:key:z6Mk...`), OpenID4VP `(nonce, aud)` binding, `RevocationView` checkpoint revocation enforcement, and end-to-end `verify_and_spend_vp` settlement.
+### Added
+- **Klein Bottle Active Defense (`rust/vc-envelope/src/klein_manifold.rs`):** Total non-orientable transition function ($\sigma \in \{+1, -1\}$) eliminating binary `401/403` and timing rejection oracles via calibrated `ConstantTimeTwistPadder` (`500` real `p50 = 5.797 ms` / `p95 = 6.005 ms` / `p99 = 7.156 ms` vs `500` forged `p50 = 5.781 ms` / `p95 = 5.991 ms` / `p99 = 6.012 ms`).
+- **Stateless $O(1)$ vs $O(N)$ Bot Labyrinth & Neck:** Wire-identical `203 B` `OpaqueSessionToken` and `416 B` initial `NextChallengeEnvelope`; `10,000`-bot $\times$ `11`-step swarm (`110,000` requests in `2,152.937 ms`, `51,092.995 req/s`) leaves `registry_nullifier_delta = 0` and `296 B` server struct while forcing `87,008 B` cumulative synthetic payload per bot and emitting signed `TrustLogEvent::KleinTrap` + `RevocationDeltaFilter` blocks at `D_neck = 4`.
+- **Lean 4 Gate K5 ([`KleinBottle.lean`](lean/TornNoteFormal/KleinBottle.lean)):** Proved `shadow_is_absorbing`, `shadow_zero_registry_pollution`, `real_single_spend_conservation`, and `neck_revocation_termination` (`0 sorry`, `0` custom axioms).
+- Added [`docs/KLEIN_BOTTLE_STATE_MACHINE.md`](docs/KLEIN_BOTTLE_STATE_MACHINE.md), [`adversarial_klein_bottle.rs`](rust/vc-envelope/tests/adversarial_klein_bottle.rs), and [`klein_bench.rs`](rust/vc-envelope/examples/klein_bench.rs) (Gates K1–K4).
 
-### Canonical Documentation & Release Engineering
-- Published synchronized whitepapers ([`docs/releases/v0.1.0/RESEARCH_WHITEPAPER_V0_1.md`](docs/releases/v0.1.0/RESEARCH_WHITEPAPER_V0_1.md), [`docs/releases/v0.1.0/paper/torn_note_whitepaper.tex`](docs/releases/v0.1.0/paper/torn_note_whitepaper.tex)), 12-chapter [`docs/core/MATHEMATICAL_OPERABILITY_REFERENCE.md`](docs/core/MATHEMATICAL_OPERABILITY_REFERENCE.md), and [`docs/core/BUSINESS_USE_CASES_AND_DEPLOYMENT.md`](docs/core/BUSINESS_USE_CASES_AND_DEPLOYMENT.md).
-- Consolidated superseded legacy drafts and updated `showcase/` and root `README.md` for `v0.1.0`.
+## [0.3.0] - 2026-12-09
+
+### Added
+- **Sound `Plonky3 0.8.0` AIR (`rust/zk-stark/`):** Implemented `TornNoteRatchetAir` over `KoalaBear` and width-16 `Poseidon2` with `TwoAdicFriPcs` (`BLAKE3` default & `SHAKE256` FIPS mode), mathematically binding `(C_0, S_t, N_{t,j}, \eta, t_{\max}, \max_k, \text{aud}, \text{nonce}, \text{channel\_binding})` inside AIR polynomial constraints (`t=365` `BLAKE3`: `7.708 ms` prove / `1.694 ms` verify / `149,959 B` COSE; `SHAKE256`: `22.080 ms` prove / `2.125 ms` verify / `151,779 B` COSE).
+- **$O(1)$ Forward-Secret Offline Folding (`EpochStepAir` + `SpendStepAir`):** Constant-size epoch advancement and spend verification (`BLAKE3`: `0.825 ms` fold / `0.846 ms` spend prove / `1.990 ms` verify / `124 KB` RAM / `180,611 B` COSE; `SHAKE256`: `1.311 ms` fold / `1.348 ms` spend prove / `2.288 ms` verify / `124 KB` RAM / `181,447 B` COSE).
+- **Adversarial Suites (`SEED=0x544F524E_00000001`):** `audit_bench.rs` and `adversarial_gates_4_5.rs` closing Gate 4 zero-trace exploit, velocity (`j > max_k`), horizon (`t > t_max`), and 1-bit AiTM mutation checks (`40/40` workspace tests).
+
+### Changed
+- Tightened `verify_and_spend_vp_channel_bound` as the sole public OpenID4VP settlement entry point in `rust/vc-envelope/src/cose_vcdm.rs`.
+
+### Removed
+- Removed the vulnerable hand-rolled `fri_stark.rs` prototype (unconstrained zero-trace AIR bypass and $O(t)$ blowup) and deprecated legacy unbound `verify_and_spend_vp`.
+
+## [0.2.0] - 2026-12-09
+
+### Added
+- **Epoch-Window Ring Eviction & `EpochGate` (`rust/nullifier-registry/src/epoch.rs`):** Enforces `[t_now - delta, t_now + delta]` window eviction with atomic boundary rollover (`145,154.823 ops/s` across `10,000` devices, `0` boundary replays, peak `64`/`96` retained buckets over `1,000` rotations) plus pluggable `HardwareCounterEpochGate` / `SequentialVdfEpochGate` against future-epoch pre-computation (`10` steps blocked).
+- **Signed CRDT Edge Gossip & Delta CRL/Bloom (`rust/nullifier-registry/src/gossip.rs`):** Ed25519-authenticated partition reconciliation across `10` edge verifiers (`3.025 ms` convergence window), rejecting rogue unsigned nullifiers and flagging compromised `C_0` roots in `RevocationDeltaFilter`.
+- **Mandatory AiTM Channel Binding (`rust/vc-envelope/src/models.rs`):** Binds `(aud, nonce, tls-exporter channel_binding)` into canonical `tx_digest` and nullifier derivation (`derive_channel_bound_tx_digest`, `derive_channel_bound_nullifier`).
+- **Active Nullification & Curve-Free PQC Foundation:** Added `SignatureSuite::HybridPq` (Ed25519 + `SLH-DSA-SHA2-FORS`), tripwire decoy leaves (`TripwireRevocation.lean`), sliding-window `VelocityPolicyConfig` (`VelocityPolicy.lean`), oblivious `BlindRelay` (`rust/oblivious-relay/`), crash-safe `ShardWal` (`TNWL` CBOR + SHA-256 checksums), and `CurveFreeZKRelation.lean` (`9` Lean 4 modules).
+
+### Deprecated
+- Deprecated BN254 Groth16 / BabyJubjub curve-dependent spend proofs ([`docs/releases/v0.1.0/BN254_DEPRECATION_ADVISORY.md`](docs/releases/v0.1.0/BN254_DEPRECATION_ADVISORY.md)), retained only for `v0.1.0` differential benchmarking.
+
+## [0.1.0] - 2026-12-07
+
+### Added
+- Verified initial `6` Lean 4 formal modules (`Merkle`, `Authorization`, `SpendStateMachine`, `ZKRelation`, `ShamirGF256`, `TrustLog`) catching `5` specification bugs with zero `sorry`s.
+- Locked Lean 4, Rust, Java 21, Node.js, and Circom `2.2.3` runtimes to [`vectors/v1_golden.json`](vectors/v1_golden.json).
+- Shipped [`rust/trust-log/`](rust/trust-log/), [`rust/nullifier-registry/`](rust/nullifier-registry/), and [`rust/vc-envelope/`](rust/vc-envelope/) with W3C VCDM 2.0 / RFC 9942 / RFC 9943 support and synchronized `v0.1.0` whitepapers.
+
+[Unreleased]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.2.0...HEAD
+[0.4.0]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.2.0...HEAD
+[0.3.5]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.2.0...HEAD
+[0.3.0]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/darshanredkar11/torn-note-cryptography/releases/tag/v0.1.0

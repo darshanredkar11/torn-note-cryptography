@@ -1,0 +1,141 @@
+"use client";
+
+import { useState } from "react";
+import { ArrowUpRight, CheckCircle2, Layers } from "lucide-react";
+import artifacts from "@/lib/artifacts.json";
+
+const releases = [
+  {
+    version: "v0.4.0",
+    title: "Post-Quantum Passwordless Adapter",
+    badge: "CURRENT · GATES A1–A5 PASS",
+    seed: artifacts.passwordlessAdapter.seed,
+    problemSolved:
+      "Bridges 190,651 B Plonky3 COSE presentations into existing enterprise IAMs (Okta, Keycloak, Spring Boot, Ping) without breaking 4 KB header budgets or crashing legacy JWKS parsers.",
+    highlights: [
+      `RFC 8693 Token Exchange projects ${artifacts.passwordlessAdapter.coseVpBytes.toLocaleString()} B COSE VPs -> ${artifacts.passwordlessAdapter.accessTokenB64uBytes} B (<300 B) opaque Bearer tokens`,
+      `HTTP 200 OK wire & timing symmetry: +1 p50=${artifacts.passwordlessAdapter.tokenRealP50Ms} ms vs -1 p50=${artifacts.passwordlessAdapter.tokenShadowP50Ms} ms (${artifacts.passwordlessAdapter.tokenCombinedReqSec} req/s)`,
+      `RFC 7662 Introspection (${artifacts.passwordlessAdapter.introspectReqSec.toLocaleString()} req/s) + RFC 9964 isolated AKP JWKS + Lean 4 PasswordlessAdapter.lean (4 theorems, 0 sorry)`,
+    ],
+    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/POST_QUANTUM_PASSWORDLESS_ADAPTER.md",
+    docLabel: "Read v0.4.0 Adapter Spec",
+  },
+  {
+    version: "v0.3.5",
+    title: "Klein Bottle Cryptographic State Machine",
+    badge: "GATES K1–K5 PASS",
+    seed: artifacts.kleinBottle.seed,
+    problemSolved:
+      "Neutralizes autonomous AI red-team probing by eliminating HTTP 401/403 and fast-fail timing oracles—absorbing probes onto a stateless O(1) -1 shadow manifold that self-intersects at D_neck.",
+    highlights: [
+      `ConstantTimeTwistPadder equalizes +1 (${artifacts.kleinBottle.realP50Ms} ms p50) and -1 (${artifacts.kleinBottle.shadowP50Ms} ms p50) over identically sized ${artifacts.kleinBottle.tokenWireBytes} B / ${artifacts.kleinBottle.challengeWireBytes} B frames`,
+      `110,000-request bot swarm (${artifacts.kleinBottle.swarmThroughputReqSec.toLocaleString()} req/s) writes ${artifacts.kleinBottle.registryNullifierDelta} nullifiers & ${artifacts.kleinBottle.serverStructBytes} B server RAM vs ${artifacts.kleinBottle.botCumulativeDepth10Bytes.toLocaleString()} B bot labyrinth`,
+      `Gate K5 Lean 4 KleinBottle.lean proves shadow absorption & zero registry pollution (6 theorems, 0 sorry)`,
+    ],
+    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/KLEIN_BOTTLE_STATE_MACHINE.md",
+    docLabel: "Read v0.3.5 Klein Bottle Spec",
+  },
+  {
+    version: "v0.3.0",
+    title: "Zero-Handshake Multi-Epoch Offline PQC (Plonky3 AIR)",
+    badge: "GATE 4 SOUNDNESS FIXED",
+    seed: artifacts.plonky3Scaling.seed,
+    problemSolved:
+      "Replaces the unconstrained fri_stark.rs prototype with sound Plonky3 0.8.0 KoalaBear Poseidon2 AIRs + O(1) forward-secret epoch folding for offline autonomy up to t = 365.",
+    highlights: [
+      "TornNoteRatchetAir enforces (C_0, S_t, N_{t,j}, eta, t_max, max_k, aud, nonce, channel_binding) inside polynomial constraints; zero-trace exploit rejected (false)",
+      "Ratchet t=365: BLAKE3 7.708 ms prove / 1.694 ms verify (149,959 B COSE); SHAKE256 22.080 ms prove / 2.125 ms verify",
+      "O(1) Folded EpochStepAir + SpendStepAir stays constant at 124 KB RAM across t=1..365 (0.825 ms fold / 0.846 ms spend prove)",
+    ],
+    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/releases/v0.3.0-plonky3-offline-pqc.md",
+    docLabel: "Read v0.3.0 Plonky3 Spec",
+  },
+  {
+    version: "v0.2.0",
+    title: "Adversarial Hardening & Curve-Free PQC Foundation",
+    badge: "GATES 1–3 & 5 PASS",
+    seed: artifacts.hardeningV020.seed,
+    problemSolved:
+      "Hardens nullifier-registry, trust-log, and vc-envelope against endpoint clock skew, boundary rollover races, partitioned edge gossip poisoning, AiTM relay phishing, and BN254 breaks.",
+    highlights: [
+      `Gate 1 & 2: EpochGate blocks ${artifacts.hardeningV020.gate1PrecomputeUs} us future ratchet pre-computation; 10,000-device rollover hits ${artifacts.hardeningV020.gate2RolloverOpsSec.toLocaleString()} ops/s (0 boundary replays, peak ${artifacts.hardeningV020.gate2PeakRetained}/96 buckets)`,
+      `Gate 3 & 5: 10 partitioned edges converge in ${artifacts.hardeningV020.gate3GossipConvergenceMs} ms rejecting rogue gossip; 3/3 1-bit AiTM mutations fail`,
+      "Ships SignatureSuite::HybridPq (Ed25519 + SLH-DSA-SHA2-FORS), tripwire decoys, velocity breakers, BlindRelay & ShardWal",
+    ],
+    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/releases/v0.2.0-hardening.md",
+    docLabel: "Read v0.2.0 Hardening Spec",
+  },
+];
+
+export function ReleaseTimeline() {
+  const [selected, setSelected] = useState(releases[0].version);
+  const active = releases.find((r) => r.version === selected) ?? releases[0];
+
+  return (
+    <section className="story-simulations" id="release-timeline">
+      <div className="story-container">
+        <div className="story-section-heading">
+          <div className="story-eyebrow">
+            <Layers size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 5 }} />
+            RELEASE-WISE ARCHITECTURE EVOLUTION · v0.2.0 → v0.4.0
+          </div>
+          <h2>Trace every defense milestone <span>in 60 seconds.</span></h2>
+          <p>
+            Verified across <strong>{artifacts.rustWorkspace.testsPassed}/{artifacts.rustWorkspace.testsPassed} Rust tests</strong> ({artifacts.rustWorkspace.crates} crates) and <strong>{artifacts.lean.theoremCount} Lean 4 theorems</strong> ({artifacts.lean.modules.length} modules, 0 <code>sorry</code>).
+          </p>
+        </div>
+
+        <div className="sim-tabs">
+          {releases.map((r) => (
+            <button
+              key={r.version}
+              type="button"
+              onClick={() => setSelected(r.version)}
+              className={selected === r.version ? "sim-tab active" : "sim-tab"}
+            >
+              {r.version} · {r.title.split("(")[0].trim()}
+            </button>
+          ))}
+        </div>
+
+        <div className="sandbox-card">
+          <div className="sim-trace-head">
+            <div>
+              <div className="story-eyebrow">{active.version} · {active.badge} · SEED={active.seed}</div>
+              <h3>{active.title}</h3>
+            </div>
+            <a className="doc-pill" href={active.docUrl} target="_blank" rel="noreferrer">
+              {active.docLabel} <ArrowUpRight size={13} />
+            </a>
+          </div>
+
+          <p style={{ margin: "10px 0 16px", color: "#cfe0dc", fontSize: 13, lineHeight: 1.65 }}>
+            {active.problemSolved}
+          </p>
+
+          <div style={{ display: "grid", gap: 10 }}>
+            {active.highlights.map((h) => (
+              <div
+                key={h}
+                style={{
+                  display: "flex",
+                  gap: 10,
+                  alignItems: "flex-start",
+                  padding: "10px 12px",
+                  borderRadius: 10,
+                  background: "rgba(7, 13, 19, 0.78)",
+                  border: "1px solid rgba(155, 241, 212, 0.16)",
+                  fontSize: 12,
+                  color: "#e2eeeb",
+                }}
+              >
+                <CheckCircle2 size={15} style={{ color: "#9bf1d4", flexShrink: 0, marginTop: 1 }} />
+                <span>{h}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

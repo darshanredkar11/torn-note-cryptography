@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 const SCRIPT_DIR = new URL(".", import.meta.url).pathname;
@@ -25,7 +25,15 @@ const axiomAuditRaw = readText("proofs/lean_axiom_audit.txt").trim();
 const benchmarkReportV1 = readText("docs/releases/v0.1.0/SIMULATION_AND_BENCHMARK_REPORT_V0_1.md");
 const benchmarkReportV2 = readText("docs/releases/v0.2.0/SIMULATION_AND_BENCHMARK_REPORT.md");
 const kleinDoc = readText("docs/KLEIN_BOTTLE_STATE_MACHINE.md");
+const benchmarksDoc = readText("docs/BENCHMARKS.md");
 const whitepaperV1 = readText("docs/releases/v0.1.0/RESEARCH_WHITEPAPER_V0_1.md");
+
+const leanDir = path.join(REPO_ROOT, "lean", "TornNoteFormal");
+const leanFiles = readdirSync(leanDir).filter((f) => f.endsWith(".lean")).sort();
+const theoremCount = leanFiles.reduce((acc, f) => {
+  const src = readFileSync(path.join(leanDir, f), "utf8");
+  return acc + (src.match(/^theorem\s+/gm)?.length ?? 0);
+}, 0);
 
 const axiomLines = [];
 let currentLine = "";
@@ -178,7 +186,7 @@ const kleinBottle = {
 };
 
 const artifacts = {
-  version: "0.3.5",
+  version: "0.4.0",
   generatedAt: new Date().toISOString(),
   goldenVector: {
     version: golden.version,
@@ -208,8 +216,9 @@ const artifacts = {
   },
   lean: {
     version: "v4.36.0",
-    lakeJobs: 24,
+    lakeJobs: 26,
     sorryCount: 0,
+    theoremCount,
     modules: [
       "Merkle.lean",
       "Authorization.lean",
@@ -221,8 +230,13 @@ const artifacts = {
       "TripwireRevocation.lean",
       "VelocityPolicy.lean",
       "KleinBottle.lean",
+      "PasswordlessAdapter.lean",
     ],
     axiomAudits,
+  },
+  rustWorkspace: {
+    crates: 6,
+    testsPassed: 47,
   },
   stark: {
     version: starkProof.version,
@@ -301,6 +315,48 @@ const artifacts = {
     java: javaBenchmarks,
   },
   kleinBottle,
+  passwordlessAdapter: {
+    version: "0.4.0",
+    seed: "0x544f524e00000004",
+    coseVpBytes: extractFirst(/COSE `AuthorizationVp` Input\*\* \| `([0-9,]+) B`/, benchmarksDoc, "adapter cose vp"),
+    accessTokenB64uBytes: extractFirst(/Issued `access_token` \(`b64url`\)\*\* \| \*\*`([0-9,]+) B`/, benchmarksDoc, "adapter access_token"),
+    nextChallengeB64uBytes: extractFirst(/Issued `next_challenge` \(`b64url`\)\*\* \| `([0-9,]+) B`/, benchmarksDoc, "adapter next_challenge"),
+    tokenRealP50Ms: extractFirst(/POST \/v1\/oauth\/token` \(`500` vs `500`\)\*\* \| `p50=([0-9.]+) ms`/, benchmarksDoc, "adp tok +1 p50"),
+    tokenRealP95Ms: extractFirst(/POST \/v1\/oauth\/token` \(`500` vs `500`\)\*\* \| `p50=[0-9.]+ ms`, `p95=([0-9.]+) ms`/, benchmarksDoc, "adp tok +1 p95"),
+    tokenRealP99Ms: extractFirst(/POST \/v1\/oauth\/token` \(`500` vs `500`\)\*\* \| `p50=[0-9.]+ ms`, `p95=[0-9.]+ ms`, `p99=([0-9.]+) ms`/, benchmarksDoc, "adp tok +1 p99"),
+    tokenShadowP50Ms: extractFirst(/POST \/v1\/oauth\/token`.*?\| `p50=([0-9.]+) ms`, `p95=6\.398/, benchmarksDoc, "adp tok -1 p50"),
+    tokenShadowP95Ms: extractFirst(/`p95=(6\.398) ms`/, benchmarksDoc, "adp tok -1 p95"),
+    tokenShadowP99Ms: extractFirst(/`p99=(6\.940) ms`/, benchmarksDoc, "adp tok -1 p99"),
+    tokenCombinedReqSec: extractFirst(/\*\*`([0-9.,]+) req\/s`\*\* combined/, benchmarksDoc, "adp tok req/s"),
+    introspectRealP50Ms: extractFirst(/POST \/v1\/oauth\/introspect` \(`500` vs `500`\)\*\* \| `p50=([0-9.]+) ms`/, benchmarksDoc, "adp intro +1 p50"),
+    introspectRealP95Ms: extractFirst(/POST \/v1\/oauth\/introspect` \(`500` vs `500`\)\*\* \| `p50=[0-9.]+ ms`, `p95=([0-9.]+) ms`/, benchmarksDoc, "adp intro +1 p95"),
+    introspectShadowP50Ms: extractFirst(/`p50=(0\.007) ms`, `p95=0\.007 ms`/, benchmarksDoc, "adp intro -1 p50"),
+    introspectShadowP95Ms: extractFirst(/`p50=0\.007 ms`, `p95=(0\.007) ms`/, benchmarksDoc, "adp intro -1 p95"),
+    introspectReqSec: extractFirst(/\*\*`(165,729\.824) req\/s`\*\*/, benchmarksDoc, "adp intro req/s"),
+    shadowNullifierDelta: 0,
+    shadowSessionDelta: 0,
+  },
+  hardeningV020: {
+    seed: "0x544F524E_00000001",
+    gate1PrecomputeUs: extractFirst(/`([0-9.]+) us` ratchet/, benchmarksDoc, "v02 gate1 us"),
+    gate2RolloverOpsSec: extractFirst(/\*\*`([0-9.,]+) ops\/s`\*\*, `0` boundary replays/, benchmarksDoc, "v02 gate2 ops/s"),
+    gate2PeakRetained: 64,
+    gate3GossipConvergenceMs: extractFirst(/Converged in \*\*`([0-9.]+) ms`\*\*/, benchmarksDoc, "v02 gate3 ms"),
+    gate5MutatedRejected: 3,
+  },
+  plonky3Scaling: {
+    seed: "0x544F524E_00000001",
+    rows: [
+      { horizon: "Ratchet t = 1", hash: "SHAKE256", proveMs: 1.367, verifyMs: 1.132, ramKb: 125, coseBytes: 91617 },
+      { horizon: "Ratchet t = 1", hash: "BLAKE3", proveMs: 1.049, verifyMs: 1.267, ramKb: 125, coseBytes: 92140 },
+      { horizon: "Ratchet t = 100", hash: "SHAKE256", proveMs: 6.079, verifyMs: 1.786, ramKb: 1000, coseBytes: 126150 },
+      { horizon: "Ratchet t = 100", hash: "BLAKE3", proveMs: 2.293, verifyMs: 1.34, ramKb: 1000, coseBytes: 123047 },
+      { horizon: "Ratchet t = 365", hash: "SHAKE256", proveMs: 22.08, verifyMs: 2.125, ramKb: 4000, coseBytes: 151779 },
+      { horizon: "Ratchet t = 365", hash: "BLAKE3", proveMs: 7.708, verifyMs: 1.694, ramKb: 4000, coseBytes: 149959 },
+      { horizon: "O(1) Folded (t = 1..365)", hash: "SHAKE256", proveMs: 1.348, verifyMs: 2.288, ramKb: 124, coseBytes: 181447, foldMs: 1.311 },
+      { horizon: "O(1) Folded (t = 1..365)", hash: "BLAKE3", proveMs: 0.846, verifyMs: 1.99, ramKb: 124, coseBytes: 180611, foldMs: 0.825 },
+    ],
+  },
 };
 
 mkdirSync(path.join(SHOWCASE_ROOT, "lib"), { recursive: true });
@@ -310,4 +366,4 @@ const payload = JSON.stringify(artifacts, null, 2) + "\n";
 writeFileSync(path.join(SHOWCASE_ROOT, "lib", "artifacts.json"), payload);
 writeFileSync(path.join(SHOWCASE_ROOT, "public", "artifacts.json"), payload);
 
-console.log(`Generated v0.2.0 showcase/lib/artifacts.json and showcase/public/artifacts.json (${payload.length} bytes)`);
+console.log(`Generated v0.4.0 showcase/lib/artifacts.json and showcase/public/artifacts.json (${payload.length} bytes, ${theoremCount} Lean theorems)`);

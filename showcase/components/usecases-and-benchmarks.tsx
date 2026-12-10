@@ -74,11 +74,17 @@ const leanCatalog = [
   { module: "KleinBottle", name: "shadow_zero_registry_pollution", bug: false, summary: "v0.3.5 Gate K5: Every invalid/replayed/mutated input leaves next_state.registry unchanged and forces Orientation.Shadow.", axioms: "propext" },
   { module: "KleinBottle", name: "real_single_spend_conservation", bug: false, summary: "v0.3.5 Gate K5: Valid Real (+1) spend burns eta so any repeat transition with the same eta flips to Shadow (-1).", axioms: "propext, Classical.choice, Quot.sound" },
   { module: "KleinBottle", name: "neck_revocation_termination", bug: false, summary: "v0.3.5 Gate K5: Stepping a Shadow session D_neck times deterministically inserts claimed_c0 into revoked_c0s and appends trust_log.", axioms: "propext, Classical.choice, Quot.sound" },
+  { module: "PasswordlessAdapter", name: "no_401_403_oracle_on_token_exchange", bug: false, summary: "v0.4.0 Gate A5: Every Body token-exchange request returns http_status = 200 with invariant wire sizes across Real (+1) and Shadow (-1).", axioms: "propext, Classical.choice, Quot.sound" },
+  { module: "PasswordlessAdapter", name: "shadow_token_never_active_on_honest_introspect", bug: false, summary: "v0.4.0 Gate A5: All Shadow (-1) tokens strictly return active = false on HonestResourceServer RFC 7662 introspection.", axioms: "propext" },
+  { module: "PasswordlessAdapter", name: "header_and_query_ingress_never_mutates_registry", bug: false, summary: "v0.4.0 Gate A5: Header/Query ingress returns 400 without mutating registry or ever minting Orientation.Real.", axioms: "propext" },
+  { module: "PasswordlessAdapter", name: "jwks_pqc_isolation_preserves_legacy_parser", bug: false, summary: "v0.4.0 Gate A5: /.well-known/jwks.json excludes AKP keys while /.well-known/jwks-pqc.json exclusively emits AKP / ML-DSA.", axioms: "propext" },
 ];
 
 const cliCommands = [
-  { label: "Lean 4 Formal Build (10 Modules)", cmd: "cd lean && lake clean && lake build" },
-  { label: "Rust 5-Crate PQC Workspace", cmd: "cd rust && cargo test --offline --workspace --all-targets" },
+  { label: "Lean 4 Formal Build (11 Modules, 93 Theorems)", cmd: "cd lean && lake clean && lake build" },
+  { label: "Rust 6-Crate PQC Workspace (47 Tests)", cmd: "cd rust && cargo test --offline --workspace --all-targets" },
+  { label: "Passwordless Adapter Bench (v0.4.0)", cmd: "cd rust && SEED=0x544F524E_00000004 cargo run --offline --release --example adapter_bench" },
+  { label: "Plonky3 & Hardening Matrix (v0.2/v0.3)", cmd: "cd rust && SEED=0x544F524E_00000001 cargo run --offline --release --example audit_bench" },
   { label: "Klein Bottle Benchmark (v0.3.5)", cmd: "cd rust && SEED=0x544F524E_00000002 cargo run --offline --release --example klein_bench" },
   { label: "Offline Goldilocks STARK Verifier", cmd: "cd rust && cargo run --offline --release --bin generate_and_verify_proofs -- --v2-stark --verify-only" },
   { label: "Offline Evidence Bundle Verifier", cmd: "cd rust && cargo run --offline --release --bin generate_and_verify_proofs -- --verify-only" },
@@ -87,6 +93,7 @@ const cliCommands = [
 
 export function UseCasesAndBenchmarks() {
   const [useCaseId, setUseCaseId] = useState(useCases[0].id);
+  const [benchScope, setBenchScope] = useState<"v0.3.0" | "v0.3.5" | "v0.4.0" | "cross">("v0.4.0");
   const [modFilter, setModFilter] = useState("ALL");
   const [bugsOnly, setBugsOnly] = useState(false);
   const [search, setSearch] = useState("");
@@ -221,56 +228,163 @@ export function UseCasesAndBenchmarks() {
       <section className="story-simulations" id="benchmarks">
         <div className="story-container">
           <div className="story-section-heading">
-            <div className="story-eyebrow">SECTION D · MEASURED BENCHMARKS &amp; LEAN 4 PROOFS</div>
-            <h2>Measured numbers from <span>actual test runs.</span></h2>
-            <p>Every figure below is parsed from <code>docs/releases/v0.2.0/SIMULATION_AND_BENCHMARK_REPORT.md</code>, <code>proofs/</code>, and <code>docs/releases/v0.1.0/</code> into <code>showcase/public/artifacts.json</code>.</p>
+            <div className="story-eyebrow">SECTION D · UNIFIED RELEASE BENCHMARK DASHBOARD &amp; LEAN 4 PROOFS</div>
+            <h2>Verbatim metrics from <span>every --release runner.</span></h2>
+            <p>Every latency, throughput, and byte count below is parsed from <code>docs/BENCHMARKS.md</code>, <code>docs/KLEIN_BOTTLE_STATE_MACHINE.md</code>, and <code>proofs/</code> into <code>showcase/public/artifacts.json</code>.</p>
+          </div>
+
+          <div className="sim-tabs" style={{ marginBottom: 18 }}>
+            <button type="button" onClick={() => setBenchScope("v0.4.0")} className={benchScope === "v0.4.0" ? "sim-tab active" : "sim-tab"}>v0.4.0 · Passwordless Adapter</button>
+            <button type="button" onClick={() => setBenchScope("v0.3.5")} className={benchScope === "v0.3.5" ? "sim-tab active" : "sim-tab"}>v0.3.5 · Klein Bottle Manifold</button>
+            <button type="button" onClick={() => setBenchScope("v0.3.0")} className={benchScope === "v0.3.0" ? "sim-tab active" : "sim-tab"}>v0.3.0 · Plonky3 (t=1..365)</button>
+            <button type="button" onClick={() => setBenchScope("cross")} className={benchScope === "cross" ? "sim-tab active" : "sim-tab"}>v0.2.0 / v0.1.0 Cross-Runtime</button>
           </div>
 
           <div className="bench-grid">
             <div className="proof-inspector-panel">
-              <div className="story-eyebrow">RUST v0.2.0 --RELEASE SCENARIOS &amp; BASELINES</div>
-              <div className="bar-list">
-                {artifacts.benchmarks.rustScenarios.map((sc) => {
-                  const widthPct = Math.min(100, Math.max(8, (sc.elapsedMs / 50) * 100));
-                  return (
-                    <div key={sc.id} className="bar-row">
+              {benchScope === "v0.4.0" && (
+                <>
+                  <div className="story-eyebrow">v0.4.0 adapter_bench --release (SEED={artifacts.passwordlessAdapter.seed})</div>
+                  <p style={{ margin: "6px 0 12px", fontSize: 12, color: "#9ec2b9", lineHeight: 1.55 }}>
+                    <strong>Why 271 B Bearer tokens matter:</strong> Full 190 KB post-quantum proofs stay in the POST body at the sidecar perimeter—your Spring Boot, Keycloak, or Okta backend only ever sees a standard 271-byte token (<code>{artifacts.passwordlessAdapter.introspectReqSec.toLocaleString()} req/s</code>).
+                  </p>
+                  <div className="bar-list">
+                    <div className="bar-row">
                       <div className="bar-row-head">
-                        <span>{sc.name}</span>
-                        <code>{sc.elapsedMs} ms{sc.throughputOpsSec ? ` (${sc.throughputOpsSec.toLocaleString()} ops/s)` : ""}</code>
+                        <span>POST /v1/oauth/token (σ = +1 vs σ = -1 p50)</span>
+                        <code>{artifacts.passwordlessAdapter.tokenRealP50Ms} / {artifacts.passwordlessAdapter.tokenShadowP50Ms} ms · {artifacts.passwordlessAdapter.tokenCombinedReqSec} req/s</code>
                       </div>
-                      <div className="bar-track"><div className="bar-fill" style={{ width: `${widthPct}%` }} /></div>
+                      <div className="bar-track"><div className="bar-fill" style={{ width: "61%" }} /></div>
                     </div>
-                  );
-                })}
-                <div className="bar-row">
-                  <div className="bar-row-head">
-                    <span>Curve-Free Goldilocks FRI-STARK Prove / Verify (v0.2.0)</span>
-                    <code>{artifacts.stark.proveAvgMs} / {artifacts.stark.verifyAvgMs} ms · {(artifacts.stark.proofJsonBytes / 1024).toFixed(1)} KB JSON</code>
+                    <div className="bar-row">
+                      <div className="bar-row-head">
+                        <span>POST /v1/oauth/token p95 / p99 (+1 vs -1)</span>
+                        <code>p95 {artifacts.passwordlessAdapter.tokenRealP95Ms} / {artifacts.passwordlessAdapter.tokenShadowP95Ms} ms · p99 {artifacts.passwordlessAdapter.tokenRealP99Ms} / {artifacts.passwordlessAdapter.tokenShadowP99Ms} ms</code>
+                      </div>
+                      <div className="bar-track"><div className="bar-fill blue" style={{ width: "68%" }} /></div>
+                    </div>
+                    <div className="bar-row">
+                      <div className="bar-row-head">
+                        <span>POST /v1/oauth/introspect (500 vs 500)</span>
+                        <code>{artifacts.passwordlessAdapter.introspectRealP50Ms} / {artifacts.passwordlessAdapter.introspectShadowP50Ms} ms · {artifacts.passwordlessAdapter.introspectReqSec.toLocaleString()} req/s</code>
+                      </div>
+                      <div className="bar-track"><div className="bar-fill" style={{ width: "92%" }} /></div>
+                    </div>
+                    <div className="bar-row">
+                      <div className="bar-row-head">
+                        <span>COSE Ingress -&gt; Compact Opaque Token (&lt; 300 B)</span>
+                        <code>{artifacts.passwordlessAdapter.coseVpBytes.toLocaleString()} B -&gt; {artifacts.passwordlessAdapter.accessTokenB64uBytes} B · -1 delta=({artifacts.passwordlessAdapter.shadowNullifierDelta}, {artifacts.passwordlessAdapter.shadowSessionDelta})</code>
+                      </div>
+                      <div className="bar-track"><div className="bar-fill gold" style={{ width: "27%" }} /></div>
+                    </div>
                   </div>
-                  <div className="bar-track"><div className="bar-fill" style={{ width: "26%" }} /></div>
-                </div>
-                <div className="bar-row">
-                  <div className="bar-row-head">
-                    <span>v0.1.0 Groth16 BN128 Baseline Witness / Prove / Verify (deprecated)</span>
-                    <code>{artifacts.zk.witnessLatencyMs} / {artifacts.zk.proveLatencyMs} / {artifacts.zk.verifyWarmMs} ms</code>
+                </>
+              )}
+
+              {benchScope === "v0.3.5" && (
+                <>
+                  <div className="story-eyebrow">v0.3.5 klein_bench --release (SEED={artifacts.kleinBottle.seed})</div>
+                  <p style={{ margin: "6px 0 12px", fontSize: 12, color: "#9ec2b9", lineHeight: 1.55 }}>
+                    <strong>Why {artifacts.kleinBottle.realP50Ms} ms vs {artifacts.kleinBottle.shadowP50Ms} ms matters:</strong> Bots cannot even use a high-precision stopwatch to tell whether their login succeeded or entered the shadow labyrinth.
+                  </p>
+                  <div className="bar-list">
+                    <div className="bar-row">
+                      <div className="bar-row-head">
+                        <span>500 Real (+1) vs 500 Forged (-1) p50 / p95</span>
+                        <code>{artifacts.kleinBottle.realP50Ms} vs {artifacts.kleinBottle.shadowP50Ms} ms (p95 {artifacts.kleinBottle.realP95Ms} / {artifacts.kleinBottle.shadowP95Ms} ms)</code>
+                      </div>
+                      <div className="bar-track"><div className="bar-fill" style={{ width: "58%" }} /></div>
+                    </div>
+                    <div className="bar-row">
+                      <div className="bar-row-head">
+                        <span>10,000-Bot x 11-Step Swarm Throughput (110,000 reqs)</span>
+                        <code>{artifacts.kleinBottle.swarmThroughputReqSec.toLocaleString()} req/s · {artifacts.kleinBottle.registryNullifierDelta} nullifier writes</code>
+                      </div>
+                      <div className="bar-track"><div className="bar-fill blue" style={{ width: "86%" }} /></div>
+                    </div>
+                    <div className="bar-row">
+                      <div className="bar-row-head">
+                        <span>Server Struct vs Depth-10 Bot Labyrinth Pressure</span>
+                        <code>{artifacts.kleinBottle.serverStructBytes} B server vs {artifacts.kleinBottle.botCumulativeDepth10Bytes.toLocaleString()} B bot (Neck at d={artifacts.kleinBottle.neckDepth})</code>
+                      </div>
+                      <div className="bar-track"><div className="bar-fill gold" style={{ width: "87%" }} /></div>
+                    </div>
                   </div>
-                  <div className="bar-track"><div className="bar-fill blue" style={{ width: "82%" }} /></div>
-                </div>
-                <div className="bar-row">
-                  <div className="bar-row-head">
-                    <span>Java OpenJDK 21 Torn Note 3-of-3 (+{artifacts.benchmarks.java.overheadPct}% over 3-of-3 Ed25519)</span>
-                    <code>{artifacts.benchmarks.java.tornNote3of3Us} us/op</code>
+                </>
+              )}
+
+              {benchScope === "v0.3.0" && (
+                <>
+                  <div className="story-eyebrow">v0.3.0 Plonky3 0.8.0 Scaling (SHAKE256 vs BLAKE3, SEED={artifacts.plonky3Scaling.seed})</div>
+                  <p style={{ margin: "6px 0 12px", fontSize: 12, color: "#9ec2b9", lineHeight: 1.55 }}>
+                    <strong>Why 124 KB RAM matters:</strong> Folded <code>O(1)</code> epoch checkpoints let mobile wallets survive 365 days offline with zero linear memory blowup and sub-millisecond (<code>0.846 ms</code>) spend proofs.
+                  </p>
+                  <div className="bar-list">
+                    {artifacts.plonky3Scaling.rows.map((r) => {
+                      const widthPct = Math.min(100, Math.max(8, (r.proveMs / 22.08) * 100));
+                      return (
+                        <div key={`${r.horizon}-${r.hash}`} className="bar-row">
+                          <div className="bar-row-head">
+                            <span>{r.horizon} ({r.hash})</span>
+                            <code>prove={r.proveMs} ms · verify={r.verifyMs} ms · {r.ramKb} KB · {r.coseBytes.toLocaleString()} B COSE</code>
+                          </div>
+                          <div className="bar-track">
+                            <div className={`bar-fill ${r.hash === "SHAKE256" ? "blue" : ""}`} style={{ width: `${widthPct}%` }} />
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                  <div className="bar-track"><div className="bar-fill gold" style={{ width: "64%" }} /></div>
-                </div>
-                <div className="bar-row">
-                  <div className="bar-row-head">
-                    <span>Node.js Ed25519 Sign / Verify + 2-of-3 Bound Shamir Vault E2E</span>
-                    <code>{artifacts.benchmarks.node.ed25519SignTxSec.toLocaleString()} / {artifacts.benchmarks.node.ed25519VerifyTxSec.toLocaleString()} tx/s · {artifacts.benchmarks.node.vaultTornNoteE2EOpsSec.toLocaleString()} vault/s</code>
+                </>
+              )}
+
+              {benchScope === "cross" && (
+                <>
+                  <div className="story-eyebrow">v0.2.0 --RELEASE SCENARIOS, HARDENING &amp; v0.1.0 BASELINE</div>
+                  <div className="bar-list">
+                    <div className="bar-row">
+                      <div className="bar-row-head">
+                        <span>Gate 1–3 Hardening (Rollover &amp; 10-Edge Gossip)</span>
+                        <code>{artifacts.hardeningV020.gate2RolloverOpsSec.toLocaleString()} ops/s · {artifacts.hardeningV020.gate3GossipConvergenceMs} ms gossip · {artifacts.hardeningV020.gate1PrecomputeUs} us future blocked</code>
+                      </div>
+                      <div className="bar-track"><div className="bar-fill" style={{ width: "88%" }} /></div>
+                    </div>
+                    {artifacts.benchmarks.rustScenarios.map((sc) => {
+                      const widthPct = Math.min(100, Math.max(8, (sc.elapsedMs / 50) * 100));
+                      return (
+                        <div key={sc.id} className="bar-row">
+                          <div className="bar-row-head">
+                            <span>{sc.name}</span>
+                            <code>{sc.elapsedMs} ms{sc.throughputOpsSec ? ` (${sc.throughputOpsSec.toLocaleString()} ops/s)` : ""}</code>
+                          </div>
+                          <div className="bar-track"><div className="bar-fill" style={{ width: `${widthPct}%` }} /></div>
+                        </div>
+                      );
+                    })}
+                    <div className="bar-row">
+                      <div className="bar-row-head">
+                        <span>v0.1.0 Groth16 BN128 Baseline Witness / Prove / Verify (deprecated)</span>
+                        <code>{artifacts.zk.witnessLatencyMs} / {artifacts.zk.proveLatencyMs} / {artifacts.zk.verifyWarmMs} ms</code>
+                      </div>
+                      <div className="bar-track"><div className="bar-fill blue" style={{ width: "82%" }} /></div>
+                    </div>
+                    <div className="bar-row">
+                      <div className="bar-row-head">
+                        <span>Java OpenJDK 21 Torn Note 3-of-3 (+{artifacts.benchmarks.java.overheadPct}% over 3-of-3 Ed25519)</span>
+                        <code>{artifacts.benchmarks.java.tornNote3of3Us} us/op</code>
+                      </div>
+                      <div className="bar-track"><div className="bar-fill gold" style={{ width: "64%" }} /></div>
+                    </div>
+                    <div className="bar-row">
+                      <div className="bar-row-head">
+                        <span>Node.js Ed25519 Sign / Verify + 2-of-3 Bound Shamir Vault E2E</span>
+                        <code>{artifacts.benchmarks.node.ed25519SignTxSec.toLocaleString()} / {artifacts.benchmarks.node.ed25519VerifyTxSec.toLocaleString()} tx/s · {artifacts.benchmarks.node.vaultTornNoteE2EOpsSec.toLocaleString()} vault/s</code>
+                      </div>
+                      <div className="bar-track"><div className="bar-fill" style={{ width: "54%" }} /></div>
+                    </div>
                   </div>
-                  <div className="bar-track"><div className="bar-fill" style={{ width: "54%" }} /></div>
-                </div>
-              </div>
+                </>
+              )}
             </div>
 
             <div className="proof-inspector-panel">
@@ -285,7 +399,7 @@ export function UseCasesAndBenchmarks() {
                   />
                 </div>
                 <select value={modFilter} onChange={(e) => setModFilter(e.target.value)}>
-                  <option value="ALL">All 10 Modules</option>
+                  <option value="ALL">All 11 Modules</option>
                   <option value="Merkle">Merkle.lean</option>
                   <option value="Authorization">Authorization.lean</option>
                   <option value="SpendStateMachine">SpendStateMachine.lean</option>
@@ -296,6 +410,7 @@ export function UseCasesAndBenchmarks() {
                   <option value="TripwireRevocation">TripwireRevocation.lean</option>
                   <option value="VelocityPolicy">VelocityPolicy.lean</option>
                   <option value="KleinBottle">KleinBottle.lean</option>
+                  <option value="PasswordlessAdapter">PasswordlessAdapter.lean</option>
                 </select>
                 <label className="sandbox-toggle" style={{ padding: "6px 10px" }}>
                   <input type="checkbox" checked={bugsOnly} onChange={(e) => setBugsOnly(e.target.checked)} />

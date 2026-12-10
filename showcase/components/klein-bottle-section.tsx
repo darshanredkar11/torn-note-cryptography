@@ -13,7 +13,7 @@ export function KleinBottleSection() {
   const neckActive = mode === "shadow" && depth >= kb.neckDepth;
 
   return (
-    <section className="story-protocol-suite" id="klein-bottle">
+    <section className="story-protocol-suite" id="klein-bottle-depth">
       <div className="story-container">
         <div className="protocol-box">
           <div className="protocol-top-bar">
