@@ -82,11 +82,16 @@ const leanCatalog = [
   { module: "SurgicalRevocation", name: "decoyed_leaf_flips_to_shadow_without_registry_write", bug: false, summary: "v0.5.0 Gate R5: Surgically decoyed leaves flip to Orientation.Shadow at HTTP 200 with zero NullifierRegistry writes.", axioms: "propext" },
   { module: "SurgicalRevocation", name: "single_pass_leaf_pre_expired_after_spend", bug: false, summary: "v0.5.0 Gate R5: Once a single-pass leaf completes Real (+1), replays carrying the same nullifier flip to Shadow (-1).", axioms: "propext, Classical.choice, Quot.sound" },
   { module: "SurgicalRevocation", name: "address_blind_scope_isolation", bug: false, summary: "v0.5.0 Gate R5: Mis-scoped (aud or routeScope mismatch) leaves flip silently to Shadow (-1) without mutating registry.", axioms: "propext, Classical.choice, Quot.sound" },
+  { module: "EntangledMesh", name: "psi_order_independent_convergence", bug: false, summary: "v0.6.0 Gate M5: Commutative XOR accumulators over permuted active nullifier/decoy lists converge to identical Psi_t.", axioms: "propext, Quot.sound" },
+  { module: "EntangledMesh", name: "hydration_guarantees_no_stale_spend", bug: false, summary: "v0.6.0 Gate M5: Unhydrated replicas reject spends (503); post-hydration replicas reject every peer-spent nullifier.", axioms: "propext" },
+  { module: "EntangledMesh", name: "tenant_isolation_noninterference", bug: false, summary: "v0.6.0 Gate M5: Transitions, decoys, or floods on Tenant A preserve every distinct Tenant B state unchanged.", axioms: "propext, Classical.choice, Quot.sound" },
+  { module: "EntangledMesh", name: "rogue_join_never_mutates_mesh_state", bug: false, summary: "v0.6.0 Gate M5: Unauthorized peer join twists to Shadow (-1) revealing 0 peers with 0 routing/registry mutation.", axioms: "propext" },
 ];
 
 const cliCommands = [
-  { label: "Lean 4 Formal Build (12 Modules, 97 Theorems)", cmd: "cd lean && lake clean && lake build" },
-  { label: "Rust 6-Crate PQC Workspace (52 Tests)", cmd: "cd rust && cargo test --offline --workspace --all-targets" },
+  { label: "Lean 4 Formal Build (13 Modules, 102 Theorems)", cmd: "cd lean && lake clean && lake build" },
+  { label: "Rust 8-Crate PQC Workspace (56 Tests)", cmd: "cd rust && cargo test --offline --workspace --all-targets" },
+  { label: "Entangled Mesh & Proxy Bench (v0.6.0)", cmd: "cd rust && SEED=0x544F524E_00000006 cargo run --offline --release -p torn-note-server --example mesh_bench" },
   { label: "Surgical Decoy Bench (v0.5.0)", cmd: "cd rust && SEED=0x544F524E_00000005 cargo run --offline --release --example surgical_revocation_bench" },
   { label: "Passwordless Adapter Bench (v0.4.0)", cmd: "cd rust && SEED=0x544F524E_00000004 cargo run --offline --release --example adapter_bench" },
   { label: "Plonky3 & Hardening Matrix (v0.2/v0.3)", cmd: "cd rust && SEED=0x544F524E_00000001 cargo run --offline --release --example audit_bench" },
@@ -98,7 +103,7 @@ const cliCommands = [
 
 export function UseCasesAndBenchmarks() {
   const [useCaseId, setUseCaseId] = useState(useCases[0].id);
-  const [benchScope, setBenchScope] = useState<"v0.5.0" | "v0.4.0" | "v0.3.5" | "v0.3.0" | "cross">("v0.5.0");
+  const [benchScope, setBenchScope] = useState<"v0.6.0" | "v0.5.0" | "v0.4.0" | "v0.3.5" | "v0.3.0" | "cross">("v0.6.0");
   const [modFilter, setModFilter] = useState("ALL");
   const [bugsOnly, setBugsOnly] = useState(false);
   const [search, setSearch] = useState("");
@@ -239,6 +244,7 @@ export function UseCasesAndBenchmarks() {
           </div>
 
           <div className="sim-tabs" style={{ marginBottom: 18 }}>
+            <button type="button" onClick={() => setBenchScope("v0.6.0")} className={benchScope === "v0.6.0" ? "sim-tab active" : "sim-tab"}>v0.6.0 · Entangled Mesh &amp; Server</button>
             <button type="button" onClick={() => setBenchScope("v0.5.0")} className={benchScope === "v0.5.0" ? "sim-tab active" : "sim-tab"}>v0.5.0 · Surgical Decoys</button>
             <button type="button" onClick={() => setBenchScope("v0.4.0")} className={benchScope === "v0.4.0" ? "sim-tab active" : "sim-tab"}>v0.4.0 · Passwordless Adapter</button>
             <button type="button" onClick={() => setBenchScope("v0.3.5")} className={benchScope === "v0.3.5" ? "sim-tab active" : "sim-tab"}>v0.3.5 · Klein Bottle Manifold</button>
@@ -248,6 +254,45 @@ export function UseCasesAndBenchmarks() {
 
           <div className="bench-grid">
             <div className="proof-inspector-panel">
+              {benchScope === "v0.6.0" && (
+                <>
+                  <div className="story-eyebrow">v0.6.0 mesh_bench --release (SEED={artifacts.entangledMesh.seed})</div>
+                  <p style={{ margin: "6px 0 12px", fontSize: 12, color: "#9ec2b9", lineHeight: 1.55 }}>
+                    <strong>Coordinator-free XOR convergence:</strong> Identical active epochs exchange <strong>0 bytes</strong> (<code>{artifacts.entangledMesh.identicalSyncUs} us</code>), divergent epochs reconcile in <strong>1 RTT</strong> before <code>/readyz</code> flips <code>503 -&gt; 200 OK</code>, and <code>torn-note-server</code> absorbs shadow traffic at <strong>{artifacts.entangledMesh.serverShadowReqSec.toLocaleString()} req/s</strong>.
+                  </p>
+                  <div className="bar-list">
+                    <div className="bar-row">
+                      <div className="bar-row-head">
+                        <span>Identical Psi_t == Psi_t Fast Path (Zero Wire Bytes)</span>
+                        <code>{artifacts.entangledMesh.identicalSyncBytes} B transferred · {artifacts.entangledMesh.identicalSyncUs} us</code>
+                      </div>
+                      <div className="bar-track"><div className="bar-fill" style={{ width: "96%" }} /></div>
+                    </div>
+                    <div className="bar-row">
+                      <div className="bar-row-head">
+                        <span>1,000-Delta Symmetric-Difference 1-RTT Sync</span>
+                        <code>{artifacts.entangledMesh.delta1000SyncMs} ms · {artifacts.entangledMesh.delta1000WireBytes.toLocaleString()} B</code>
+                      </div>
+                      <div className="bar-track"><div className="bar-fill blue" style={{ width: "68%" }} /></div>
+                    </div>
+                    <div className="bar-row">
+                      <div className="bar-row-head">
+                        <span>Cold Replica 1-RTT /readyz Hydration (3 Epochs)</span>
+                        <code>{artifacts.entangledMesh.coldHydrationMs} ms · {artifacts.entangledMesh.coldHydrationBytes.toLocaleString()} B</code>
+                      </div>
+                      <div className="bar-track"><div className="bar-fill blue" style={{ width: "74%" }} /></div>
+                    </div>
+                    <div className="bar-row">
+                      <div className="bar-row-head">
+                        <span>torn-note-server Shadow Absorption Soak (5,000 reqs)</span>
+                        <code>{artifacts.entangledMesh.serverShadowReqSec.toLocaleString()} req/s · Multi-Tenant + /metrics</code>
+                      </div>
+                      <div className="bar-track"><div className="bar-fill gold" style={{ width: "88%" }} /></div>
+                    </div>
+                  </div>
+                </>
+              )}
+
               {benchScope === "v0.5.0" && (
                 <>
                   <div className="story-eyebrow">v0.5.0 surgical_revocation_bench --release (SEED={artifacts.surgicalRevocation.seed})</div>

@@ -39,8 +39,8 @@ if [[ "$SCENARIO" == "all" || "$SCENARIO" == "v2-all" ]]; then
 
   echo ""
   echo ">>> [3/4] Node.js Protocol & Identity Vault Benchmarks"
-  (cd "$ROOT_DIR/node" && npm test)
-  (cd "$ROOT_DIR/node" && node benchmark.js)
+  (cd "$ROOT_DIR/implementations/node" && npm test)
+  (cd "$ROOT_DIR/implementations/node" && node benchmark.js)
 
   echo ""
   echo ">>> [4/4] Groth16 ZK Proof Verification (if proofs/groth16_proof.json present)"

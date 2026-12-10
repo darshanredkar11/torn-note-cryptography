@@ -179,6 +179,7 @@ class TransactionBindingV1Test {
     @Test
     void matchesCrossLanguageV1GoldenVectorWalletEnvelope() throws Exception {
         Path goldenPath = Stream.of(
+                        Path.of("../../../vectors/v1_golden.json"),
                         Path.of("../../vectors/v1_golden.json"),
                         Path.of("../vectors/v1_golden.json"),
                         Path.of("vectors/v1_golden.json"))

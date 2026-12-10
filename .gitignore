@@ -1,4 +1,4 @@
-node/node_modules/
+implementations/node/node_modules/
 showcase/node_modules/
 showcase/.next/
 showcase/out/
@@ -8,9 +8,9 @@ zk/circuit/node_modules/
 zk/circuit/build/
 zk/circuit/**/*.ptau
 zk/circuit/**/*.zkey
-java/.gradle/
-java/build/
-java/business-identity-wallet/build/
+implementations/java/.gradle/
+implementations/java/build/
+implementations/java/business-identity-wallet/build/
 lean/.lake/
 rust/target/
 docs/paper/*.aux

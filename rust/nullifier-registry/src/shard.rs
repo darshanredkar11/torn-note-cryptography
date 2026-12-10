@@ -318,6 +318,63 @@ impl NullifierShard {
         self.records.get(eta)
     }
 
+    /// Export all consumed nullifier records in `epoch_t` for 1-RTT mesh reconciliation.
+    pub fn export_epoch_records(&self, epoch_t: u64) -> Vec<SpendReceipt> {
+        let Some(etas) = self.epoch_buckets.get(&epoch_t) else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(etas.len());
+        for eta in etas {
+            if let Some(rec) = self.records.get(eta) {
+                out.push(rec.receipt.clone());
+            }
+        }
+        out
+    }
+
+    /// Idempotently import a peer-verified `SpendReceipt` for `note_epoch` during 1-RTT mesh sync.
+    /// Verifies signature and shard routing before recording; returns `Ok(true)` if newly inserted.
+    pub fn import_epoch_record(
+        &mut self,
+        note_epoch: u64,
+        receipt: SpendReceipt,
+    ) -> Result<bool, RegistryError> {
+        if note_epoch < self.min_retained_epoch {
+            return Ok(false);
+        }
+        let target = route_shard(&receipt.eta, self.num_shards)?;
+        if target != self.shard_id {
+            return Err(RegistryError::WrongShard {
+                expected: target,
+                got: self.shard_id,
+            });
+        }
+        receipt.verify()?;
+        if let Some(existing) = self.records.get(&receipt.eta) {
+            if existing.receipt.tx_digest == receipt.tx_digest
+                && existing.receipt.batch_id == receipt.batch_id
+            {
+                return Ok(false);
+            }
+            return Err(RegistryError::DoubleSpendConflict {
+                eta_hex: hex::encode(receipt.eta),
+                existing_tx_hex: hex::encode(existing.receipt.tx_digest),
+                attempted_tx_hex: hex::encode(receipt.tx_digest),
+            });
+        }
+        let eta = receipt.eta;
+        self.records.insert(
+            eta,
+            NullifierRecord {
+                status: SpendStatus::Consumed,
+                commit_count: 1,
+                receipt,
+            },
+        );
+        self.epoch_buckets.entry(note_epoch).or_default().push(eta);
+        Ok(true)
+    }
+
     pub fn unanchored_count(&self) -> usize {
         self.unanchored_etas.len()
     }

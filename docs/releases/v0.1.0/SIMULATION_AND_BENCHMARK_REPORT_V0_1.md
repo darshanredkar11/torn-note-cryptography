@@ -78,7 +78,7 @@ Public signal order `[root, batch_id, nullifier, txDigest]`:
 
 ## 3. Real-World Scenario Suites (`--release`)
 
-Implemented in [`rust/vc-envelope/tests/real_world_scenarios.rs`](../../../rust/vc-envelope/tests/real_world_scenarios.rs), [`rust/vc-envelope/src/bin/simulate.rs`](../../../rust/vc-envelope/src/bin/simulate.rs), and [`node/real-world-scenarios.test.js`](../../../node/real-world-scenarios.test.js).
+Implemented in [`rust/vc-envelope/tests/real_world_scenarios.rs`](../../../rust/vc-envelope/tests/real_world_scenarios.rs), [`rust/vc-envelope/src/bin/simulate.rs`](../../../rust/vc-envelope/src/bin/simulate.rs), and [`node/real-world-scenarios.test.js`](../../../implementations/node/real-world-scenarios.test.js).
 
 ```mermaid
 sequenceDiagram

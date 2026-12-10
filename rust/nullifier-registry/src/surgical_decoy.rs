@@ -153,4 +153,12 @@ impl SurgicalDecoyTable {
             .get(&epoch_t)
             .is_some_and(|set| set.contains(&leaf_addr))
     }
+
+    /// Snapshot sorted decoyed `LeafAddress` entries for `epoch_t` for commutative mesh sync.
+    pub fn epoch_decoys(&self, epoch_t: u64) -> Vec<LeafAddress> {
+        self.buckets
+            .get(&epoch_t)
+            .map(|set| set.iter().copied().collect())
+            .unwrap_or_default()
+    }
 }

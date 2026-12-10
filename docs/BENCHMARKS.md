@@ -1,4 +1,4 @@
-# Consolidated Reproducible Benchmarks (`v0.3.0` → `v0.4.0`)
+# Consolidated Reproducible Benchmarks (`v0.2.0` → `v0.6.0`)
 
 Every metric in this ledger is taken verbatim from deterministic `--release` benchmark executions on this workspace. Zero numbers are estimated or hand-adjusted.
 
@@ -8,8 +8,9 @@ Every metric in this ledger is taken verbatim from deterministic `--release` ben
 
 | Release Scope | Exact Command | Deterministic Seed |
 |---|---|---|
-| **Formal Proofs (All 12 Modules)** | `cd lean && lake clean && lake build` | N/A (`97` theorems, `0` `sorry`) |
-| **Full Rust Workspace (`52/52` Tests)** | `cd rust && CARGO_INCREMENTAL=0 RUSTFLAGS="-C debuginfo=0" cargo test --offline --workspace --all-targets` | `0x544F524E_00000001`, `..._0002`, `..._0004`, `..._0005` |
+| **Formal Proofs (All 13 Modules)** | `cd lean && lake clean && lake build` | N/A (`102` theorems, `0` `sorry`) |
+| **Full Rust Workspace (`56/56` Tests)** | `cd rust && CARGO_INCREMENTAL=0 RUSTFLAGS="-C debuginfo=0" cargo test --offline --workspace --all-targets` | `0x544F524E_00000001`, `..._0002`, `..._0004`, `..._0005`, `..._0006` |
+| **`v0.6.0` Entangled Mesh & Server (`mesh_bench`)** | `cd rust && cargo run --offline --release -p torn-note-server --example mesh_bench` | `0x544F524E_00000006` |
 | **`v0.5.0` Surgical Decoys (`surgical_revocation_bench`)** | `cd rust && SEED=0x544F524E_00000005 CARGO_INCREMENTAL=0 cargo run --offline --release --example surgical_revocation_bench` | `0x544F524E_00000005` |
 | **`v0.2.0` + `v0.3.0` (`audit_bench`)** | `cd rust && SEED=0x544F524E_00000001 CARGO_INCREMENTAL=0 cargo run --offline --release --example audit_bench` | `0x544F524E_00000001` |
 | **`v0.3.5` Klein Bottle (`klein_bench`)** | `cd rust && SEED=0x544F524E_00000002 CARGO_INCREMENTAL=0 cargo run --offline --release --example klein_bench` | `0x544F524E_00000002` |
@@ -74,3 +75,12 @@ Every metric in this ledger is taken verbatim from deterministic `--release` ben
 - **Sibling Isolation Under Single $C_0$ (Gate R3):** Minted `10` siblings (`L_1..L_10`) sharing one $C_0$, decoyed `L_3` $\to$ `L_3` flipped to $\sigma = -1$ with **`0` `NullifierRegistry` writes**, while **`9/9` healthy siblings** authenticated on $\sigma = +1$.
 - **Bounded `1,000`-Epoch Rotation Memory (Gate R4):** Processed `1,000` epochs $\times$ `1,000` decoys/epoch (`1,000,000` total decoy operations) under `delta = 1` $\to$ retained **`2` epoch buckets**, **`2,000` leaves**, **`64,128 B` estimated heap** ($O(\text{active window})$).
 - **Timing Parity (`200` healthy vs `200` decoyed):** Healthy $\sigma = +1$: `p50 = 5.760 ms`, `p95 = 5.938 ms` \| Decoyed $\sigma = -1$: `p50 = 5.690 ms`, `p95 = 5.909 ms`.
+
+---
+
+## 6. `v0.6.0` Entangled State-Vector Mesh & `torn-note-server` (`mesh_bench`)
+
+- **Identical `Psi_t == Psi_t` Fast Path (`500` checks):** **`0 B` wire transfer**, avg **`291.13 us`**.
+- **1-RTT Symmetric-Difference Reconciliation (`1,000` dirty nullifiers):** Converged `psi_a == psi_b` in **`33.901 ms`** (`192,064 B` wire transfer).
+- **Cold Replica 1-RTT `/readyz` Hydration (`3` active epochs `[9..=11]`):** Converged in **`50.899 ms`** (`288,128 B` wire transfer), flipping `/readyz` `503 -> 200 OK`.
+- **Multi-Tenant `torn-note-server` `/v1/oauth/token` Shadow Absorption (`5,000` requests):** **`83,204 req/s`** (`60.093 ms` total), `944 B` Prometheus `/metrics` output.

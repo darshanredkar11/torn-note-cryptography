@@ -940,6 +940,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "torn-note-mesh"
+version = "0.6.0"
+dependencies = [
+ "blake3",
+ "ed25519-dalek",
+ "hex",
+ "serde",
+ "thiserror",
+ "torn-note-nullifier-registry",
+ "torn-note-trust-log",
+ "torn-note-vc-envelope",
+]
+
+[[package]]
 name = "torn-note-nullifier-registry"
 version = "0.2.0"
 dependencies = [
@@ -964,6 +978,26 @@ dependencies = [
  "sha2",
  "thiserror",
  "torn-note-trust-log",
+]
+
+[[package]]
+name = "torn-note-server"
+version = "0.6.0"
+dependencies = [
+ "blake3",
+ "ciborium",
+ "ed25519-dalek",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "torn-note-adapter",
+ "torn-note-mesh",
+ "torn-note-nullifier-registry",
+ "torn-note-trust-log",
+ "torn-note-vc-envelope",
+ "torn-note-zk-stark",
 ]
 
 [[package]]

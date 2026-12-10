@@ -16,3 +16,13 @@
  Classical.choice,
  Quot.sound]
 'TornNoteFormal.VelocityPolicy.velocity_bound_invariant' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.KleinBottle.shadow_is_absorbing' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.KleinBottle.shadow_zero_registry_pollution' depends on axioms: [propext]
+'TornNoteFormal.PasswordlessAdapter.no_401_403_oracle_on_token_exchange' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.PasswordlessAdapter.shadow_token_never_active_on_honest_introspect' depends on axioms: [propext]
+'TornNoteFormal.SurgicalRevocation.surgical_decoy_preserves_siblings' does not depend on any axioms
+'TornNoteFormal.SurgicalRevocation.decoyed_leaf_flips_to_shadow_without_registry_write' depends on axioms: [propext]
+'TornNoteFormal.EntangledMesh.psi_order_independent_convergence' depends on axioms: [propext, Quot.sound]
+'TornNoteFormal.EntangledMesh.hydration_guarantees_no_stale_spend' depends on axioms: [propext]
+'TornNoteFormal.EntangledMesh.tenant_isolation_noninterference' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.EntangledMesh.rogue_join_never_mutates_mesh_state' depends on axioms: [propext]

@@ -1,7 +1,7 @@
 # Torn Note: Business Architecture, Enterprise Use Cases & Deployment Blueprint
 
 **Audience:** Security Architects, Payments & Tokenization Engineering Leads, Enterprise Risk & Compliance Teams  
-**Backed By:** Verified [Lean 4 Formalization](../../lean/README.md), [Rust Chain-of-Trust Workspace](../../rust/README.md), [Java V1 WebAuthn Wallet](../../java/business-identity-wallet/README.md), and [Mathematical Operability Reference](MATHEMATICAL_OPERABILITY_REFERENCE.md)
+**Backed By:** Verified [Lean 4 Formalization](../../lean/README.md), [Rust Chain-of-Trust Workspace](../../rust/README.md), [Java V1 WebAuthn Wallet](../../implementations/java/business-identity-wallet/README.md), and [Mathematical Operability Reference](MATHEMATICAL_OPERABILITY_REFERENCE.md)
 
 ---
 
@@ -365,7 +365,7 @@ Enterprises do not need a "rip-and-replace" ledger migration to capture Torn Not
 
 ### Phase A: High-Value Internal API & Treasury Authorization Guard (Drop-In Sidecar)
 - **Target Use Case:** Beneficiary bank changes, large treasury disbursements, cloud root-account actions, and production deployment approvals.
-- **Architecture:** Deploy [`java/business-identity-wallet`](../../java/business-identity-wallet/README.md) (`TransactionEnvelopeV1` + WebAuthn `BoundAuthorizationStore`) or a stateless Torn Note verification gate in front of existing payment orchestrators (such as the planned Hyperswitch integration).
+- **Architecture:** Deploy [`java/business-identity-wallet`](../../implementations/java/business-identity-wallet/README.md) (`TransactionEnvelopeV1` + WebAuthn `BoundAuthorizationStore`) or a stateless Torn Note verification gate in front of existing payment orchestrators (such as the planned Hyperswitch integration).
 - **Value Delivered:** Immediate 3-of-3 split-custody protection, no blind signing across approver devices, and exact action binding with ~1.4% cryptographic latency delta over standard 3-of-3 Ed25519.
 
 ### Phase B: Multi-Party B2B Voucher & Delegated Settlement Network

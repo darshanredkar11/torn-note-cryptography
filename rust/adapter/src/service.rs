@@ -377,12 +377,34 @@ impl TornNoteAdapter {
 
     /// `POST /v1/oauth/introspect` (RFC 7662 Introspection + stateless `-1` shadow labyrinth).
     pub fn introspect_token(&mut self, req: IntrospectInput) -> Result<IntrospectResponse, AdapterError> {
+        self.introspect_token_with_key_fallback(&[], req)
+    }
+
+    /// Zero-downtime introspection verifying the active `K_trap` first and falling back to
+    /// non-retired previous `KleinBottleStateMachine` keys during active key rotation overlap.
+    pub fn introspect_token_with_key_fallback(
+        &mut self,
+        previous_kleins: &[&KleinBottleStateMachine],
+        req: IntrospectInput,
+    ) -> Result<IntrospectResponse, AdapterError> {
         let is_authenticated_rp = self.verify_rp_secret(req.rp_secret.as_deref());
         let token_cbor = b64url_decode(req.token.trim()).unwrap_or_else(|_| req.token.as_bytes().to_vec());
 
-        if let Ok((Orientation::RealPlusOne, _depth, _c0)) =
-            self.klein.inspect_orientation_internal(&token_cbor)
-        {
+        // Find matching active or overlapping previous Klein verifier.
+        let mut matched_prev_idx: Option<usize> = None;
+        let mut inspected = self.klein.inspect_orientation_internal(&token_cbor);
+        if inspected.is_err() {
+            for (idx, prev) in previous_kleins.iter().enumerate() {
+                let candidate = prev.inspect_orientation_internal(&token_cbor);
+                if candidate.is_ok() {
+                    matched_prev_idx = Some(idx);
+                    inspected = candidate;
+                    break;
+                }
+            }
+        }
+
+        if let Ok((Orientation::RealPlusOne, _depth, _c0)) = inspected {
             if is_authenticated_rp {
                 let token_hash = *blake3::hash(&token_cbor).as_bytes();
                 if let Some(claims) = self.real_sessions.get(&token_hash) {
@@ -413,8 +435,11 @@ impl TornNoteAdapter {
         }
 
         // Shadow manifold (-1) or malformed/forged token: stateless O(1) RAM labyrinth step + Neck trap.
+        let active_klein = matched_prev_idx
+            .map(|idx| previous_kleins[idx])
+            .unwrap_or(&self.klein);
         let mut wrefs: Vec<&mut Witness> = self.witnesses.iter_mut().collect();
-        let step = self.klein.advance_shadow_session(
+        let step = active_klein.advance_shadow_session(
             &token_cbor,
             &req.probe_payload,
             Some(KleinNeckSink {

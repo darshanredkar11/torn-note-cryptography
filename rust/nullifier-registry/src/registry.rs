@@ -178,6 +178,25 @@ impl NullifierRegistry {
         self.shards[shard_id as usize].get_record(eta).is_some()
     }
 
+    /// Export all consumed nullifier records for `epoch_t` across all deterministic shards.
+    pub fn export_epoch_records(&self, epoch_t: u64) -> Vec<SpendReceipt> {
+        let mut out = Vec::new();
+        for s in &self.shards {
+            out.extend(s.export_epoch_records(epoch_t));
+        }
+        out
+    }
+
+    /// Idempotently import a peer-verified `SpendReceipt` for `note_epoch` into its routed shard.
+    pub fn import_epoch_record(
+        &mut self,
+        note_epoch: u64,
+        receipt: SpendReceipt,
+    ) -> Result<bool, RegistryError> {
+        let shard_id = self.shard_id_for(&receipt.eta);
+        self.shards[shard_id as usize].import_epoch_record(note_epoch, receipt)
+    }
+
     pub fn commit(
         &mut self,
         eta: [u8; 32],

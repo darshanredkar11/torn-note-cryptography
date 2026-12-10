@@ -185,7 +185,12 @@ const proofArtifacts = [
 'TornNoteFormal.PasswordlessAdapter.no_401_403_oracle_on_token_exchange' -> [propext, Classical.choice, Quot.sound]
 'TornNoteFormal.PasswordlessAdapter.shadow_token_never_active_on_honest_introspect' -> [propext]
 'TornNoteFormal.PasswordlessAdapter.header_and_query_ingress_never_mutates_registry' -> [propext]
-'TornNoteFormal.PasswordlessAdapter.jwks_pqc_isolation_preserves_legacy_parser' -> [propext]`,
+'TornNoteFormal.PasswordlessAdapter.jwks_pqc_isolation_preserves_legacy_parser' -> [propext]
+'TornNoteFormal.SurgicalRevocation.surgical_decoy_preserves_siblings' -> NO AXIOMS
+'TornNoteFormal.EntangledMesh.psi_order_independent_convergence' -> [propext, Quot.sound]
+'TornNoteFormal.EntangledMesh.hydration_guarantees_no_stale_spend' -> [propext]
+'TornNoteFormal.EntangledMesh.tenant_isolation_noninterference' -> [propext, Classical.choice, Quot.sound]
+'TornNoteFormal.EntangledMesh.rogue_join_never_mutates_mesh_state' -> [propext]`,
   },
   {
     id: "groth16",
@@ -370,10 +375,41 @@ export function StoryExperience() {
         <div className="story-container auth-ribbon-inner">
           <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/tree/main/lean/TornNoteFormal" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> Lean 4: {artifacts.lean.theoremCount} Theorems · {artifacts.lean.modules.length} Modules · 0 sorry</a>
           <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> Rust {artifacts.rustWorkspace.testsPassed}/{artifacts.rustWorkspace.testsPassed} Tests ({artifacts.rustWorkspace.crates} Crates)</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/ENTANGLED_MESH_SERVER.md" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> v0.6.0 Mesh ({artifacts.entangledMesh.serverShadowReqSec.toLocaleString()} req/s)</a>
           <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/SURGICAL_LEAF_DECOY_REVOCATION.md" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> v0.5.0 Surgical Decoys (9/9 Siblings Safe)</a>
           <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/POST_QUANTUM_PASSWORDLESS_ADAPTER.md" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> v0.4.0 Sidecar ({artifacts.passwordlessAdapter.accessTokenB64uBytes} B Token)</a>
-          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/KLEIN_BOTTLE_STATE_MACHINE.md" target="_blank" rel="noreferrer">Klein Bottle Spec</a>
           <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noreferrer">Benchmarks</a>
+        </div>
+      </section>
+
+      <section className="story-trust-chain" id="pick-your-role" style={{ paddingTop: 28, paddingBottom: 14 }}>
+        <div className="story-container">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
+            <div className="story-eyebrow">PICK YOUR ROLE · 60-SECOND ONBOARDING</div>
+            <span style={{ fontSize: 12, color: "#9ec2b9" }}>Jump straight to the operational guide built for your job</span>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
+            <a className="sandbox-card" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/guides/DEVELOPERS.md" target="_blank" rel="noreferrer" style={{ textDecoration: "none", padding: 14, display: "block" }}>
+              <div className="story-eyebrow" style={{ marginBottom: 4 }}>DEVELOPER</div>
+              <strong style={{ color: "#e8f6f2", fontSize: 14 }}>2-Tier OAuth &amp; SDKs</strong>
+              <p style={{ margin: "6px 0 0", fontSize: 12, color: "#9ec2b9" }}>Integrate RFC 8693 login + RFC 7662 introspection in Spring Boot, Node, or Go in 15 mins.</p>
+            </a>
+            <a className="sandbox-card" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/guides/DEVOPS.md" target="_blank" rel="noreferrer" style={{ textDecoration: "none", padding: 14, display: "block" }}>
+              <div className="story-eyebrow" style={{ marginBottom: 4 }}>DEVOPS / PLATFORM</div>
+              <strong style={{ color: "#e8f6f2", fontSize: 14 }}>Kubernetes &amp; /readyz</strong>
+              <p style={{ margin: "6px 0 0", fontSize: 12, color: "#9ec2b9" }}>Deploy torn-note-server with 1-RTT Psi_t hydration probes and zero-downtime key rotation.</p>
+            </a>
+            <a className="sandbox-card" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/guides/SRE.md" target="_blank" rel="noreferrer" style={{ textDecoration: "none", padding: 14, display: "block" }}>
+              <div className="story-eyebrow" style={{ marginBottom: 4 }}>SRE / SECOPS</div>
+              <strong style={{ color: "#e8f6f2", fontSize: 14 }}>Prometheus &amp; Surgical Decoys</strong>
+              <p style={{ margin: "6px 0 0", fontSize: 12, color: "#9ec2b9" }}>Alert on shadow floods, ingest /admin/v1/siem, and poison leaked leaves with zero outages.</p>
+            </a>
+            <a className="sandbox-card" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/guides/CTO_EXECUTIVE_BRIEF.md" target="_blank" rel="noreferrer" style={{ textDecoration: "none", padding: 14, display: "block" }}>
+              <div className="story-eyebrow" style={{ marginBottom: 4 }}>CTO / CISO</div>
+              <strong style={{ color: "#e8f6f2", fontSize: 14 }}>Executive Brief &amp; TCO</strong>
+              <p style={{ margin: "6px 0 0", fontSize: 12, color: "#9ec2b9" }}>Cut bot WAF bills ({artifacts.kleinBottle.serverStructBytes} B server RAM vs {artifacts.kleinBottle.botCumulativeDepth10Bytes.toLocaleString()} B), PQ readiness &amp; 102 theorems.</p>
+            </a>
+          </div>
         </div>
       </section>
 

@@ -144,7 +144,7 @@ test('leaf and txDigest use injective length-prefixed encoding and gate legacy r
 
 test('matches cross-language v1_golden.json core and bound vectors', () => {
   const golden = JSON.parse(
-    fs.readFileSync(new URL('../vectors/v1_golden.json', import.meta.url), 'utf8'),
+    fs.readFileSync(new URL('../../vectors/v1_golden.json', import.meta.url), 'utf8'),
   );
   assert.equal(EMPTY_LEAF.toString('hex'), golden.emptyLeafHex);
 

@@ -6,9 +6,24 @@ import artifacts from "@/lib/artifacts.json";
 
 const releases = [
   {
+    version: "v0.6.0",
+    title: "Entangled State-Vector Mesh & torn-note-server Proxy",
+    badge: "CURRENT · GATES M1–M5 PASS",
+    seed: artifacts.entangledMesh.seed,
+    problemSolved:
+      "Replaces heavy Raft/consensus coordination with deterministic XOR peer discovery, Klein-gated peer admission, 32-byte commutative Psi_t accumulators, 1-RTT /readyz hydration (503 -> 200), multi-tenant KeyRing rotation, Prometheus /metrics, and SIEM streaming.",
+    highlights: [
+      `Gate M1–M2: Identical Psi_t transfers ${artifacts.entangledMesh.identicalSyncBytes} B (${artifacts.entangledMesh.identicalSyncUs} us); 1,000 diffs sync in ${artifacts.entangledMesh.delta1000SyncMs} ms; cold /readyz hydration finishes in ${artifacts.entangledMesh.coldHydrationMs} ms`,
+      `Gate M3–M4: Zero-downtime K_trap / JWKS rotation + Tenant A/B isolation; single torn-note-server absorbs ${artifacts.entangledMesh.serverShadowReqSec.toLocaleString()} req/s shadow load`,
+      `Lean 4 Gate M5 EntangledMesh.lean proves 4 theorems (psi_order_independent_convergence, hydration_guarantees_no_stale_spend, tenant_isolation_noninterference, rogue_join_never_mutates_mesh_state)`,
+    ],
+    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/ENTANGLED_MESH_SERVER.md",
+    docLabel: "Read v0.6.0 Mesh & Proxy Spec",
+  },
+  {
     version: "v0.5.0",
     title: "Surgical Leaf Decoys & Pre-Expired Single-Pass Revocation",
-    badge: "CURRENT · GATES R1–R5 PASS",
+    badge: "GATES R1–R5 PASS",
     seed: artifacts.surgicalRevocation.seed,
     problemSolved:
       "Eliminates nuclear root/batch CRL outages. Leaves arrive pre-expired (single_pass_ttl=1), know only their own (aud, route_scope, epoch_t, leaf_idx) address, and let operators surgically flip a single leaf onto σ = -1 with zero collateral impact on siblings.",
@@ -92,7 +107,7 @@ export function ReleaseTimeline() {
         <div className="story-section-heading">
           <div className="story-eyebrow">
             <Layers size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 5 }} />
-            RELEASE-WISE ARCHITECTURE EVOLUTION · v0.2.0 → v0.5.0
+            RELEASE-WISE ARCHITECTURE EVOLUTION · v0.2.0 → v0.6.0
           </div>
           <h2>Trace every defense milestone <span>in 60 seconds.</span></h2>
           <p>

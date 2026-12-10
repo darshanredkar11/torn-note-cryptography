@@ -98,7 +98,8 @@ class TornNoteTest {
         Path goldenPath = Stream.of(
                         Path.of("../vectors/v1_golden.json"),
                         Path.of("vectors/v1_golden.json"),
-                        Path.of("../../vectors/v1_golden.json"))
+                        Path.of("../../vectors/v1_golden.json"),
+                        Path.of("../../../vectors/v1_golden.json"))
                 .filter(Files::exists)
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException("vectors/v1_golden.json not found"));

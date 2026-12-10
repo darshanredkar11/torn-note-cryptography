@@ -20,10 +20,10 @@ jobs:
         with:
           node-version: 22
       - name: Run Node test suite
-        working-directory: node
+        working-directory: implementations/node
         run: npm test
       - name: Run identity vault benchmark smoke test
-        working-directory: node
+        working-directory: implementations/node
         env:
           BENCH_ITERATIONS: 10
         run: npm run benchmark:identity-vault

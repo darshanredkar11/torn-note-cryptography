@@ -1,6 +1,6 @@
 {
-  "version": "0.5.0",
-  "generatedAt": "2026-12-10T10:45:21.344Z",
+  "version": "0.6.0",
+  "generatedAt": "2026-12-10T12:08:52.398Z",
   "goldenVector": {
     "version": "v1",
     "emptyLeafHex": "ad970fbf62b5f32d94e58762ab952964fd83daa06fa6d5de7697aaabeb2405fb",
@@ -29,9 +29,9 @@
   },
   "lean": {
     "version": "v4.36.0",
-    "lakeJobs": 28,
+    "lakeJobs": 30,
     "sorryCount": 0,
-    "theoremCount": 97,
+    "theoremCount": 102,
     "modules": [
       "Merkle.lean",
       "Authorization.lean",
@@ -44,7 +44,8 @@
       "VelocityPolicy.lean",
       "KleinBottle.lean",
       "PasswordlessAdapter.lean",
-      "SurgicalRevocation.lean"
+      "SurgicalRevocation.lean",
+      "EntangledMesh.lean"
     ],
     "axiomAudits": [
       {
@@ -158,12 +159,87 @@
           "Quot.sound"
         ],
         "raw": "'TornNoteFormal.VelocityPolicy.velocity_bound_invariant' depends on axioms: [propext, Classical.choice, Quot.sound]"
+      },
+      {
+        "theorem": "TornNoteFormal.KleinBottle.shadow_is_absorbing",
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "raw": "'TornNoteFormal.KleinBottle.shadow_is_absorbing' depends on axioms: [propext, Classical.choice, Quot.sound]"
+      },
+      {
+        "theorem": "TornNoteFormal.KleinBottle.shadow_zero_registry_pollution",
+        "axioms": [
+          "propext"
+        ],
+        "raw": "'TornNoteFormal.KleinBottle.shadow_zero_registry_pollution' depends on axioms: [propext]"
+      },
+      {
+        "theorem": "TornNoteFormal.PasswordlessAdapter.no_401_403_oracle_on_token_exchange",
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "raw": "'TornNoteFormal.PasswordlessAdapter.no_401_403_oracle_on_token_exchange' depends on axioms: [propext, Classical.choice, Quot.sound]"
+      },
+      {
+        "theorem": "TornNoteFormal.PasswordlessAdapter.shadow_token_never_active_on_honest_introspect",
+        "axioms": [
+          "propext"
+        ],
+        "raw": "'TornNoteFormal.PasswordlessAdapter.shadow_token_never_active_on_honest_introspect' depends on axioms: [propext]"
+      },
+      {
+        "theorem": "TornNoteFormal.SurgicalRevocation.surgical_decoy_preserves_siblings",
+        "axioms": [],
+        "raw": "'TornNoteFormal.SurgicalRevocation.surgical_decoy_preserves_siblings' does not depend on any axioms"
+      },
+      {
+        "theorem": "TornNoteFormal.SurgicalRevocation.decoyed_leaf_flips_to_shadow_without_registry_write",
+        "axioms": [
+          "propext"
+        ],
+        "raw": "'TornNoteFormal.SurgicalRevocation.decoyed_leaf_flips_to_shadow_without_registry_write' depends on axioms: [propext]"
+      },
+      {
+        "theorem": "TornNoteFormal.EntangledMesh.psi_order_independent_convergence",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ],
+        "raw": "'TornNoteFormal.EntangledMesh.psi_order_independent_convergence' depends on axioms: [propext, Quot.sound]"
+      },
+      {
+        "theorem": "TornNoteFormal.EntangledMesh.hydration_guarantees_no_stale_spend",
+        "axioms": [
+          "propext"
+        ],
+        "raw": "'TornNoteFormal.EntangledMesh.hydration_guarantees_no_stale_spend' depends on axioms: [propext]"
+      },
+      {
+        "theorem": "TornNoteFormal.EntangledMesh.tenant_isolation_noninterference",
+        "axioms": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ],
+        "raw": "'TornNoteFormal.EntangledMesh.tenant_isolation_noninterference' depends on axioms: [propext, Classical.choice, Quot.sound]"
+      },
+      {
+        "theorem": "TornNoteFormal.EntangledMesh.rogue_join_never_mutates_mesh_state",
+        "axioms": [
+          "propext"
+        ],
+        "raw": "'TornNoteFormal.EntangledMesh.rogue_join_never_mutates_mesh_state' depends on axioms: [propext]"
       }
     ]
   },
   "rustWorkspace": {
-    "crates": 6,
-    "testsPassed": 52
+    "crates": 8,
+    "testsPassed": 56
   },
   "stark": {
     "version": "v0.2.0",
@@ -604,5 +680,16 @@
     "healthyP95Ms": 5.938,
     "decoyedP50Ms": 5.69,
     "decoyedP95Ms": 5.909
+  },
+  "entangledMesh": {
+    "version": "0.6.0",
+    "seed": "0x544F524E_00000006",
+    "identicalSyncBytes": 0,
+    "identicalSyncUs": 291.13,
+    "delta1000SyncMs": 33.901,
+    "delta1000WireBytes": 192064,
+    "coldHydrationMs": 50.899,
+    "coldHydrationBytes": 288128,
+    "serverShadowReqSec": 83204
   }
 }

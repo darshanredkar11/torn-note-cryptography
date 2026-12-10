@@ -4,11 +4,11 @@ on:
   push:
     branches: [main, use-case/business-identity-wallet]
     paths:
-      - 'java/**'
+      - 'implementations/java/**'
       - '.github/workflows/business-identity-wallet.yml'
   pull_request:
     paths:
-      - 'java/**'
+      - 'implementations/java/**'
       - '.github/workflows/business-identity-wallet.yml'
 
 jobs:
@@ -40,13 +40,13 @@ jobs:
           done
           test "$(docker exec torn-note-mongo mongosh --quiet --eval 'rs.status().myState')" = "1"
       - name: Build library and business wallet
-        run: gradle -p java clean test :business-identity-wallet:test :business-identity-wallet:installDist :business-identity-wallet:compare -Piterations=1000
+        run: gradle -p implementations/java clean test :business-identity-wallet:test :business-identity-wallet:installDist :business-identity-wallet:compare -Piterations=1000
 
       - name: Live HTTP smoke test
         shell: bash
         run: |
           set -euo pipefail
-          APP="java/business-identity-wallet/build/install/business-identity-wallet/bin/business-identity-wallet"
+          APP="implementations/java/business-identity-wallet/build/install/business-identity-wallet/bin/business-identity-wallet"
           PORT=18080 "$APP" >/tmp/torn-note-wallet.log 2>&1 &
           PID=$!
           trap 'kill "$PID" 2>/dev/null || true' EXIT

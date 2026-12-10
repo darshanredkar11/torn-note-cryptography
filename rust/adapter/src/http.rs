@@ -45,7 +45,7 @@ struct JsonIntrospectBody {
     token: String,
 }
 
-fn json_response<T: Serialize>(status: u16, reason: &'static str, body: &T) -> HttpResponse {
+pub fn json_response<T: Serialize>(status: u16, reason: &'static str, body: &T) -> HttpResponse {
     HttpResponse {
         status,
         reason,
@@ -54,7 +54,7 @@ fn json_response<T: Serialize>(status: u16, reason: &'static str, body: &T) -> H
     }
 }
 
-fn jwks_response<T: Serialize>(body: &T) -> HttpResponse {
+pub fn jwks_response<T: Serialize>(body: &T) -> HttpResponse {
     HttpResponse {
         status: 200,
         reason: "OK",
@@ -63,7 +63,7 @@ fn jwks_response<T: Serialize>(body: &T) -> HttpResponse {
     }
 }
 
-fn error_response(status: u16, reason: &'static str, code: &'static str, desc: String) -> HttpResponse {
+pub fn error_response(status: u16, reason: &'static str, code: &'static str, desc: String) -> HttpResponse {
     json_response(
         status,
         reason,
@@ -104,6 +104,15 @@ fn decode_hex_32(input: &str) -> Result<[u8; 32], String> {
 /// Enforces POST-body binary ingress (`application/cose` or `application/x-www-form-urlencoded`)
 /// strictly rejecting `subject_token` / `AuthorizationVp` in query strings, cookies, or headers.
 pub fn handle_http_request(adapter: &mut TornNoteAdapter, req: &HttpRequest, now_ms: u64) -> HttpResponse {
+    handle_http_request_with_fallback(adapter, &[], req, now_ms)
+}
+
+pub fn handle_http_request_with_fallback(
+    adapter: &mut TornNoteAdapter,
+    previous_kleins: &[&torn_note_vc_envelope::klein_manifold::KleinBottleStateMachine],
+    req: &HttpRequest,
+    now_ms: u64,
+) -> HttpResponse {
     if req.body.len() > MAX_ADAPTER_BODY_BYTES {
         return error_response(
             413,
@@ -138,7 +147,9 @@ pub fn handle_http_request(adapter: &mut TornNoteAdapter, req: &HttpRequest, now
             "POST-body ingress required for /v1/oauth/token; GET/query ingress is forbidden".to_string(),
         ),
 
-        ("POST", "/v1/oauth/introspect") => handle_introspect_post(adapter, req, now_ms),
+        ("POST", "/v1/oauth/introspect") => {
+            handle_introspect_post_with_fallback(adapter, previous_kleins, req, now_ms)
+        }
 
         _ => error_response(404, "Not Found", "not_found", "unknown adapter endpoint".to_string()),
     }
@@ -348,8 +359,9 @@ fn handle_oauth_token_post(
     }
 }
 
-fn handle_introspect_post(
+fn handle_introspect_post_with_fallback(
     adapter: &mut TornNoteAdapter,
+    previous_kleins: &[&torn_note_vc_envelope::klein_manifold::KleinBottleStateMachine],
     req: &HttpRequest,
     now_ms: u64,
 ) -> HttpResponse {
@@ -382,18 +394,21 @@ fn handle_introspect_post(
         params.get("token").cloned().unwrap_or_default()
     };
 
-    match adapter.introspect_token(IntrospectInput {
-        token,
-        rp_secret,
-        probe_payload: req.body.clone(),
-        now_ms,
-    }) {
+    match adapter.introspect_token_with_key_fallback(
+        previous_kleins,
+        IntrospectInput {
+            token,
+            rp_secret,
+            probe_payload: req.body.clone(),
+            now_ms,
+        },
+    ) {
         Ok(res) => json_response(200, "OK", &res),
         Err(e) => error_response(500, "Internal Server Error", "server_error", e.to_string()),
     }
 }
 
-fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, (u16, &'static str, String)> {
+pub fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, (u16, &'static str, String)> {
     let mut reader = BufReader::new(
         stream
             .try_clone()
@@ -463,7 +478,7 @@ fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, (u16, &'stat
     })
 }
 
-fn write_http_response(stream: &mut TcpStream, resp: &HttpResponse) {
+pub fn write_http_response(stream: &mut TcpStream, resp: &HttpResponse) {
     let head = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         resp.status,

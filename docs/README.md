@@ -1,6 +1,15 @@
 # Torn Note Documentation Index
 
-The documentation is organized by **release evolution** (`v0.1.0` $\to$ `v0.4.0`), consolidated **benchmarks**, and **timeless core mathematics & enterprise architecture**.
+The documentation is organized by **role**, **release evolution** (`v0.1.0` $\to$ `v0.6.0`), consolidated **benchmarks**, and **timeless core mathematics & enterprise architecture**.
+
+## Start By Role
+
+| If You Are A... | Start Here | What You Get |
+|---|---|---|
+| **Developer** | [`guides/DEVELOPERS.md`](guides/DEVELOPERS.md) | 2-tier OAuth integration (`/v1/auth/challenge`, `/v1/oauth/token`, `/v1/oauth/introspect`), Spring/Node snippets, JWKS isolation |
+| **DevOps / Platform Engineer** | [`guides/DEVOPS.md`](guides/DEVOPS.md) | Building `torn-note-server`, Kubernetes `/healthz` + `/readyz` probes, zero-downtime `K_trap` rotation, multi-tenancy |
+| **SRE / Security Ops** | [`guides/SRE.md`](guides/SRE.md) | Prometheus alerts (`/metrics`), SIEM ingestion (`/admin/v1/siem`), Zero-CRL surgical leaf decoy runbook (`/admin/v1/decoy-leaf`) |
+| **CTO / CISO / Architect** | [`guides/CTO_EXECUTIVE_BRIEF.md`](guides/CTO_EXECUTIVE_BRIEF.md) | Business risk analysis, WAF/bot TCO reduction (`296 B` vs `87,008 B`), quantum posture & compliance adoption roadmap |
 
 ```mermaid
 flowchart LR
@@ -9,6 +18,7 @@ flowchart LR
     V3 --> V35["v0.3.5\nKlein Bottle Manifold"]
     V35 --> V4["v0.4.0\nPasswordless Adapter"]
     V4 --> V5["v0.5.0\nSurgical Leaf Decoys"]
+    V5 --> V6["v0.6.0\nEntangled Mesh & Proxy"]
 ```
 
 ---
@@ -17,6 +27,7 @@ flowchart LR
 
 | Release | Core Capability | Spec Doc | Formal Proof / Adversarial Gate | Benchmark Runner |
 |---|---|---|---|---|
+| **`v0.6.0`** | **Entangled Mesh & Proxy (`torn-note-mesh`, `torn-note-server`):** XOR discovery, Klein node admission, 32 B $\Psi_t$, 1-RTT `/readyz` hydration, multi-tenancy, `KeyRing` rotation, `/metrics` & SIEM | [`ENTANGLED_MESH_SERVER.md`](ENTANGLED_MESH_SERVER.md) | Gates M1–M4 (`adversarial_mesh_gates.rs`) + Gate M5 ([`EntangledMesh.lean`](../lean/TornNoteFormal/EntangledMesh.lean)) | `cargo run --offline --release -p torn-note-server --example mesh_bench` |
 | **`v0.5.0`** | **Zero-CRL Surgical Leaf Decoys:** Address-blind `LeafAddress`, single-pass TTL (`1`), `O(window)` `SurgicalDecoyTable` flipping only compromised leaves to `-1` | [`SURGICAL_LEAF_DECOY_REVOCATION.md`](SURGICAL_LEAF_DECOY_REVOCATION.md) | Gates R1–R4 (`adversarial_surgical_revocation.rs`) + Gate R5 ([`SurgicalRevocation.lean`](../lean/TornNoteFormal/SurgicalRevocation.lean)) | `SEED=0x544F524E_00000005 cargo run --offline --release --example surgical_revocation_bench` |
 | **`v0.4.0`** | Drop-in RFC 8693 / RFC 7662 / RFC 9964 `AKP` Passwordless Sidecar (`torn-note-adapter`) | [`POST_QUANTUM_PASSWORDLESS_ADAPTER.md`](POST_QUANTUM_PASSWORDLESS_ADAPTER.md) | Gates A1–A4 (`adversarial_adapter_gates.rs`) + Gate A5 ([`PasswordlessAdapter.lean`](../lean/TornNoteFormal/PasswordlessAdapter.lean)) | `SEED=0x544F524E_00000004 cargo run --offline --release --example adapter_bench` |
 | **`v0.3.5`** | Non-orientable Klein Bottle state machine ($\sigma \in \{+1, -1\}$), twist padder, $O(1)$ vs $O(N)$ labyrinth, Neck CRL | [`KLEIN_BOTTLE_STATE_MACHINE.md`](KLEIN_BOTTLE_STATE_MACHINE.md) | Gates K1–K4 (`adversarial_klein_bottle.rs`) + Gate K5 ([`KleinBottle.lean`](../lean/TornNoteFormal/KleinBottle.lean)) | `SEED=0x544F524E_00000002 cargo run --offline --release --example klein_bench` |

@@ -8,6 +8,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Hardware HSM/KMS signer integration for NIST `ML-DSA-65` and multi-organization WAN witness quorum benchmarks.
 
+## [0.6.0] - 2026-12-10
+
+### Added
+- **Entangled State-Vector Mesh ([`rust/mesh/`](rust/mesh/), `torn-note-mesh`):**
+  - Deterministic XOR-metric peer discovery (`NodeId = BLAKE3("TORN-NODE/v6\0" || pk)`, `XorRoutingTable`) with zero central coordinator.
+  - Klein-gated single-pass Node Admission (`admit_peer_single_pass`): rogue joins twist silently to `Orientation::ShadowMinusOne`, disclosing `0` real peers with `0` routing/registry mutations.
+  - Order-independent 32-byte per-epoch state vector `Psi_t = BLAKE3("TORN-PSI/v6\0" || epoch_t || nullifier_xor || decoy_xor || crl_root)`, 0-byte identical-state fast path (`291.13 us`), 1-RTT symmetric-difference reconciliation (`1,000` diffs converged in `33.901 ms` / `192,064 B`), and strict `/readyz` (`503` $\to$ `200 OK`) hydration gating (`50.899 ms` across `3` active epochs).
+- **Deployable Multi-Tenant Proxy ([`rust/server/`](rust/server/), `torn-note-server`):**
+  - Multi-tenant `TenantContext` isolation (`X-Tenant-Id`), zero-downtime overlapping `KeyRing` rotation (`K_trap` fallback introspection + overlapping active/previous JWKS `kid`s), multi-threaded `TcpListener` binary, `/healthz`, `/readyz`, Prometheus `/metrics`, authenticated SRE surgical decoy API (`POST /admin/v1/decoy-leaf`) with 1-RTT mesh push, and structured JSON `TrustLog` SIEM exporter (`/admin/v1/siem`).
+  - Verified `torn-note-server` shadow absorption throughput at **`83,204 req/s`** (`5,000` requests in `60.093 ms`, `SEED=0x544F524E_00000006`).
+- **Lean 4 Gate M5 ([`EntangledMesh.lean`](lean/TornNoteFormal/EntangledMesh.lean)):** Proved `psi_order_independent_convergence`, `hydration_guarantees_no_stale_spend`, `tenant_isolation_noninterference`, and `rogue_join_never_mutates_mesh_state` across `30` Lake jobs (`13` modules, `102` theorems, `0` `sorry`, `0` custom axioms).
+- **Documentation & Role Guides:** Added [`docs/ENTANGLED_MESH_SERVER.md`](docs/ENTANGLED_MESH_SERVER.md) and role-specific onboarding under [`docs/guides/`](docs/guides/DEVELOPERS.md) (`DEVELOPERS.md`, `DEVOPS.md`, `SRE.md`, `CTO_EXECUTIVE_BRIEF.md`).
+
+### Changed
+- **Repository Restructure:** Moved non-Rust reference implementations (`java/`, `node/`) under [`implementations/`](implementations/README.md) with preserved Git history and updated CI/simulation/test paths (`56/56` Rust workspace tests across `8` crates; `54/54` Node.js tests).
+
 ## [0.5.0] - 2026-12-10
 
 ### Added
@@ -76,7 +92,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Locked Lean 4, Rust, Java 21, Node.js, and Circom `2.2.3` runtimes to [`vectors/v1_golden.json`](vectors/v1_golden.json).
 - Shipped [`rust/trust-log/`](rust/trust-log/), [`rust/nullifier-registry/`](rust/nullifier-registry/), and [`rust/vc-envelope/`](rust/vc-envelope/) with W3C VCDM 2.0 / RFC 9942 / RFC 9943 support and synchronized `v0.1.0` whitepapers.
 
-[Unreleased]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.2.0...v0.4.0
 [0.3.5]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.2.0...HEAD

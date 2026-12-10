@@ -7,6 +7,8 @@ members = [
   "vc-envelope",
   "zk-stark",
   "oblivious-relay",
+  "mesh",
+  "server",
 ]
 
 [workspace.dependencies]

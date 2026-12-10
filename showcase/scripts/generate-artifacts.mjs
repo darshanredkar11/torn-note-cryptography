@@ -187,7 +187,7 @@ const kleinBottle = {
 };
 
 const artifacts = {
-  version: "0.5.0",
+  version: "0.6.0",
   generatedAt: new Date().toISOString(),
   goldenVector: {
     version: golden.version,
@@ -217,7 +217,7 @@ const artifacts = {
   },
   lean: {
     version: "v4.36.0",
-    lakeJobs: 28,
+    lakeJobs: 30,
     sorryCount: 0,
     theoremCount,
     modules: [
@@ -233,12 +233,13 @@ const artifacts = {
       "KleinBottle.lean",
       "PasswordlessAdapter.lean",
       "SurgicalRevocation.lean",
+      "EntangledMesh.lean",
     ],
     axiomAudits,
   },
   rustWorkspace: {
-    crates: 6,
-    testsPassed: 52,
+    crates: 8,
+    testsPassed: 56,
   },
   stark: {
     version: starkProof.version,
@@ -372,6 +373,17 @@ const artifacts = {
     decoyedP50Ms: extractFirst(/decoyed `-1` `p50=([0-9.]+) ms`/, surgicalDoc, "surgical decoyed p50"),
     decoyedP95Ms: extractFirst(/decoyed `-1` `p50=[0-9.]+ ms` \(`p95=([0-9.]+) ms`\)/, surgicalDoc, "surgical decoyed p95"),
   },
+  entangledMesh: {
+    version: "0.6.0",
+    seed: "0x544F524E_00000006",
+    identicalSyncBytes: extractFirst(/Fast Path \(`500` checks\):\*\* \*\*`([0-9,]+) B` wire/, benchmarksDoc, "mesh identical bytes"),
+    identicalSyncUs: extractFirst(/Fast Path \(`500` checks\):\*\* \*\*`0 B` wire transfer\*\*, avg \*\*`([0-9.]+) us`\*\*/, benchmarksDoc, "mesh identical us"),
+    delta1000SyncMs: extractFirst(/dirty nullifiers\):\*\* Converged `psi_a == psi_b` in \*\*`([0-9.]+) ms`\*\*/, benchmarksDoc, "mesh 1000 delta ms"),
+    delta1000WireBytes: extractFirst(/dirty nullifiers\):\*\* Converged `psi_a == psi_b` in \*\*`[0-9.]+ ms`\*\* \(`([0-9,]+) B` wire/, benchmarksDoc, "mesh 1000 wire bytes"),
+    coldHydrationMs: extractFirst(/Hydration \(`3` active epochs .*?\):\*\* Converged in \*\*`([0-9.]+) ms`\*\*/, benchmarksDoc, "mesh hydration ms"),
+    coldHydrationBytes: extractFirst(/Hydration \(`3` active epochs .*?\):\*\* Converged in \*\*`[0-9.]+ ms`\*\* \(`([0-9,]+) B` wire/, benchmarksDoc, "mesh hydration bytes"),
+    serverShadowReqSec: extractFirst(/Shadow Absorption \(`5,000` requests\):\*\* \*\*`([0-9,]+) req\/s`\*\*/, benchmarksDoc, "server shadow req/s"),
+  },
 };
 
 mkdirSync(path.join(SHOWCASE_ROOT, "lib"), { recursive: true });
@@ -381,4 +393,4 @@ const payload = JSON.stringify(artifacts, null, 2) + "\n";
 writeFileSync(path.join(SHOWCASE_ROOT, "lib", "artifacts.json"), payload);
 writeFileSync(path.join(SHOWCASE_ROOT, "public", "artifacts.json"), payload);
 
-console.log(`Generated v0.5.0 showcase/lib/artifacts.json and showcase/public/artifacts.json (${payload.length} bytes, ${theoremCount} Lean theorems)`);
+console.log(`Generated v0.6.0 showcase/lib/artifacts.json and showcase/public/artifacts.json (${payload.length} bytes, ${theoremCount} Lean theorems)`);

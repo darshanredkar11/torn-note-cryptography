@@ -1,0 +1,28 @@
+[package]
+name = "torn-note-server"
+version = "0.6.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Deployable multi-tenant Torn Note proxy server wrapping torn-note-adapter, KleinBottleStateMachine, torn-note-mesh, Prometheus /metrics, and SIEM TrustLog streaming"
+
+[[bin]]
+name = "torn-note-server"
+path = "src/main.rs"
+
+[dependencies]
+blake3 = "1.8"
+ciborium = "0.2"
+ed25519-dalek = { version = "2", features = ["pkcs8"] }
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+torn-note-adapter = { path = "../adapter" }
+torn-note-mesh = { path = "../mesh" }
+torn-note-nullifier-registry = { path = "../nullifier-registry" }
+torn-note-trust-log = { path = "../trust-log" }
+torn-note-vc-envelope = { path = "../vc-envelope" }
+
+[dev-dependencies]
+torn-note-zk-stark = { path = "../zk-stark" }
