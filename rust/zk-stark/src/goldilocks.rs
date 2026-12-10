@@ -100,7 +100,7 @@ impl GoldilocksField {
 
     /// Exact primitive N-th root of unity in Goldilocks for any power of 2 N <= 2^32.
     pub fn root_of_unity(n: usize) -> Result<Self, FieldError> {
-        if n == 0 || !n.is_power_of_two() || n > (1usize << 32) {
+        if n == 0 || !n.is_power_of_two() || (n as u64) > (1u64 << 32) {
             return Err(FieldError::InvalidDomainSize(n));
         }
         let exp = (GOLDILOCKS_PRIME - 1) / (n as u64);

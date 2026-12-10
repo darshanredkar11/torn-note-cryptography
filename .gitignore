@@ -21,6 +21,8 @@ docs/paper/*.fls
 docs/paper/*.fdb_latexmk
 docs/paper/*.pdf
 *.class
+__pycache__/
+*.py[cod]
 .idea/
 .vscode/
 .DS_Store

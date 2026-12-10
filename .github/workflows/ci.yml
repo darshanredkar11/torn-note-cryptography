@@ -40,7 +40,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --all-targets
+      - run: cargo test --locked --workspace --all-targets -- --test-threads=1
         working-directory: rust
   showcase:
     runs-on: ubuntu-latest

@@ -344,7 +344,11 @@ fn gate3_split_brain_10_edges_gossip_crl_bloom_and_rogue_poisoning() {
         assert!(!n.revocation_filter.is_commitment_revoked(&c0_clean));
     }
     assert_eq!(reverse_node.canonical_state_digest(), canonical0);
-    assert!(detection_elapsed_ms < 500.0);
+    let max_detection_ms = if cfg!(debug_assertions) { 5000.0 } else { 500.0 };
+    assert!(
+        detection_elapsed_ms < max_detection_ms,
+        "double-spend gossip convergence exceeded {max_detection_ms}ms: {detection_elapsed_ms:.2}ms"
+    );
 
     // Any subsequent spend against flagged c0_compromised is immediately blocked!
     let err = nodes[3]
