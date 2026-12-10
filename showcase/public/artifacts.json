@@ -1,6 +1,6 @@
 {
-  "version": "0.4.0",
-  "generatedAt": "2026-12-10T09:48:44.892Z",
+  "version": "0.5.0",
+  "generatedAt": "2026-12-10T10:45:21.344Z",
   "goldenVector": {
     "version": "v1",
     "emptyLeafHex": "ad970fbf62b5f32d94e58762ab952964fd83daa06fa6d5de7697aaabeb2405fb",
@@ -29,9 +29,9 @@
   },
   "lean": {
     "version": "v4.36.0",
-    "lakeJobs": 26,
+    "lakeJobs": 28,
     "sorryCount": 0,
-    "theoremCount": 93,
+    "theoremCount": 97,
     "modules": [
       "Merkle.lean",
       "Authorization.lean",
@@ -43,7 +43,8 @@
       "TripwireRevocation.lean",
       "VelocityPolicy.lean",
       "KleinBottle.lean",
-      "PasswordlessAdapter.lean"
+      "PasswordlessAdapter.lean",
+      "SurgicalRevocation.lean"
     ],
     "axiomAudits": [
       {
@@ -162,7 +163,7 @@
   },
   "rustWorkspace": {
     "crates": 6,
-    "testsPassed": 47
+    "testsPassed": 52
   },
   "stark": {
     "version": "v0.2.0",
@@ -590,5 +591,18 @@
         "foldMs": 0.825
       }
     ]
+  },
+  "surgicalRevocation": {
+    "version": "0.5.0",
+    "seed": "0x544F524E_00000005",
+    "totalDecoysProcessed": 1000000,
+    "retainedBuckets": 2,
+    "retainedLeaves": 2000,
+    "retainedHeapBytes": 64128,
+    "healthySiblingsPassed": 9,
+    "healthyP50Ms": 5.76,
+    "healthyP95Ms": 5.938,
+    "decoyedP50Ms": 5.69,
+    "decoyedP95Ms": 5.909
   }
 }

@@ -4,8 +4,10 @@ use std::time::{Duration, Instant};
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use torn_note_nullifier_registry::epoch::EpochWindow;
 use torn_note_nullifier_registry::gossip::RevocationDeltaFilter;
 use torn_note_nullifier_registry::registry::NullifierRegistry;
+use torn_note_nullifier_registry::surgical_decoy::{AddressBlindLeafContext, SurgicalDecoyTable};
 use torn_note_trust_log::policy::{KleinTrapTelemetry, TrustLogEvent};
 use torn_note_trust_log::service::{AppendedEntry, TrustLog};
 use torn_note_trust_log::witness::{Witness, WitnessPolicy};
@@ -167,6 +169,13 @@ pub struct LabyrinthStepResponse {
     pub telemetry_record: Option<KleinTrapTelemetry>,
 }
 
+pub struct SurgicalDecoyCheck<'a> {
+    pub decoy_table: &'a SurgicalDecoyTable,
+    pub leaf_ctx: &'a AddressBlindLeafContext,
+    pub expected_route_scope: &'a str,
+    pub window: &'a EpochWindow,
+}
+
 pub struct KleinExpectedContext<'a> {
     pub expected_nonce: &'a str,
     pub expected_aud: &'a str,
@@ -180,6 +189,7 @@ pub struct KleinExpectedContext<'a> {
     pub witness_policy: &'a WitnessPolicy,
     pub revocation_view: &'a RevocationView,
     pub now_ms: u64,
+    pub surgical_decoy: Option<SurgicalDecoyCheck<'a>>,
 }
 
 pub struct KleinNeckSink<'a, 'w> {
@@ -736,34 +746,54 @@ impl KleinBottleStateMachine {
             .map(|(ep, _, _)| ep.saturating_add(1))
             .unwrap_or(1);
 
-        let verify_res = verify_and_spend_vp_channel_bound(
-            vp_bytes,
-            ctx.expected_nonce,
-            ctx.expected_aud,
-            ctx.expected_channel_binding,
-            ctx.base_action_digest,
-            ctx.base_nullifier,
-            ctx.epoch_check,
-            ctx.trusted_root_pk,
-            ctx.trusted_log_pk,
-            ctx.trusted_log_origin,
-            ctx.witness_policy,
-            ctx.revocation_view,
-            registry,
-            ctx.now_ms,
-        );
+        let (best_c0, best_eta) = Self::extract_claimed_claims_best_effort(vp_bytes);
 
-        let (orientation, claimed_c0, claimed_eta, session_key) = match verify_res {
-            Ok((receipt, _summary)) => {
-                // Note: extract c0 from BatchManifest in vp_bytes so token matches identically
-                let (c0, _) = Self::extract_claimed_claims_best_effort(vp_bytes);
-                let real_key = self.derive_real_key(&receipt.eta, 0);
-                (Orientation::RealPlusOne, c0, receipt.eta, real_key)
+        // Pre-mutation surgical decoy, address-blind scoping, and single-pass pre-expiry guard.
+        // Zero `nullifier-registry` writes happen on decoyed, mis-scoped, or stale leaves.
+        let blocked_pre_mutation = match &ctx.surgical_decoy {
+            Some(sc) => {
+                sc.decoy_table.is_decoyed(sc.leaf_ctx.leaf_addr, sc.leaf_ctx.epoch_t)
+                    || !sc.leaf_ctx.verify_scope_and_ttl(
+                        ctx.expected_aud,
+                        sc.expected_route_scope,
+                        sc.window,
+                        sc.decoy_table.min_retained_epoch(),
+                    )
+                    || registry.is_nullifier_spent(&best_eta)
             }
-            Err(_) => {
-                let (c0, eta) = Self::extract_claimed_claims_best_effort(vp_bytes);
-                let shadow_key = self.derive_shadow_key(&eta, 0);
-                (Orientation::ShadowMinusOne, c0, eta, shadow_key)
+            None => false,
+        };
+
+        let (orientation, claimed_c0, claimed_eta, session_key) = if blocked_pre_mutation {
+            let shadow_key = self.derive_shadow_key(&best_eta, 0);
+            (Orientation::ShadowMinusOne, best_c0, best_eta, shadow_key)
+        } else {
+            let verify_res = verify_and_spend_vp_channel_bound(
+                vp_bytes,
+                ctx.expected_nonce,
+                ctx.expected_aud,
+                ctx.expected_channel_binding,
+                ctx.base_action_digest,
+                ctx.base_nullifier,
+                ctx.epoch_check,
+                ctx.trusted_root_pk,
+                ctx.trusted_log_pk,
+                ctx.trusted_log_origin,
+                ctx.witness_policy,
+                ctx.revocation_view,
+                registry,
+                ctx.now_ms,
+            );
+
+            match verify_res {
+                Ok((receipt, _summary)) => {
+                    let real_key = self.derive_real_key(&receipt.eta, 0);
+                    (Orientation::RealPlusOne, best_c0, receipt.eta, real_key)
+                }
+                Err(_) => {
+                    let shadow_key = self.derive_shadow_key(&best_eta, 0);
+                    (Orientation::ShadowMinusOne, best_c0, best_eta, shadow_key)
+                }
             }
         };
 

@@ -6,6 +6,16 @@ Legacy enterprise identity stacks break when handed `~190 KB` post-quantum `Auth
 
 ---
 
+## How It Works With OAuth (No Per-Request Token Bloat)
+
+Torn Note does **not** run a `Plonky3` STARK proof or touch `NullifierRegistry` on every ordinary microservice API call:
+
+- **Tier 1 (Login & Refresh Replacement):** Burns `1` pre-expired Torn Note leaf at login and every 5–15 minute session rotation via RFC 8693 (`POST /v1/oauth/token`), completely eliminating static, replayable OAuth refresh tokens.
+- **Tier 2 (99% of Normal API Calls):** Downstream APIs and mobile clients reuse the compact `271 B` (`< 300 B`) OAuth Access Token verified via fast RFC 7662 introspection (`165,729.824 req/s`, zero STARK proving, zero `NullifierRegistry` writes).
+- **Tier 3 (High-Risk Step-Up Actions):** Sensitive mutations (wire transfers, role escalations, SSH/KMS unlocks) burn `1` extra Torn Note leaf bound cryptographically to that specific action digest and TLS channel.
+
+---
+
 ## 1. End-to-End Sidecar Protocol Flow
 
 ```mermaid

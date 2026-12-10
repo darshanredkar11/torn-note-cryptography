@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowUpRight, ChevronDown, ChevronUp, Cpu, Flame, Infinity as InfinityIcon, PlugZap } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronUp, Cpu, Crosshair, Flame, Infinity as InfinityIcon, PlugZap } from "lucide-react";
 import artifacts from "@/lib/artifacts.json";
 
 type ViewMode = "product" | "math";
@@ -63,6 +63,19 @@ const pillars = [
     underTheHood:
       "Implements RFC 8693 Token Exchange (POST /v1/oauth/token, 162.855 req/s), RFC 7662 Introspection (POST /v1/oauth/introspect, active:true ONLY for RP-authenticated σ=+1), bounded anti-replay challenge FIFO (16,384), and isolated RFC 9964 AKP/ML-DSA JWKS (/.well-known/jwks-pqc.json). Verified by Gates A1–A5 (PasswordlessAdapter.lean).",
   },
+  {
+    id: "v0.5.0",
+    pillar: "PILLAR 5 · v0.5.0",
+    title: "Surgical Leaf Decoys (Zero-CRL)",
+    icon: Crosshair,
+    businessHeadline: "Decoy one compromised leaf without locking out healthy users.",
+    plainEnglish:
+      "Traditional CRLs blacklisting a root certificate cause collateral outages. In Torn Note, leaves arrive pre-expired with single-pass TTL=1 and only know their own address. Operators decoy a single leaf straight into the Klein trap while 9/9 sibling leaves keep authenticating cleanly.",
+    metric: `${artifacts.surgicalRevocation.healthySiblingsPassed}/9 siblings +1 · ${artifacts.surgicalRevocation.retainedHeapBytes.toLocaleString()} B / 1M decoys`,
+    specUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/SURGICAL_LEAF_DECOY_REVOCATION.md",
+    underTheHood:
+      "LeafAddress = BLAKE3(\"TORN-LEAF-ADDR/v5\\0\" || aud || route_scope || epoch_t || leaf_idx). Epoch-bounded SurgicalDecoyTable evicts expired buckets in O(window) (2 buckets / 2,000 leaves across 1M decoys) and flips compromised leaves to σ=-1 pre-mutation. Proven in SurgicalRevocation.lean (Gate R5, 0 sorry).",
+  },
 ];
 
 export function FourPillarsSection({ viewMode }: FourPillarsProps) {
@@ -72,8 +85,8 @@ export function FourPillarsSection({ viewMode }: FourPillarsProps) {
     <section className="story-simulations" id="pillars">
       <div className="story-container">
         <div className="story-section-heading">
-          <div className="story-eyebrow">THE 4 PILLARS · v0.2.0 → v0.4.0</div>
-          <h2>Four layers of defense, <span>zero PhD required.</span></h2>
+          <div className="story-eyebrow">THE 5 PILLARS · v0.2.0 → v0.5.0</div>
+          <h2>Five layers of defense, <span>zero PhD required.</span></h2>
           <p>
             Verified across <strong>{artifacts.rustWorkspace.testsPassed}/{artifacts.rustWorkspace.testsPassed} Rust tests</strong> ({artifacts.rustWorkspace.crates} crates) and <strong>{artifacts.lean.theoremCount} Lean 4 theorems</strong> ({artifacts.lean.modules.length} modules, 0 <code>sorry</code>). Expand any card to inspect the underlying cryptography.
           </p>

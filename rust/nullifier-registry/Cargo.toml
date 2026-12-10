@@ -6,6 +6,7 @@ license = "Apache-2.0"
 description = "Sharded atomic nullifier registry with deterministic routing and periodic TrustLog anchoring"
 
 [dependencies]
+blake3 = "1.8"
 ciborium = "0.2"
 ed25519-dalek = { version = "2", features = ["pkcs8"] }
 hex = "0.4"

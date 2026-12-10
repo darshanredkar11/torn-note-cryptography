@@ -8,8 +8,9 @@ Every metric in this ledger is taken verbatim from deterministic `--release` ben
 
 | Release Scope | Exact Command | Deterministic Seed |
 |---|---|---|
-| **Formal Proofs (All 11 Modules)** | `cd lean && lake clean && lake build` | N/A (`93` theorems, `0` `sorry`) |
-| **Full Rust Workspace (`47/47` Tests)** | `cd rust && CARGO_INCREMENTAL=0 RUSTFLAGS="-C debuginfo=0" cargo test --offline --workspace --all-targets` | `0x544F524E_00000001`, `..._0002`, `..._0004` |
+| **Formal Proofs (All 12 Modules)** | `cd lean && lake clean && lake build` | N/A (`97` theorems, `0` `sorry`) |
+| **Full Rust Workspace (`52/52` Tests)** | `cd rust && CARGO_INCREMENTAL=0 RUSTFLAGS="-C debuginfo=0" cargo test --offline --workspace --all-targets` | `0x544F524E_00000001`, `..._0002`, `..._0004`, `..._0005` |
+| **`v0.5.0` Surgical Decoys (`surgical_revocation_bench`)** | `cd rust && SEED=0x544F524E_00000005 CARGO_INCREMENTAL=0 cargo run --offline --release --example surgical_revocation_bench` | `0x544F524E_00000005` |
 | **`v0.2.0` + `v0.3.0` (`audit_bench`)** | `cd rust && SEED=0x544F524E_00000001 CARGO_INCREMENTAL=0 cargo run --offline --release --example audit_bench` | `0x544F524E_00000001` |
 | **`v0.3.5` Klein Bottle (`klein_bench`)** | `cd rust && SEED=0x544F524E_00000002 CARGO_INCREMENTAL=0 cargo run --offline --release --example klein_bench` | `0x544F524E_00000002` |
 | **`v0.4.0` Adapter (`adapter_bench`)** | `cd rust && SEED=0x544F524E_00000004 CARGO_INCREMENTAL=0 cargo run --offline --release --example adapter_bench` | `0x544F524E_00000004` |
@@ -65,3 +66,11 @@ Every metric in this ledger is taken verbatim from deterministic `--release` ben
 | **`POST /v1/oauth/token` (`500` vs `500`)** | `p50=6.092 ms`, `p95=6.288 ms`, `p99=6.846 ms` | `p50=6.121 ms`, `p95=6.398 ms`, `p99=6.940 ms` | **`162.855 req/s`** combined |
 | **`POST /v1/oauth/introspect` (`500` vs `500`)** | `p50=0.003 ms`, `p95=0.004 ms` (`active: true` RP only) | `p50=0.007 ms`, `p95=0.007 ms` (`active: false`) | **`165,729.824 req/s`** |
 | **Shadow Allocation Delta** | N/A | **`0` nullifiers, `0` sessions** | Strict $O(1)$ RAM & `0` registry pollution |
+
+---
+
+## 5. `v0.5.0` Zero-CRL Surgical Leaf Decoys (`surgical_revocation_bench`)
+
+- **Sibling Isolation Under Single $C_0$ (Gate R3):** Minted `10` siblings (`L_1..L_10`) sharing one $C_0$, decoyed `L_3` $\to$ `L_3` flipped to $\sigma = -1$ with **`0` `NullifierRegistry` writes**, while **`9/9` healthy siblings** authenticated on $\sigma = +1$.
+- **Bounded `1,000`-Epoch Rotation Memory (Gate R4):** Processed `1,000` epochs $\times$ `1,000` decoys/epoch (`1,000,000` total decoy operations) under `delta = 1` $\to$ retained **`2` epoch buckets**, **`2,000` leaves**, **`64,128 B` estimated heap** ($O(\text{active window})$).
+- **Timing Parity (`200` healthy vs `200` decoyed):** Healthy $\sigma = +1$: `p50 = 5.760 ms`, `p95 = 5.938 ms` \| Decoyed $\sigma = -1$: `p50 = 5.690 ms`, `p95 = 5.909 ms`.

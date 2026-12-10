@@ -264,6 +264,7 @@ fn gate_k1_wire_length_and_entropy_indistinguishability() {
                 witness_policy: &f.policy,
                 revocation_view: &f.rev_view,
                 now_ms: f.now_ms,
+                surgical_decoy: None,
             },
             &mut reg,
         )
@@ -293,6 +294,7 @@ fn gate_k1_wire_length_and_entropy_indistinguishability() {
                 witness_policy: &f.policy,
                 revocation_view: &f.rev_view,
                 now_ms: f.now_ms + 1,
+                surgical_decoy: None,
             },
             &mut reg,
         )
@@ -346,6 +348,7 @@ fn gate_k1_wire_length_and_entropy_indistinguishability() {
                 witness_policy: &f.policy,
                 revocation_view: &f.rev_view,
                 now_ms: f.now_ms + 2,
+                surgical_decoy: None,
             },
             &mut reg,
         )
@@ -368,6 +371,7 @@ fn gate_k1_wire_length_and_entropy_indistinguishability() {
                 witness_policy: &f.policy,
                 revocation_view: &f.rev_view,
                 now_ms: f.now_ms + 3,
+                surgical_decoy: None,
             },
             &mut reg,
         )
@@ -434,6 +438,7 @@ fn gate_k2_100k_bot_swarm_zero_pollution_and_o1_ram() {
                     witness_policy: &f.policy,
                     revocation_view: &f.rev_view,
                     now_ms: f.now_ms + bot_id as u64,
+                    surgical_decoy: None,
                 },
                 &mut reg,
             )
@@ -556,6 +561,7 @@ fn gate_k3_constant_time_orientation_flip_indistinguishability() {
                     witness_policy: &f.policy,
                     revocation_view: &f.rev_view,
                     now_ms: f.now_ms + i as u64,
+                    surgical_decoy: None,
                 },
                 &mut reg_real,
             )
@@ -584,6 +590,7 @@ fn gate_k3_constant_time_orientation_flip_indistinguishability() {
                     witness_policy: &f.policy,
                     revocation_view: &f.rev_view,
                     now_ms: f.now_ms + i as u64,
+                    surgical_decoy: None,
                 },
                 &mut reg_fake,
             )
@@ -665,6 +672,7 @@ fn gate_k4_neck_self_intersection_trust_log_and_crl_feedback() {
                 witness_policy: &f.policy,
                 revocation_view: &f.rev_view,
                 now_ms: f.now_ms,
+                surgical_decoy: None,
             },
             &mut reg,
         )

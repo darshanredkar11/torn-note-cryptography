@@ -6,9 +6,24 @@ import artifacts from "@/lib/artifacts.json";
 
 const releases = [
   {
+    version: "v0.5.0",
+    title: "Surgical Leaf Decoys & Pre-Expired Single-Pass Revocation",
+    badge: "CURRENT · GATES R1–R5 PASS",
+    seed: artifacts.surgicalRevocation.seed,
+    problemSolved:
+      "Eliminates nuclear root/batch CRL outages. Leaves arrive pre-expired (single_pass_ttl=1), know only their own (aud, route_scope, epoch_t, leaf_idx) address, and let operators surgically flip a single leaf onto σ = -1 with zero collateral impact on siblings.",
+    highlights: [
+      `Gate R3 Sibling Isolation: decoying L_3 flips L_3 to σ = -1 (0 NullifierRegistry writes) while ${artifacts.surgicalRevocation.healthySiblingsPassed}/9 healthy siblings pass on σ = +1`,
+      `Gate R4 Bounded O(window) Eviction: ${artifacts.surgicalRevocation.totalDecoysProcessed.toLocaleString()} decoys across 1,000 epochs retain only ${artifacts.surgicalRevocation.retainedBuckets} buckets (${artifacts.surgicalRevocation.retainedLeaves.toLocaleString()} leaves, ${artifacts.surgicalRevocation.retainedHeapBytes.toLocaleString()} B)`,
+      `Lean 4 Gate R5 SurgicalRevocation.lean proves 4 theorems (0 sorry, 0 custom axioms; healthy p50=${artifacts.surgicalRevocation.healthyP50Ms} ms vs decoyed ${artifacts.surgicalRevocation.decoyedP50Ms} ms)`,
+    ],
+    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/SURGICAL_LEAF_DECOY_REVOCATION.md",
+    docLabel: "Read v0.5.0 Surgical Decoy Spec",
+  },
+  {
     version: "v0.4.0",
     title: "Post-Quantum Passwordless Adapter",
-    badge: "CURRENT · GATES A1–A5 PASS",
+    badge: "GATES A1–A5 PASS",
     seed: artifacts.passwordlessAdapter.seed,
     problemSolved:
       "Bridges 190,651 B Plonky3 COSE presentations into existing enterprise IAMs (Okta, Keycloak, Spring Boot, Ping) without breaking 4 KB header budgets or crashing legacy JWKS parsers.",
@@ -77,7 +92,7 @@ export function ReleaseTimeline() {
         <div className="story-section-heading">
           <div className="story-eyebrow">
             <Layers size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 5 }} />
-            RELEASE-WISE ARCHITECTURE EVOLUTION · v0.2.0 → v0.4.0
+            RELEASE-WISE ARCHITECTURE EVOLUTION · v0.2.0 → v0.5.0
           </div>
           <h2>Trace every defense milestone <span>in 60 seconds.</span></h2>
           <p>

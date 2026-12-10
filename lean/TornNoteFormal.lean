@@ -12,3 +12,4 @@ import TornNoteFormal.TripwireRevocation
 import TornNoteFormal.VelocityPolicy
 import TornNoteFormal.KleinBottle
 import TornNoteFormal.PasswordlessAdapter
+import TornNoteFormal.SurgicalRevocation

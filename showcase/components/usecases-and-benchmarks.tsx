@@ -78,11 +78,16 @@ const leanCatalog = [
   { module: "PasswordlessAdapter", name: "shadow_token_never_active_on_honest_introspect", bug: false, summary: "v0.4.0 Gate A5: All Shadow (-1) tokens strictly return active = false on HonestResourceServer RFC 7662 introspection.", axioms: "propext" },
   { module: "PasswordlessAdapter", name: "header_and_query_ingress_never_mutates_registry", bug: false, summary: "v0.4.0 Gate A5: Header/Query ingress returns 400 without mutating registry or ever minting Orientation.Real.", axioms: "propext" },
   { module: "PasswordlessAdapter", name: "jwks_pqc_isolation_preserves_legacy_parser", bug: false, summary: "v0.4.0 Gate A5: /.well-known/jwks.json excludes AKP keys while /.well-known/jwks-pqc.json exclusively emits AKP / ML-DSA.", axioms: "propext" },
+  { module: "SurgicalRevocation", name: "surgical_decoy_preserves_siblings", bug: false, summary: "v0.5.0 Gate R5: Decoying target leaf leaves every healthy sibling leaf under the same tree completely unaffected.", axioms: "NONE (pure constructive proof)" },
+  { module: "SurgicalRevocation", name: "decoyed_leaf_flips_to_shadow_without_registry_write", bug: false, summary: "v0.5.0 Gate R5: Surgically decoyed leaves flip to Orientation.Shadow at HTTP 200 with zero NullifierRegistry writes.", axioms: "propext" },
+  { module: "SurgicalRevocation", name: "single_pass_leaf_pre_expired_after_spend", bug: false, summary: "v0.5.0 Gate R5: Once a single-pass leaf completes Real (+1), replays carrying the same nullifier flip to Shadow (-1).", axioms: "propext, Classical.choice, Quot.sound" },
+  { module: "SurgicalRevocation", name: "address_blind_scope_isolation", bug: false, summary: "v0.5.0 Gate R5: Mis-scoped (aud or routeScope mismatch) leaves flip silently to Shadow (-1) without mutating registry.", axioms: "propext, Classical.choice, Quot.sound" },
 ];
 
 const cliCommands = [
-  { label: "Lean 4 Formal Build (11 Modules, 93 Theorems)", cmd: "cd lean && lake clean && lake build" },
-  { label: "Rust 6-Crate PQC Workspace (47 Tests)", cmd: "cd rust && cargo test --offline --workspace --all-targets" },
+  { label: "Lean 4 Formal Build (12 Modules, 97 Theorems)", cmd: "cd lean && lake clean && lake build" },
+  { label: "Rust 6-Crate PQC Workspace (52 Tests)", cmd: "cd rust && cargo test --offline --workspace --all-targets" },
+  { label: "Surgical Decoy Bench (v0.5.0)", cmd: "cd rust && SEED=0x544F524E_00000005 cargo run --offline --release --example surgical_revocation_bench" },
   { label: "Passwordless Adapter Bench (v0.4.0)", cmd: "cd rust && SEED=0x544F524E_00000004 cargo run --offline --release --example adapter_bench" },
   { label: "Plonky3 & Hardening Matrix (v0.2/v0.3)", cmd: "cd rust && SEED=0x544F524E_00000001 cargo run --offline --release --example audit_bench" },
   { label: "Klein Bottle Benchmark (v0.3.5)", cmd: "cd rust && SEED=0x544F524E_00000002 cargo run --offline --release --example klein_bench" },
@@ -93,7 +98,7 @@ const cliCommands = [
 
 export function UseCasesAndBenchmarks() {
   const [useCaseId, setUseCaseId] = useState(useCases[0].id);
-  const [benchScope, setBenchScope] = useState<"v0.3.0" | "v0.3.5" | "v0.4.0" | "cross">("v0.4.0");
+  const [benchScope, setBenchScope] = useState<"v0.5.0" | "v0.4.0" | "v0.3.5" | "v0.3.0" | "cross">("v0.5.0");
   const [modFilter, setModFilter] = useState("ALL");
   const [bugsOnly, setBugsOnly] = useState(false);
   const [search, setSearch] = useState("");
@@ -234,6 +239,7 @@ export function UseCasesAndBenchmarks() {
           </div>
 
           <div className="sim-tabs" style={{ marginBottom: 18 }}>
+            <button type="button" onClick={() => setBenchScope("v0.5.0")} className={benchScope === "v0.5.0" ? "sim-tab active" : "sim-tab"}>v0.5.0 · Surgical Decoys</button>
             <button type="button" onClick={() => setBenchScope("v0.4.0")} className={benchScope === "v0.4.0" ? "sim-tab active" : "sim-tab"}>v0.4.0 · Passwordless Adapter</button>
             <button type="button" onClick={() => setBenchScope("v0.3.5")} className={benchScope === "v0.3.5" ? "sim-tab active" : "sim-tab"}>v0.3.5 · Klein Bottle Manifold</button>
             <button type="button" onClick={() => setBenchScope("v0.3.0")} className={benchScope === "v0.3.0" ? "sim-tab active" : "sim-tab"}>v0.3.0 · Plonky3 (t=1..365)</button>
@@ -242,6 +248,38 @@ export function UseCasesAndBenchmarks() {
 
           <div className="bench-grid">
             <div className="proof-inspector-panel">
+              {benchScope === "v0.5.0" && (
+                <>
+                  <div className="story-eyebrow">v0.5.0 surgical_revocation_bench --release (SEED={artifacts.surgicalRevocation.seed})</div>
+                  <p style={{ margin: "6px 0 12px", fontSize: 12, color: "#9ec2b9", lineHeight: 1.55 }}>
+                    <strong>Why surgical decoys beat root CRLs:</strong> Decoying compromised leaf <code>L_3</code> leaves <code>9/9</code> healthy siblings authenticating normally, while <code>1,000,000</code> decoys across <code>1,000</code> epochs fit inside <strong>{artifacts.surgicalRevocation.retainedHeapBytes.toLocaleString()} B</strong>.
+                  </p>
+                  <div className="bar-list">
+                    <div className="bar-row">
+                      <div className="bar-row-head">
+                        <span>Healthy Sibling (+1) vs Decoyed Leaf (-1) Latency</span>
+                        <code>p50 {artifacts.surgicalRevocation.healthyP50Ms} / {artifacts.surgicalRevocation.decoyedP50Ms} ms · p95 {artifacts.surgicalRevocation.healthyP95Ms} / {artifacts.surgicalRevocation.decoyedP95Ms} ms</code>
+                      </div>
+                      <div className="bar-track"><div className="bar-fill" style={{ width: "57%" }} /></div>
+                    </div>
+                    <div className="bar-row">
+                      <div className="bar-row-head">
+                        <span>1,000-Epoch Bounded Eviction (1,000,000 Decoys Processed)</span>
+                        <code>{artifacts.surgicalRevocation.retainedBuckets} buckets · {artifacts.surgicalRevocation.retainedLeaves.toLocaleString()} leaves · {artifacts.surgicalRevocation.retainedHeapBytes.toLocaleString()} B</code>
+                      </div>
+                      <div className="bar-track"><div className="bar-fill blue" style={{ width: "22%" }} /></div>
+                    </div>
+                    <div className="bar-row">
+                      <div className="bar-row-head">
+                        <span>Sibling Collateral Isolation (10 Siblings Under Single C_0)</span>
+                        <code>{artifacts.surgicalRevocation.healthySiblingsPassed}/9 healthy siblings Real (+1) · 0 DB writes on decoyed L_3</code>
+                      </div>
+                      <div className="bar-track"><div className="bar-fill gold" style={{ width: "90%" }} /></div>
+                    </div>
+                  </div>
+                </>
+              )}
+
               {benchScope === "v0.4.0" && (
                 <>
                   <div className="story-eyebrow">v0.4.0 adapter_bench --release (SEED={artifacts.passwordlessAdapter.seed})</div>
@@ -399,7 +437,7 @@ export function UseCasesAndBenchmarks() {
                   />
                 </div>
                 <select value={modFilter} onChange={(e) => setModFilter(e.target.value)}>
-                  <option value="ALL">All 11 Modules</option>
+                  <option value="ALL">All 12 Modules</option>
                   <option value="Merkle">Merkle.lean</option>
                   <option value="Authorization">Authorization.lean</option>
                   <option value="SpendStateMachine">SpendStateMachine.lean</option>
@@ -411,6 +449,7 @@ export function UseCasesAndBenchmarks() {
                   <option value="VelocityPolicy">VelocityPolicy.lean</option>
                   <option value="KleinBottle">KleinBottle.lean</option>
                   <option value="PasswordlessAdapter">PasswordlessAdapter.lean</option>
+                  <option value="SurgicalRevocation">SurgicalRevocation.lean</option>
                 </select>
                 <label className="sandbox-toggle" style={{ padding: "6px 10px" }}>
                   <input type="checkbox" checked={bugsOnly} onChange={(e) => setBugsOnly(e.target.checked)} />

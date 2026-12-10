@@ -173,6 +173,11 @@ impl NullifierRegistry {
         self.shards.iter().map(NullifierShard::retained_nullifier_count).sum()
     }
 
+    pub fn is_nullifier_spent(&self, eta: &[u8; 32]) -> bool {
+        let shard_id = self.shard_id_for(eta);
+        self.shards[shard_id as usize].get_record(eta).is_some()
+    }
+
     pub fn commit(
         &mut self,
         eta: [u8; 32],

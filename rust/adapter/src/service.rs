@@ -5,11 +5,15 @@ use thiserror::Error;
 use torn_note_nullifier_registry::epoch::EpochWindow;
 use torn_note_nullifier_registry::gossip::RevocationDeltaFilter;
 use torn_note_nullifier_registry::registry::NullifierRegistry;
+use torn_note_nullifier_registry::surgical_decoy::{
+    AddressBlindLeafContext, LeafAddress, SurgicalDecoyTable,
+};
 use torn_note_trust_log::service::TrustLog;
 use torn_note_trust_log::witness::{Witness, WitnessPolicy};
 use torn_note_vc_envelope::cose_vcdm::RevocationView;
 use torn_note_vc_envelope::klein_manifold::{
     KleinBottleStateMachine, KleinError, KleinExpectedContext, KleinNeckSink, Orientation,
+    SurgicalDecoyCheck,
 };
 
 use crate::codec::{b64url_decode, b64url_encode, derive_oidc_login_action_digest, parse_channel_binding_32};
@@ -69,6 +73,7 @@ pub struct TokenExchangeInput {
     pub pqc_profile: String,
     pub scope: String,
     pub now_ms: u64,
+    pub leaf_context: Option<AddressBlindLeafContext>,
 }
 
 /// Structurally identical RFC 8693 OAuth 2.0 Token Exchange payload returned for BOTH `sigma = +1`
@@ -147,6 +152,8 @@ pub struct TornNoteAdapter {
     pub trust_log: TrustLog,
     pub witnesses: Vec<Witness>,
     pub revocation_filter: RevocationDeltaFilter,
+    pub surgical_decoys: SurgicalDecoyTable,
+    pub route_scope: String,
     challenge_counter: u64,
     /// Bounded FIFO of active, unredeemed `/v1/auth/challenge` nonces (capped at `MAX_PENDING_CHALLENGES`).
     /// Prevents OAuth/OIDC replay of already-redeemed `(eta, tx_digest)` assertions across `/v1/oauth/token`.
@@ -172,6 +179,7 @@ impl TornNoteAdapter {
             &config.mldsa65_pk_bytes,
             &config.mldsa44_pk_bytes,
         );
+        let surgical_delta = config.epoch_window.delta;
         Self {
             klein,
             config,
@@ -179,6 +187,8 @@ impl TornNoteAdapter {
             trust_log,
             witnesses,
             revocation_filter: RevocationDeltaFilter::new(2048, 4),
+            surgical_decoys: SurgicalDecoyTable::new(surgical_delta),
+            route_scope: "/v1/oauth/token".to_string(),
             challenge_counter: 0,
             pending_challenges: BTreeSet::new(),
             pending_challenge_fifo: VecDeque::new(),
@@ -194,6 +204,27 @@ impl TornNoteAdapter {
 
     pub fn nullifier_count(&self) -> usize {
         self.registry.total_retained_nullifiers()
+    }
+
+    pub fn with_route_scope(mut self, scope: impl Into<String>) -> Self {
+        self.route_scope = scope.into();
+        self
+    }
+
+    pub fn decoy_leaf(&mut self, leaf_addr: LeafAddress, epoch_t: u64) {
+        self.surgical_decoys.decoy_leaf(leaf_addr, epoch_t);
+    }
+
+    pub fn is_leaf_decoyed(&self, leaf_addr: LeafAddress, epoch_t: u64) -> bool {
+        self.surgical_decoys.is_decoyed(leaf_addr, epoch_t)
+    }
+
+    pub fn advance_surgical_epoch(&mut self, active_epoch: u64) -> usize {
+        self.config.epoch_window.active_epoch = active_epoch;
+        let _ = self
+            .registry
+            .advance_epoch(active_epoch, self.config.epoch_window.delta);
+        self.surgical_decoys.advance_epoch(active_epoch)
     }
 
     pub fn legacy_jwks(&self) -> &LegacyJwksDocument {
@@ -306,6 +337,12 @@ impl TornNoteAdapter {
             witness_policy: &self.config.witness_policy,
             revocation_view: &self.config.revocation_view,
             now_ms: req.now_ms,
+            surgical_decoy: req.leaf_context.as_ref().map(|leaf_ctx| SurgicalDecoyCheck {
+                decoy_table: &self.surgical_decoys,
+                leaf_ctx,
+                expected_route_scope: &self.route_scope,
+                window: &self.config.epoch_window,
+            }),
         };
 
         let out = self

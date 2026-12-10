@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 
 import { ProtocolDiagram } from "@/components/protocol-diagram";
+import { TornNoteStoryPlayer } from "@/components/TornNoteStoryPlayer";
 import { KleinBottleVisualizer } from "@/components/klein-bottle-visualizer";
 import { FourPillarsSection } from "@/components/four-pillars-section";
 import { StackIntegrationSection } from "@/components/stack-integration-section";
@@ -302,9 +303,10 @@ export function StoryExperience() {
       <header className="story-header">
         <a href="#" className="story-brand"><span className="story-brand-mark"><NoteGlyph small /></span><span>TORN <i>NOTE</i></span><span className="v010-badge">v{artifacts.version}</span></a>
         <nav>
+          <a href="#story-player">Story Video</a>
           <a href="#klein-bottle">Klein Trap</a>
-          <a href="#pillars">4 Pillars</a>
-          <a href="#stack-integration">IAM Sidecar</a>
+          <a href="#pillars">5 Pillars</a>
+          <a href="#stack-integration">2-Tier OAuth</a>
           <a href="#benchmarks">Benchmarks</a>
           <a href="#simulations" onClick={() => setViewMode("math")}>Proofs</a>
           <a href="identity-wallet/">Identity Wallet</a>
@@ -368,12 +370,14 @@ export function StoryExperience() {
         <div className="story-container auth-ribbon-inner">
           <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/tree/main/lean/TornNoteFormal" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> Lean 4: {artifacts.lean.theoremCount} Theorems · {artifacts.lean.modules.length} Modules · 0 sorry</a>
           <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> Rust {artifacts.rustWorkspace.testsPassed}/{artifacts.rustWorkspace.testsPassed} Tests ({artifacts.rustWorkspace.crates} Crates)</a>
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/SURGICAL_LEAF_DECOY_REVOCATION.md" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> v0.5.0 Surgical Decoys (9/9 Siblings Safe)</a>
           <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/POST_QUANTUM_PASSWORDLESS_ADAPTER.md" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> v0.4.0 Sidecar ({artifacts.passwordlessAdapter.accessTokenB64uBytes} B Token)</a>
           <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/KLEIN_BOTTLE_STATE_MACHINE.md" target="_blank" rel="noreferrer">Klein Bottle Spec</a>
           <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noreferrer">Benchmarks</a>
-          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer">Changelog</a>
         </div>
       </section>
+
+      <TornNoteStoryPlayer />
 
       <KleinBottleVisualizer viewMode={viewMode} />
 
@@ -648,9 +652,9 @@ export function StoryExperience() {
       <section className="story-research" id="research">
         <div className="story-container research-grid">
           <div>
-            <div className="story-eyebrow">v0.4.0 FORMAL VERIFICATION &amp; DOCS</div>
+            <div className="story-eyebrow">v0.5.0 FORMAL VERIFICATION &amp; DOCS</div>
             <h2>Machine-checked math. Zero elliptic curves in PQC mode.</h2>
-            <p>All {artifacts.lean.modules.length} Lean 4 formal modules ({artifacts.lean.theoremCount} theorems) compile with zero <code>sorry</code> placeholders and zero custom axioms—adding v0.4.0 Passwordless Adapter invariants, Klein Bottle non-orientable state transitions, Goldilocks curve-free key derivation, tripwire batch kill switches, and sliding-window velocity caps alongside core <code>v1_golden.json</code> parity.</p>
+            <p>All {artifacts.lean.modules.length} Lean 4 formal modules ({artifacts.lean.theoremCount} theorems) compile with zero <code>sorry</code> placeholders and zero custom axioms—adding v0.5.0 Surgical Leaf Decoys, v0.4.0 Passwordless Adapter invariants, Klein Bottle non-orientable state transitions, Goldilocks curve-free key derivation, tripwire batch kill switches, and sliding-window velocity caps alongside core <code>v1_golden.json</code> parity.</p>
             <div className="lean-meta-strip">
               <span>Merkle.lean</span>
               <span>Authorization.lean</span>
@@ -663,6 +667,7 @@ export function StoryExperience() {
               <span>VelocityPolicy.lean</span>
               <span>KleinBottle.lean</span>
               <span>PasswordlessAdapter.lean</span>
+              <span>SurgicalRevocation.lean</span>
             </div>
             <div className="doc-pills">
               <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/core/ARCHITECTURE_AND_PHILOSOPHY.md" target="_blank" rel="noreferrer">Core Architecture <ArrowUpRight size={13}/></a>
@@ -687,17 +692,17 @@ export function StoryExperience() {
 
       <section className="story-status">
         <div className="story-container">
-          <div className="story-eyebrow">HONEST ABOUT v0.2.0</div>
+          <div className="story-eyebrow">HONEST ABOUT v0.5.0</div>
           <h2>Verified protocol &amp; reference stack, <span>not a turnkey SaaS product.</span></h2>
           <div className="status-columns">
-            <div><div className="status-column-label done"><Check size={15}/> VERIFIED &amp; IMPLEMENTED IN v0.4.0</div><ul><li>11 zero-<code>sorry</code> Lean 4 formal modules verified across 26 Lake jobs (including Gate K5 <code>KleinBottle.lean</code> &amp; Gate A5 <code>PasswordlessAdapter.lean</code>)</li><li>Curve-free <code>Plonky3 0.8.0</code> Ratchet + <code>O(1)</code> Folded IVC (<code>torn-note-zk-stark</code>) &amp; <code>SignatureSuite::HybridPq</code></li><li>Klein Bottle <code>v0.3.5</code> non-orientable state machine + <code>torn-note-adapter</code> <code>v0.4.0</code> RFC 8693 / RFC 7662 / RFC 9964 sidecar (<code>47/47</code> Rust tests)</li><li>Cross-runtime <code>v1_golden.json</code> parity + Java WebAuthn wallet, Node.js lab, and Next.js showcase</li></ul></div>
+            <div><div className="status-column-label done"><Check size={15}/> VERIFIED &amp; IMPLEMENTED IN v0.5.0</div><ul><li>12 zero-<code>sorry</code> Lean 4 formal modules (97 theorems) verified across 28 Lake jobs (including Gates K5, A5 &amp; R5)</li><li>Curve-free <code>Plonky3 0.8.0</code> Ratchet + <code>O(1)</code> Folded IVC (<code>torn-note-zk-stark</code>) &amp; <code>SignatureSuite::HybridPq</code></li><li>Klein Bottle <code>v0.3.5</code> state machine + <code>v0.4.0</code> RFC 8693/7662/9964 sidecar + <code>v0.5.0</code> Surgical Leaf Decoys (<code>52/52</code> Rust tests)</li><li>Cross-runtime <code>v1_golden.json</code> parity + Java WebAuthn wallet, Node.js lab, and Next.js showcase</li></ul></div>
             <div><div className="status-column-label planned">NEXT ENGINEERING WORK</div><ul><li>Multi-organization WAN witness &amp; sharded nullifier Raft cluster operations</li><li>NIST ML-DSA-65 hardware HSM/KMS integration alongside SLH-DSA-SHA2-FORS</li><li>External third-party cryptographic audit of Rust PQC crates and Lean axioms</li><li>Hyperswitch multi-region payout latency &amp; chaos benchmark lab</li></ul></div>
           </div>
           <p className="status-disclaimer">The animated scenes and attack lab on this page are educational browser simulations; the Identity Wallet page executes local browser Web Crypto (AES-256-GCM &amp; GF(256) Shamir) on synthetic data only. For runnable tests and full specifications, inspect the verified Lean 4, Rust, Java, Node.js, and historical Circom suites in the v0.2.0 repository.</p>
         </div>
       </section>
 
-      <footer className="story-footer"><div className="story-container footer-story-inner"><a href="#" className="story-brand"><span className="story-brand-mark"><NoteGlyph small/></span><span>TORN <i>NOTE</i></span></a><p>Torn Note Cryptography v0.4.0 · Assume compromise; collapse stolen secrets into zero utility.</p><a href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer">Open CHANGELOG.md <ArrowUpRight size={14}/></a></div></footer>
+      <footer className="story-footer"><div className="story-container footer-story-inner"><a href="#" className="story-brand"><span className="story-brand-mark"><NoteGlyph small/></span><span>TORN <i>NOTE</i></span></a><p>Torn Note Cryptography v{artifacts.version} · Assume compromise; collapse stolen secrets into zero utility.</p><a href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer">Open CHANGELOG.md <ArrowUpRight size={14}/></a></div></footer>
     </main>
   );
 }

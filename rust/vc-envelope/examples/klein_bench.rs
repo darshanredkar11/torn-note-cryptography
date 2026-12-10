@@ -335,6 +335,7 @@ fn main() {
                     witness_policy: &policy,
                     revocation_view: &rev_view,
                     now_ms: now_ms + i as u64,
+                    surgical_decoy: None,
                 },
                 &mut reg_real,
             )
@@ -368,6 +369,7 @@ fn main() {
                     witness_policy: &policy,
                     revocation_view: &rev_view,
                     now_ms: now_ms + i as u64,
+                    surgical_decoy: None,
                 },
                 &mut reg_shadow,
             )
@@ -439,6 +441,7 @@ fn main() {
                     witness_policy: &policy,
                     revocation_view: &rev_view,
                     now_ms: now_ms + bot_idx as u64,
+                    surgical_decoy: None,
                 },
                 &mut reg_swarm,
             )
@@ -497,6 +500,7 @@ fn main() {
                 witness_policy: &policy,
                 revocation_view: &rev_view,
                 now_ms,
+                surgical_decoy: None,
             },
             &mut reg_swarm,
         )

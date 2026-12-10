@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Hardware HSM/KMS signer integration for NIST `ML-DSA-65` and multi-organization WAN witness quorum benchmarks.
 
+## [0.5.0] - 2026-12-10
+
+### Added
+- **Zero-CRL Surgical Leaf Decoys & Address-Blind Pre-Expired Leaves ([`rust/nullifier-registry/src/surgical_decoy.rs`](rust/nullifier-registry/src/surgical_decoy.rs)):**
+  - Added `LeafAddress([u8; 32])` scoped strictly via `BLAKE3("TORN-LEAF-ADDR/v5\0" || aud || route_scope || epoch_t || leaf_idx)` inside `AddressBlindLeafContext` (`single_pass_ttl = 1`, zero sibling or tree-wide metadata).
+  - Added epoch-bounded `SurgicalDecoyTable` (`decoy_leaf`, `is_decoyed`, `advance_epoch`) evicting expired epoch buckets in $O(\text{active window})$ without collateral revocation of `C_0` or sibling leaves.
+- **Klein Bottle & Adapter Pre-Mutation Guard:** Wired `SurgicalDecoyCheck` directly into `KleinBottleStateMachine::transition` and `POST /v1/oauth/token` so decoyed, mis-scoped, out-of-window, or replayed leaves flip silently to $\sigma = -1$ with `0` `NullifierRegistry` writes (`0` warnings, `52/52` workspace tests passing).
+- **Lean 4 Gate R5 ([`SurgicalRevocation.lean`](lean/TornNoteFormal/SurgicalRevocation.lean)):** Proved `surgical_decoy_preserves_siblings` (axiom-free), `decoyed_leaf_flips_to_shadow_without_registry_write` (`[propext]`), `single_pass_leaf_pre_expired_after_spend` (`[propext, Classical.choice, Quot.sound]`), and `address_blind_scope_isolation` (`[propext, Classical.choice, Quot.sound]`) across `28` Lake jobs (`12` modules, `97` theorems, `0` `sorry`).
+- **Adversarial & Benchmark Suites (`SEED=0x544F524E_00000005`):** Added [`adversarial_surgical_revocation.rs`](rust/vc-envelope/tests/adversarial_surgical_revocation.rs) (Gates R1–R4), [`surgical_revocation_bench.rs`](rust/vc-envelope/examples/surgical_revocation_bench.rs) (`1,000,000` decoys processed $\to 2$ buckets / `2,000` leaves / `64,128 B`; healthy `p50=5.76 ms` vs decoyed `5.69 ms`), [`docs/SURGICAL_LEAF_DECOY_REVOCATION.md`](docs/SURGICAL_LEAF_DECOY_REVOCATION.md), and `TornNoteStoryPlayer.tsx` homepage explainer.
+
+### Changed
+- Documented the 2-Tier OAuth replacement pattern across [`docs/POST_QUANTUM_PASSWORDLESS_ADAPTER.md`](docs/POST_QUANTUM_PASSWORDLESS_ADAPTER.md) and [`README.md`](README.md).
+
 ## [0.4.0] - 2026-12-10
 
 ### Added
@@ -63,8 +76,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Locked Lean 4, Rust, Java 21, Node.js, and Circom `2.2.3` runtimes to [`vectors/v1_golden.json`](vectors/v1_golden.json).
 - Shipped [`rust/trust-log/`](rust/trust-log/), [`rust/nullifier-registry/`](rust/nullifier-registry/), and [`rust/vc-envelope/`](rust/vc-envelope/) with W3C VCDM 2.0 / RFC 9942 / RFC 9943 support and synchronized `v0.1.0` whitepapers.
 
-[Unreleased]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.2.0...HEAD
-[0.4.0]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.2.0...v0.4.0
 [0.3.5]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.2.0...HEAD
 [0.3.0]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.1.0...v0.2.0

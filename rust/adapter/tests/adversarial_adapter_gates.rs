@@ -731,3 +731,127 @@ fn gate_a3_resource_server_isolation_and_neck_revocation() {
     assert_eq!(fix.adapter.nullifier_count(), nullifiers_before);
     assert_eq!(fix.adapter.real_session_count(), sessions_before);
 }
+
+#[test]
+fn gate_r3_adapter_http_post_surgical_leaf_decoy_isolation() {
+    use torn_note_nullifier_registry::surgical_decoy::LeafAddress;
+
+    let mut fix = setup_adapter_fixture(false);
+    let route = fix.adapter.route_scope.clone();
+    let leaf1 = LeafAddress::derive(fix.aud, &route, 1, 1);
+    let leaf2 = LeafAddress::derive(fix.aud, &route, 1, 2);
+
+    // Surgically decoy leaf 1 ONLY; sibling leaf 2 remains healthy under identical C_0
+    fix.adapter.decoy_leaf(leaf1, 1);
+
+    let c1 = fix
+        .adapter
+        .issue_challenge(ChallengeRequest {
+            aud: fix.aud.to_string(),
+            channel_binding: hex::encode(fix.cb),
+        })
+        .unwrap();
+    let vp1 = mint_valid_vp(&fix, &c1.nonce, 1, OuterHash::Blake3);
+    let form1 = encode_form_urlencoded(&[
+        ("grant_type", GRANT_TYPE_TOKEN_EXCHANGE),
+        ("subject_token_type", SUBJECT_TOKEN_TYPE_COSE_VP),
+        ("subject_token", &b64url_encode(&vp1)),
+        ("audience", fix.aud),
+        ("nonce", &c1.nonce),
+        ("channel_binding", &hex::encode(fix.cb)),
+        ("epoch_t", "1"),
+        ("leaf_idx", "1"),
+        ("leaf_addr", &hex::encode(leaf1.0)),
+    ]);
+    let mut hdrs = std::collections::BTreeMap::new();
+    hdrs.insert(
+        "content-type".to_string(),
+        "application/x-www-form-urlencoded".to_string(),
+    );
+    let resp1 = handle_http_request(
+        &mut fix.adapter,
+        &HttpRequest {
+            method: "POST".to_string(),
+            path: "/v1/oauth/token".to_string(),
+            query: String::new(),
+            headers: hdrs.clone(),
+            body: form1.into_bytes(),
+        },
+        fix.now_ms,
+    );
+    assert_eq!(resp1.status, 200);
+    assert_eq!(fix.adapter.nullifier_count(), 0);
+    assert_eq!(fix.adapter.real_session_count(), 0);
+
+    let tok1: TokenExchangeResponse = serde_json::from_slice(&resp1.body).unwrap();
+    let mut rp_hdr = hdrs.clone();
+    rp_hdr.insert("authorization".to_string(), format!("Bearer {RP_SECRET}"));
+    let intro1: IntrospectResponse = serde_json::from_slice(
+        &handle_http_request(
+            &mut fix.adapter,
+            &HttpRequest {
+                method: "POST".to_string(),
+                path: "/v1/oauth/introspect".to_string(),
+                query: String::new(),
+                headers: rp_hdr.clone(),
+                body: encode_form_urlencoded(&[("token", &tok1.access_token)]).into_bytes(),
+            },
+            fix.now_ms + 1,
+        )
+        .body,
+    )
+    .unwrap();
+    assert!(!intro1.active, "decoyed leaf must return active=false to RP");
+
+    // Healthy sibling leaf 2 MUST succeed on +1 and return active=true
+    let c2 = fix
+        .adapter
+        .issue_challenge(ChallengeRequest {
+            aud: fix.aud.to_string(),
+            channel_binding: hex::encode(fix.cb),
+        })
+        .unwrap();
+    let vp2 = mint_valid_vp(&fix, &c2.nonce, 2, OuterHash::Blake3);
+    let form2 = encode_form_urlencoded(&[
+        ("grant_type", GRANT_TYPE_TOKEN_EXCHANGE),
+        ("subject_token_type", SUBJECT_TOKEN_TYPE_COSE_VP),
+        ("subject_token", &b64url_encode(&vp2)),
+        ("audience", fix.aud),
+        ("nonce", &c2.nonce),
+        ("channel_binding", &hex::encode(fix.cb)),
+        ("epoch_t", "1"),
+        ("leaf_idx", "2"),
+        ("leaf_addr", &hex::encode(leaf2.0)),
+    ]);
+    let resp2 = handle_http_request(
+        &mut fix.adapter,
+        &HttpRequest {
+            method: "POST".to_string(),
+            path: "/v1/oauth/token".to_string(),
+            query: String::new(),
+            headers: hdrs,
+            body: form2.into_bytes(),
+        },
+        fix.now_ms + 2,
+    );
+    assert_eq!(resp2.status, 200);
+    assert_eq!(fix.adapter.nullifier_count(), 1);
+    assert_eq!(fix.adapter.real_session_count(), 1);
+    let tok2: TokenExchangeResponse = serde_json::from_slice(&resp2.body).unwrap();
+    let intro2: IntrospectResponse = serde_json::from_slice(
+        &handle_http_request(
+            &mut fix.adapter,
+            &HttpRequest {
+                method: "POST".to_string(),
+                path: "/v1/oauth/introspect".to_string(),
+                query: String::new(),
+                headers: rp_hdr,
+                body: encode_form_urlencoded(&[("token", &tok2.access_token)]).into_bytes(),
+            },
+            fix.now_ms + 3,
+        )
+        .body,
+    )
+    .unwrap();
+    assert!(intro2.active, "healthy sibling under same C_0 must succeed cleanly");
+}

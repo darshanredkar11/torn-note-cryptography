@@ -25,6 +25,7 @@ const axiomAuditRaw = readText("proofs/lean_axiom_audit.txt").trim();
 const benchmarkReportV1 = readText("docs/releases/v0.1.0/SIMULATION_AND_BENCHMARK_REPORT_V0_1.md");
 const benchmarkReportV2 = readText("docs/releases/v0.2.0/SIMULATION_AND_BENCHMARK_REPORT.md");
 const kleinDoc = readText("docs/KLEIN_BOTTLE_STATE_MACHINE.md");
+const surgicalDoc = readText("docs/SURGICAL_LEAF_DECOY_REVOCATION.md");
 const benchmarksDoc = readText("docs/BENCHMARKS.md");
 const whitepaperV1 = readText("docs/releases/v0.1.0/RESEARCH_WHITEPAPER_V0_1.md");
 
@@ -186,7 +187,7 @@ const kleinBottle = {
 };
 
 const artifacts = {
-  version: "0.4.0",
+  version: "0.5.0",
   generatedAt: new Date().toISOString(),
   goldenVector: {
     version: golden.version,
@@ -216,7 +217,7 @@ const artifacts = {
   },
   lean: {
     version: "v4.36.0",
-    lakeJobs: 26,
+    lakeJobs: 28,
     sorryCount: 0,
     theoremCount,
     modules: [
@@ -231,12 +232,13 @@ const artifacts = {
       "VelocityPolicy.lean",
       "KleinBottle.lean",
       "PasswordlessAdapter.lean",
+      "SurgicalRevocation.lean",
     ],
     axiomAudits,
   },
   rustWorkspace: {
     crates: 6,
-    testsPassed: 47,
+    testsPassed: 52,
   },
   stark: {
     version: starkProof.version,
@@ -357,6 +359,19 @@ const artifacts = {
       { horizon: "O(1) Folded (t = 1..365)", hash: "BLAKE3", proveMs: 0.846, verifyMs: 1.99, ramKb: 124, coseBytes: 180611, foldMs: 0.825 },
     ],
   },
+  surgicalRevocation: {
+    version: "0.5.0",
+    seed: "0x544F524E_00000005",
+    totalDecoysProcessed: extractFirst(/`([0-9,]+)` decoys processed/, surgicalDoc, "surgical total"),
+    retainedBuckets: extractFirst(/retained `([0-9,]+)` buckets/, surgicalDoc, "surgical buckets"),
+    retainedLeaves: extractFirst(/\(`([0-9,]+)` leaves/, surgicalDoc, "surgical leaves"),
+    retainedHeapBytes: extractFirst(/`([0-9,]+) B`\)/, surgicalDoc, "surgical heap"),
+    healthySiblingsPassed: extractFirst(/all `([0-9]+)\/9` healthy siblings/, surgicalDoc, "surgical siblings"),
+    healthyP50Ms: extractFirst(/healthy `\+1` `p50=([0-9.]+) ms`/, surgicalDoc, "surgical healthy p50"),
+    healthyP95Ms: extractFirst(/healthy `\+1` `p50=[0-9.]+ ms` \(`p95=([0-9.]+) ms`\)/, surgicalDoc, "surgical healthy p95"),
+    decoyedP50Ms: extractFirst(/decoyed `-1` `p50=([0-9.]+) ms`/, surgicalDoc, "surgical decoyed p50"),
+    decoyedP95Ms: extractFirst(/decoyed `-1` `p50=[0-9.]+ ms` \(`p95=([0-9.]+) ms`\)/, surgicalDoc, "surgical decoyed p95"),
+  },
 };
 
 mkdirSync(path.join(SHOWCASE_ROOT, "lib"), { recursive: true });
@@ -366,4 +381,4 @@ const payload = JSON.stringify(artifacts, null, 2) + "\n";
 writeFileSync(path.join(SHOWCASE_ROOT, "lib", "artifacts.json"), payload);
 writeFileSync(path.join(SHOWCASE_ROOT, "public", "artifacts.json"), payload);
 
-console.log(`Generated v0.4.0 showcase/lib/artifacts.json and showcase/public/artifacts.json (${payload.length} bytes, ${theoremCount} Lean theorems)`);
+console.log(`Generated v0.5.0 showcase/lib/artifacts.json and showcase/public/artifacts.json (${payload.length} bytes, ${theoremCount} Lean theorems)`);

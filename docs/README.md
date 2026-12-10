@@ -8,6 +8,7 @@ flowchart LR
     V2 --> V3["v0.3.0\nPlonky3 O(1) Offline"]
     V3 --> V35["v0.3.5\nKlein Bottle Manifold"]
     V35 --> V4["v0.4.0\nPasswordless Adapter"]
+    V4 --> V5["v0.5.0\nSurgical Leaf Decoys"]
 ```
 
 ---
@@ -16,6 +17,7 @@ flowchart LR
 
 | Release | Core Capability | Spec Doc | Formal Proof / Adversarial Gate | Benchmark Runner |
 |---|---|---|---|---|
+| **`v0.5.0`** | **Zero-CRL Surgical Leaf Decoys:** Address-blind `LeafAddress`, single-pass TTL (`1`), `O(window)` `SurgicalDecoyTable` flipping only compromised leaves to `-1` | [`SURGICAL_LEAF_DECOY_REVOCATION.md`](SURGICAL_LEAF_DECOY_REVOCATION.md) | Gates R1–R4 (`adversarial_surgical_revocation.rs`) + Gate R5 ([`SurgicalRevocation.lean`](../lean/TornNoteFormal/SurgicalRevocation.lean)) | `SEED=0x544F524E_00000005 cargo run --offline --release --example surgical_revocation_bench` |
 | **`v0.4.0`** | Drop-in RFC 8693 / RFC 7662 / RFC 9964 `AKP` Passwordless Sidecar (`torn-note-adapter`) | [`POST_QUANTUM_PASSWORDLESS_ADAPTER.md`](POST_QUANTUM_PASSWORDLESS_ADAPTER.md) | Gates A1–A4 (`adversarial_adapter_gates.rs`) + Gate A5 ([`PasswordlessAdapter.lean`](../lean/TornNoteFormal/PasswordlessAdapter.lean)) | `SEED=0x544F524E_00000004 cargo run --offline --release --example adapter_bench` |
 | **`v0.3.5`** | Non-orientable Klein Bottle state machine ($\sigma \in \{+1, -1\}$), twist padder, $O(1)$ vs $O(N)$ labyrinth, Neck CRL | [`KLEIN_BOTTLE_STATE_MACHINE.md`](KLEIN_BOTTLE_STATE_MACHINE.md) | Gates K1–K4 (`adversarial_klein_bottle.rs`) + Gate K5 ([`KleinBottle.lean`](../lean/TornNoteFormal/KleinBottle.lean)) | `SEED=0x544F524E_00000002 cargo run --offline --release --example klein_bench` |
 | **`v0.3.0`** | Sound `Plonky3 0.8.0` AIR (`TornNoteRatchetAir` + `O(1)` Folded `EpochStepAir`/`SpendStepAir`) over `BLAKE3`/`SHAKE256` | [`releases/v0.3.0-plonky3-offline-pqc.md`](releases/v0.3.0-plonky3-offline-pqc.md) | Gate 4 (`stark_tests.rs`, `adversarial_gates_4_5.rs`) | `SEED=0x544F524E_00000001 cargo run --offline --release --example audit_bench` |
@@ -29,7 +31,7 @@ flowchart LR
 
 | Document | Description |
 | :--- | :--- |
-| [`ARCHITECTURE_AND_PHILOSOPHY.md`](core/ARCHITECTURE_AND_PHILOSOPHY.md) | Diagram-first overview of Zero-Utility Compromise ("Let the Attacker Attack"), 3-of-3 split custody, witnessed RFC 9942/9943 Chain of Trust, and 11 Lean 4 verification modules (`93` theorems) |
+| [`ARCHITECTURE_AND_PHILOSOPHY.md`](core/ARCHITECTURE_AND_PHILOSOPHY.md) | Diagram-first overview of Zero-Utility Compromise ("Let the Attacker Attack"), 3-of-3 split custody, witnessed RFC 9942/9943 Chain of Trust, and 12 Lean 4 verification modules (`97` theorems) |
 | [`MATHEMATICAL_OPERABILITY_REFERENCE.md`](core/MATHEMATICAL_OPERABILITY_REFERENCE.md) | Bottom-up formal specification (`encodeTuple` through `OpenID4VP` + PQC extensions) with Master Cross-Reference Matrix |
 | [`BUSINESS_USE_CASES_AND_DEPLOYMENT.md`](core/BUSINESS_USE_CASES_AND_DEPLOYMENT.md) | Real-world enterprise problem domains, blast-radius comparisons, multi-org cloud topologies, compliance mapping, and phased rollout |
 

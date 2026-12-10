@@ -4,6 +4,9 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
+use torn_note_nullifier_registry::surgical_decoy::{
+    AddressBlindLeafContext, LeafAddress, SINGLE_PASS_TTL,
+};
 
 use crate::codec::{b64url_decode, parse_channel_binding_32, parse_form_urlencoded};
 use crate::service::{
@@ -222,6 +225,24 @@ fn handle_oauth_token_post(
                 .unwrap_or("plonky3-blake3")
                 .to_string();
 
+            let leaf_context = header_get(&req.headers, "x-tornnote-leaf-addr")
+                .and_then(|h| decode_hex_32(h).ok())
+                .map(|bytes| {
+                    let idx = header_get(&req.headers, "x-tornnote-leaf-idx")
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .unwrap_or(0);
+                    let ttl = header_get(&req.headers, "x-tornnote-leaf-ttl")
+                        .and_then(|s| s.parse::<u8>().ok())
+                        .unwrap_or(SINGLE_PASS_TTL);
+                    AddressBlindLeafContext {
+                        leaf_addr: LeafAddress(bytes),
+                        epoch_t: epoch_t.unwrap_or(adapter.config.epoch_window.active_epoch),
+                        leaf_idx: idx,
+                        single_pass_ttl: ttl,
+                        local_witness: Vec::new(),
+                    }
+                });
+
             TokenExchangeInput {
                 grant_type: GRANT_TYPE_TOKEN_EXCHANGE.to_string(),
                 subject_token_type: SUBJECT_TOKEN_TYPE_COSE_VP.to_string(),
@@ -234,6 +255,7 @@ fn handle_oauth_token_post(
                 pqc_profile,
                 scope: "openid profile".to_string(),
                 now_ms,
+                leaf_context,
             }
         }
         "application/x-www-form-urlencoded" => {
@@ -271,6 +293,27 @@ fn handle_oauth_token_post(
                 .cloned()
                 .unwrap_or_else(|| "openid profile".to_string());
 
+            let leaf_context = params
+                .get("leaf_addr")
+                .and_then(|h| decode_hex_32(h).ok())
+                .map(|bytes| {
+                    let idx = params
+                        .get("leaf_idx")
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .unwrap_or(0);
+                    let ttl = params
+                        .get("leaf_ttl")
+                        .and_then(|s| s.parse::<u8>().ok())
+                        .unwrap_or(SINGLE_PASS_TTL);
+                    AddressBlindLeafContext {
+                        leaf_addr: LeafAddress(bytes),
+                        epoch_t: epoch_t.unwrap_or(adapter.config.epoch_window.active_epoch),
+                        leaf_idx: idx,
+                        single_pass_ttl: ttl,
+                        local_witness: Vec::new(),
+                    }
+                });
+
             TokenExchangeInput {
                 grant_type,
                 subject_token_type,
@@ -283,6 +326,7 @@ fn handle_oauth_token_post(
                 pqc_profile,
                 scope,
                 now_ms,
+                leaf_context,
             }
         }
         _ => {

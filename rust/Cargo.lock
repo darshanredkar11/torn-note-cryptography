@@ -943,6 +943,7 @@ dependencies = [
 name = "torn-note-nullifier-registry"
 version = "0.2.0"
 dependencies = [
+ "blake3",
  "ciborium",
  "ed25519-dalek",
  "hex",
