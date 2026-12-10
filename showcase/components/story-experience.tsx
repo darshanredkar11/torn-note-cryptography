@@ -11,6 +11,7 @@ import { ProtocolDiagram } from "@/components/protocol-diagram";
 import { TornNoteStoryPlayer } from "@/components/TornNoteStoryPlayer";
 import { KleinBottleVisualizer } from "@/components/klein-bottle-visualizer";
 import { FourPillarsSection } from "@/components/four-pillars-section";
+import { DeployAndSdksSection } from "@/components/deploy-and-sdks-section";
 import { StackIntegrationSection } from "@/components/stack-integration-section";
 import { ReleaseTimeline } from "@/components/release-timeline";
 import { KleinBottleSection } from "@/components/klein-bottle-section";
@@ -311,7 +312,7 @@ export function StoryExperience() {
           <a href="#story-player">Story Video</a>
           <a href="#klein-bottle">Klein Trap</a>
           <a href="#pillars">5 Pillars</a>
-          <a href="#stack-integration">2-Tier OAuth</a>
+          <a href="#deploy-sdks">Deploy &amp; SDKs</a>
           <a href="#benchmarks">Benchmarks</a>
           <a href="#simulations" onClick={() => setViewMode("math")}>Proofs</a>
           <a href="identity-wallet/">Identity Wallet</a>
@@ -373,11 +374,11 @@ export function StoryExperience() {
 
       <section className="auth-ribbon" aria-label="Cryptographic authenticity badges">
         <div className="story-container auth-ribbon-inner">
+          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/WIRE_CONTRACT_V1.md" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> v{artifacts.version} GA Wire Contract + SDKs</a>
           <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/tree/main/lean/TornNoteFormal" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> Lean 4: {artifacts.lean.theoremCount} Theorems · {artifacts.lean.modules.length} Modules · 0 sorry</a>
           <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> Rust {artifacts.rustWorkspace.testsPassed}/{artifacts.rustWorkspace.testsPassed} Tests ({artifacts.rustWorkspace.crates} Crates)</a>
           <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/ENTANGLED_MESH_SERVER.md" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> v0.6.0 Mesh ({artifacts.entangledMesh.serverShadowReqSec.toLocaleString()} req/s)</a>
           <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/SURGICAL_LEAF_DECOY_REVOCATION.md" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> v0.5.0 Surgical Decoys (9/9 Siblings Safe)</a>
-          <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/POST_QUANTUM_PASSWORDLESS_ADAPTER.md" target="_blank" rel="noreferrer"><CheckCircle2 size={13}/> v0.4.0 Sidecar ({artifacts.passwordlessAdapter.accessTokenB64uBytes} B Token)</a>
           <a className="auth-badge" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noreferrer">Benchmarks</a>
         </div>
       </section>
@@ -418,6 +419,8 @@ export function StoryExperience() {
       <KleinBottleVisualizer viewMode={viewMode} />
 
       <FourPillarsSection viewMode={viewMode} />
+
+      <DeployAndSdksSection />
 
       <StackIntegrationSection />
 

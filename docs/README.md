@@ -1,14 +1,14 @@
-# Torn Note Documentation Index
+# Torn Note Documentation Index (`v1.0.0` GA)
 
-The documentation is organized by **role**, **release evolution** (`v0.1.0` $\to$ `v0.6.0`), consolidated **benchmarks**, and **timeless core mathematics & enterprise architecture**.
+The documentation is organized by **role**, **frozen wire contract & SDKs**, **release evolution** (`v0.1.0` $\to$ `v1.0.0`), consolidated **benchmarks**, and **timeless core mathematics & enterprise architecture**.
 
 ## Start By Role
 
 | If You Are A... | Start Here | What You Get |
 |---|---|---|
-| **Developer** | [`guides/DEVELOPERS.md`](guides/DEVELOPERS.md) | 2-tier OAuth integration (`/v1/auth/challenge`, `/v1/oauth/token`, `/v1/oauth/introspect`), Spring/Node snippets, JWKS isolation |
-| **DevOps / Platform Engineer** | [`guides/DEVOPS.md`](guides/DEVOPS.md) | Building `torn-note-server`, Kubernetes `/healthz` + `/readyz` probes, zero-downtime `K_trap` rotation, multi-tenancy |
-| **SRE / Security Ops** | [`guides/SRE.md`](guides/SRE.md) | Prometheus alerts (`/metrics`), SIEM ingestion (`/admin/v1/siem`), Zero-CRL surgical leaf decoy runbook (`/admin/v1/decoy-leaf`) |
+| **Developer** | [`guides/DEVELOPERS.md`](guides/DEVELOPERS.md) & [`../sdks/README.md`](../sdks/README.md) | 2-tier OAuth integration, Single-Core SDKs (WASM/TS, Swift, Kotlin, Python, Java FFM + Spring Boot), [`WIRE_CONTRACT_V1.md`](WIRE_CONTRACT_V1.md) |
+| **DevOps / Platform Engineer** | [`guides/DEVOPS.md`](guides/DEVOPS.md) & [`../deploy/helm/torn-note-server/`](../deploy/helm/torn-note-server/Chart.yaml) | Distroless Docker image, Helm Chart (`/readyz` hydration + Headless SRV), Envoy `ext_authz` sidecar, key rotation |
+| **SRE / Security Ops** | [`guides/SRE.md`](guides/SRE.md) | Prometheus alerts (`/metrics` + `ServiceMonitor`), SIEM ingestion (`/admin/v1/siem`), Zero-CRL surgical leaf decoy runbook |
 | **CTO / CISO / Architect** | [`guides/CTO_EXECUTIVE_BRIEF.md`](guides/CTO_EXECUTIVE_BRIEF.md) | Business risk analysis, WAF/bot TCO reduction (`296 B` vs `87,008 B`), quantum posture & compliance adoption roadmap |
 
 ```mermaid
@@ -19,6 +19,7 @@ flowchart LR
     V35 --> V4["v0.4.0\nPasswordless Adapter"]
     V4 --> V5["v0.5.0\nSurgical Leaf Decoys"]
     V5 --> V6["v0.6.0\nEntangled Mesh & Proxy"]
+    V6 --> GA["v1.0.0 GA\nFrozen Wire, Deploy & SDKs"]
 ```
 
 ---
@@ -27,6 +28,7 @@ flowchart LR
 
 | Release | Core Capability | Spec Doc | Formal Proof / Adversarial Gate | Benchmark Runner |
 |---|---|---|---|---|
+| **`v1.0.0` GA** | **Frozen `v1` Wire Contract, Packaging (`deploy/`) & Single-Core SDKs (`rust/sdk-core/`, `sdks/`):** Distroless Docker, Helm Chart (Headless SRV + Vault CSI), Envoy `ext_authz`, WASM/UniFFI/C-ABI/JVM SDKs | [`WIRE_CONTRACT_V1.md`](WIRE_CONTRACT_V1.md) & [`../sdks/README.md`](../sdks/README.md) | Gates G1–G4 (`ga_v1_gates.rs`, `59/59` Rust tests, `102` Lean theorems, `54/54` Node tests) | `cargo run --offline --release -p torn-note-sdk-core --bin gen_v1_golden` |
 | **`v0.6.0`** | **Entangled Mesh & Proxy (`torn-note-mesh`, `torn-note-server`):** XOR discovery, Klein node admission, 32 B $\Psi_t$, 1-RTT `/readyz` hydration, multi-tenancy, `KeyRing` rotation, `/metrics` & SIEM | [`ENTANGLED_MESH_SERVER.md`](ENTANGLED_MESH_SERVER.md) | Gates M1–M4 (`adversarial_mesh_gates.rs`) + Gate M5 ([`EntangledMesh.lean`](../lean/TornNoteFormal/EntangledMesh.lean)) | `cargo run --offline --release -p torn-note-server --example mesh_bench` |
 | **`v0.5.0`** | **Zero-CRL Surgical Leaf Decoys:** Address-blind `LeafAddress`, single-pass TTL (`1`), `O(window)` `SurgicalDecoyTable` flipping only compromised leaves to `-1` | [`SURGICAL_LEAF_DECOY_REVOCATION.md`](SURGICAL_LEAF_DECOY_REVOCATION.md) | Gates R1–R4 (`adversarial_surgical_revocation.rs`) + Gate R5 ([`SurgicalRevocation.lean`](../lean/TornNoteFormal/SurgicalRevocation.lean)) | `SEED=0x544F524E_00000005 cargo run --offline --release --example surgical_revocation_bench` |
 | **`v0.4.0`** | Drop-in RFC 8693 / RFC 7662 / RFC 9964 `AKP` Passwordless Sidecar (`torn-note-adapter`) | [`POST_QUANTUM_PASSWORDLESS_ADAPTER.md`](POST_QUANTUM_PASSWORDLESS_ADAPTER.md) | Gates A1–A4 (`adversarial_adapter_gates.rs`) + Gate A5 ([`PasswordlessAdapter.lean`](../lean/TornNoteFormal/PasswordlessAdapter.lean)) | `SEED=0x544F524E_00000004 cargo run --offline --release --example adapter_bench` |

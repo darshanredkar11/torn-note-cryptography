@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Hardware HSM/KMS signer integration for NIST `ML-DSA-65` and multi-organization WAN witness quorum benchmarks.
 
+## [1.0.0] - 2026-12-10
+
+### Added
+- **Frozen `v1` Wire Contract & Deterministic Golden Vectors ([`docs/WIRE_CONTRACT_V1.md`](docs/WIRE_CONTRACT_V1.md), [`spec/v1-golden-vectors.json`](spec/v1-golden-vectors.json)):**
+  - Froze CBOR/COSE tags (`COSE_Sign1` Tag `18`, `vds = 395`, `vdp = 396`), `SpendProofV2::Plonky3Ratchet` / `Plonky3FoldedSpend`, fixed-length Klein Bottle frames (`203 B` `OpaqueSessionToken`, `416 B` `NextChallengeEnvelope`), and HTTP/OAuth endpoints (`/v1/auth/challenge`, `/v1/oauth/token`, `/v1/oauth/introspect`, `/.well-known/jwks.json`, `/.well-known/jwks-pqc.json`, `/healthz`, `/readyz`, `/metrics`, `/admin/v1/decoy-leaf`, `/admin/v1/siem`).
+  - Programmatically generated deterministic `v1.0.0` golden vectors (`SEED=0x544F524E_00001000`) covering both `BLAKE3` (`192,470 B` VP) and `SHAKE256` (`191,784 B` VP) profiles (`271 B` Bearer token, `555 B` challenge).
+- **Track A — Production Packaging & Distribution (`deploy/`):**
+  - [`deploy/Dockerfile`](deploy/Dockerfile): Multi-stage stripped `--release` `torn-note-server` build onto `gcr.io/distroless/cc-debian12:nonroot` (`USER nonroot:nonroot`).
+  - [`deploy/helm/torn-note-server/`](deploy/helm/torn-note-server/Chart.yaml): Production Helm chart (`version: 1.0.0`, `appVersion: "1.0.0"`) with `/healthz` liveness + `/readyz` hydration probes, Kubernetes Headless DNS SRV service (`clusterIP: None`, `publishNotReadyAddresses: true`), Vault/KMS CSI secret mounts (zero plaintext `.env`), `runAsNonRoot` + `readOnlyRootFilesystem`, and Prometheus `ServiceMonitor`.
+  - [`deploy/envoy/`](deploy/envoy/envoy-ext-authz.yaml): Envoy `ext_authz` filter sidecar & `docker-compose.envoy.yml` wiring upstream apps directly through `torn-note-server`.
+- **Track B — Single-Core Multi-Language SDKs (`rust/sdk-core/` & `sdks/`):**
+  - [`rust/sdk-core/`](rust/sdk-core/): Canonical audited client facade (`torn-note-sdk-core`) compiled as `rlib`, `cdylib`, and `staticlib` with `#[no_mangle] pub extern "C"` FFI (`enroll_device`, volatile-wiped `advance_epoch`, `mint_single_pass_vp`, `build_rfc8693_token_exchange_body`).
+  - [`sdks/wasm/`](sdks/wasm/), [`sdks/uniffi/`](sdks/uniffi/torn_note_sdk.udl), [`sdks/java/`](sdks/java/), and [`sdks/README.md`](sdks/README.md): TypeScript/WASM, UniFFI UDL + `torn_note_sdk.h`, Swift, Kotlin, Python (`ctypes` verified end-to-end against `libtorn_note_sdk_core`), and Java 22+ FFM + Spring Boot `OncePerRequestFilter`.
+- **GA Verification Gates G1–G4 ([`ga_v1_gates.rs`](rust/sdk-core/tests/ga_v1_gates.rs)):** Verified `59/59` Rust workspace tests across `9` crates (`0` warnings), `30/30` Lean 4 Lake jobs (`102` theorems, `0` `sorry`), and `54/54` Node.js tests.
+
 ## [0.6.0] - 2026-12-10
 
 ### Added
@@ -92,7 +107,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Locked Lean 4, Rust, Java 21, Node.js, and Circom `2.2.3` runtimes to [`vectors/v1_golden.json`](vectors/v1_golden.json).
 - Shipped [`rust/trust-log/`](rust/trust-log/), [`rust/nullifier-registry/`](rust/nullifier-registry/), and [`rust/vc-envelope/`](rust/vc-envelope/) with W3C VCDM 2.0 / RFC 9942 / RFC 9943 support and synchronized `v0.1.0` whitepapers.
 
-[Unreleased]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.6.0...v1.0.0
 [0.6.0]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/darshanredkar11/torn-note-cryptography/compare/v0.2.0...v0.4.0

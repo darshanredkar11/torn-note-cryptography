@@ -1,6 +1,6 @@
 {
-  "version": "0.6.0",
-  "generatedAt": "2026-12-10T12:08:52.398Z",
+  "version": "1.0.0",
+  "generatedAt": "2026-12-10T12:22:28.129Z",
   "goldenVector": {
     "version": "v1",
     "emptyLeafHex": "ad970fbf62b5f32d94e58762ab952964fd83daa06fa6d5de7697aaabeb2405fb",
@@ -238,8 +238,8 @@
     ]
   },
   "rustWorkspace": {
-    "crates": 8,
-    "testsPassed": 56
+    "crates": 9,
+    "testsPassed": 59
   },
   "stark": {
     "version": "v0.2.0",
@@ -691,5 +691,17 @@
     "coldHydrationMs": 50.899,
     "coldHydrationBytes": 288128,
     "serverShadowReqSec": 83204
+  },
+  "gaReleaseV1": {
+    "version": "1.0.0",
+    "seed": "0x544F524E00001000",
+    "blake3VpBytes": 192470,
+    "shake256VpBytes": 191784,
+    "accessTokenB64uBytes": 271,
+    "nextChallengeB64uBytes": 555,
+    "opaqueTokenCborBytes": 203,
+    "nextChallengeCborBytes": 416,
+    "tMax": 365,
+    "maxK": 16
   }
 }

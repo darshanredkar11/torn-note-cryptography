@@ -9,6 +9,7 @@ members = [
   "oblivious-relay",
   "mesh",
   "server",
+  "sdk-core",
 ]
 
 [workspace.dependencies]

@@ -1,0 +1,21 @@
+plugins {
+    id 'java-library'
+}
+
+group = 'io.tornnote'
+version = '1.0.0'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(22)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // Spring Boot starter dependency coordinates (provided by host Spring Boot application)
+    compileOnly 'org.springframework.boot:spring-boot-starter-web:3.4.0'
+}

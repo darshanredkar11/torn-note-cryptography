@@ -90,7 +90,8 @@ const leanCatalog = [
 
 const cliCommands = [
   { label: "Lean 4 Formal Build (13 Modules, 102 Theorems)", cmd: "cd lean && lake clean && lake build" },
-  { label: "Rust 8-Crate PQC Workspace (56 Tests)", cmd: "cd rust && cargo test --offline --workspace --all-targets" },
+  { label: "Rust 9-Crate PQC Workspace (59 Tests, Gates G1-G4)", cmd: "cd rust && CARGO_INCREMENTAL=0 RUSTFLAGS=\"-C debuginfo=0\" cargo test --offline --workspace --all-targets" },
+  { label: "v1.0.0 GA Golden Vector Generator", cmd: "cd rust && cargo run --offline --release -p torn-note-sdk-core --bin gen_v1_golden" },
   { label: "Entangled Mesh & Proxy Bench (v0.6.0)", cmd: "cd rust && SEED=0x544F524E_00000006 cargo run --offline --release -p torn-note-server --example mesh_bench" },
   { label: "Surgical Decoy Bench (v0.5.0)", cmd: "cd rust && SEED=0x544F524E_00000005 cargo run --offline --release --example surgical_revocation_bench" },
   { label: "Passwordless Adapter Bench (v0.4.0)", cmd: "cd rust && SEED=0x544F524E_00000004 cargo run --offline --release --example adapter_bench" },

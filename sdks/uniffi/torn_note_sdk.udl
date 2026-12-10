@@ -1,0 +1,50 @@
+namespace torn_note_sdk {
+  enum HashProfile {
+    "Blake3",
+    "Shake256",
+  };
+
+  [Error]
+  interface SdkError {
+    InvalidParam(string msg);
+    Stark(string msg);
+    Vc(string msg);
+    Cbor(string msg);
+  };
+
+  dictionary MintedPresentationResult {
+    sequence<u8> authorization_vp_cose;
+    sequence<u8> tx_digest;
+    sequence<u8> nullifier;
+    u32 epoch_t;
+    u32 note_j;
+    string pqc_profile;
+    string updated_state_json;
+  };
+
+  [Throws=SdkError]
+  string enroll_device(sequence<u8> seed, u32 t_max, u32 max_k, HashProfile hash_profile);
+
+  [Throws=SdkError]
+  string advance_epoch(string state_json);
+
+  [Throws=SdkError]
+  MintedPresentationResult mint_single_pass_vp(
+    string state_json,
+    sequence<u8> delegation_vc_cose,
+    sequence<u8> batch_manifest_vc_cose,
+    string batch_id,
+    string aud,
+    string route_scope,
+    string nonce,
+    sequence<u8> channel_binding
+  );
+
+  sequence<u8> build_rfc8693_token_exchange_body(
+    sequence<u8> vp_cose,
+    string aud,
+    string nonce,
+    sequence<u8> channel_binding,
+    string pqc_profile
+  );
+};

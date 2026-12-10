@@ -1,0 +1,120 @@
+# Torn Note `v1` Wire Contract Specification (Frozen GA)
+
+**Status:** Frozen (`v1.0.0` GA)  
+**Golden Vector Artifact:** [`spec/v1-golden-vectors.json`](../spec/v1-golden-vectors.json) (`SEED=0x544F524E_00001000`)  
+**Scope:** Canonical CBOR/COSE binary tags, Klein Bottle wire frame invariants, `Plonky3` STARK payloads, HTTP/OAuth 2.0 edge schemas, JWKS isolation, and Mesh/Admin contracts.
+
+---
+
+## 1. Domain Separators & Identifiers
+
+| Symbol | Formula (Exact Domain Prefix + Encoding) | Output Size |
+|---|---|---:|
+| **`LeafAddress`** | `BLAKE3("TORN-LEAF-ADDR/v5\0" \|\| be32(\|aud\|) \|\| aud \|\| be32(\|route_scope\|) \|\| route_scope \|\| be64(epoch_t) \|\| be64(leaf_idx))` | `32 B` |
+| **`NodeId`** | `BLAKE3("TORN-NODE/v6\0" \|\| pk_node_32)` | `32 B` |
+| **`Psi_t`** | `BLAKE3("TORN-PSI/v6\0" \|\| be64(epoch_t) \|\| xor(N_t) \|\| xor(D_t) \|\| crl_root)` | `32 B` |
+| **`tx_digest` (AiTM)** | `SHA-256("TORN-NOTE/aitm-tx-bind/v2\0" \|\| len_prefixed(aud, nonce, channel_binding, base_action_digest))` | `32 B` |
+| **`aud_digest`** | `SHA-256("TORN-NOTE/v3/aud-digest\0" \|\| be32(\|aud\|) \|\| aud)` | `32 B` |
+| **`nonce_digest`** | `SHA-256("TORN-NOTE/v3/nonce-digest\0" \|\| be32(\|nonce\|) \|\| nonce)` | `32 B` |
+
+---
+
+## 2. Frozen CBOR / COSE Binary Tags & Envelopes
+
+All verifiable credentials and presentations use **RFC 9052 tagged `COSE_Sign1` (CBOR Tag `18`)** with `EdDSA` (`alg = -8`) or hybrid post-quantum evidence.
+
+### 2.1 Credential & Presentation Envelopes
+
+| Artifact | CBOR Tag | Protected Header (`coset`) | Payload Struct (`serde_cbor` / `ciborium`) |
+|---|---|---|---|
+| **`DelegationVc`** | `18` (`COSE_Sign1`) | `{ 1: -8 (EdDSA), 3: "application/vc+cose", 4: <did:key bytes> }` | `DelegationVcPayload` (`@context`, `type: ["VerifiableCredential", "TornNoteDelegationCredential"]`, `issuer`, `validFrom`, `validUntil`, `credentialSubject`, `evidence`) |
+| **`BatchManifestVc`** | `18` (`COSE_Sign1`) | `{ 1: -8 (EdDSA), 3: "application/vc+cose", 4: <did:key bytes> }` | `BatchManifestVcPayload` (`@context`, `type: ["VerifiableCredential", "TornNoteBatchManifestCredential"]`, `issuer`, `validFrom`, `validUntil`, `credentialSubject`, `evidence`) |
+| **`AuthorizationVp`** | `18` (`COSE_Sign1`) | `{ 1: -8 (EdDSA), 3: "application/vp+cose", 4: <did:key bytes> }` | `AuthorizationVpPayload` (`@context`, `type: ["VerifiablePresentation", "TornNoteAuthorizationPresentation"]`, `holder`, `nonce`, `aud`, `channelBinding: [u8; 32]?`, `verifiableCredential: [DelegationVc, BatchManifestVc]`, `tornNoteAuthorization: InnerTornNoteProof`) |
+| **RFC 9942 Receipt** | `18` (`COSE_Sign1`) | `{ 1: -8 (EdDSA), 4: <origin bytes>, 395 (vds): 1 (RFC9162_SHA256) }` | Detached (`null` payload signing `Checkpoint::canonical_bytes()`); Unprotected Header `{ 396 (vdp): VdpInclusionProof }` |
+
+### 2.2 `InnerTornNoteProof.spendProof` (`SpendProofV2` Enum)
+
+Inside `InnerTornNoteProof`, `spend_proof` encodes the CBOR enum `SpendProofV2`:
+1. **`SpendProofV2::Plonky3Ratchet { proof: RatchetSpendProof, epoch_t: u32, t_max: u32, max_k: u32 }`** — Full `TornNoteRatchetAir` proof over KoalaBear `Poseidon2` with selectable `OuterHash` (`Blake3` default, `Shake256` FIPS mode).
+2. **`SpendProofV2::Plonky3FoldedSpend { checkpoint: EpochCheckpoint, spend_proof: RatchetSpendProof }`** — $O(1)$ forward-secret epoch checkpoint + single inner note proof.
+
+### 2.3 Fixed-Length Klein Bottle Wire Frames ($\sigma \in \{+1, -1\}$)
+
+Wire byte lengths MUST remain strictly identical across $\sigma = +1$ (Real) and $\sigma = -1$ (Shadow):
+
+| Struct | CBOR Fields | Exact Raw CBOR Size | `base64url` (no-pad) |
+|---|---|---:|---:|
+| **`OpaqueSessionToken`** | `{ nonce: bstr(16), ciphertext: bstr(128), tag: bstr(32) }` | **`203 B`** | **`271 B`** (`< 300 B`) |
+| **`NextChallengeEnvelope`** | `{ protocol_version: u16, next_epoch_hint: u64, challenge_nonce: bstr(32), context_salt: bstr(32), delegation_scope_blob: bstr(256) }` | **`416 B`** | **`555 B`** (initial `d=0`) |
+
+---
+
+## 3. Frozen HTTP / OAuth 2.0 Edge Schemas
+
+All tenant-scoped endpoints accept optional `X-Tenant-Id` (defaults to configured `default_tenant`) and enforce `Cache-Control: no-store`. Maximum ingress body cap is **`MAX_ADAPTER_BODY_BYTES = 524,288` (`512 KiB`)** (`413 Payload Too Large` above cap).
+
+### 3.1 `POST /v1/auth/challenge`
+- **Request (`application/json`):**
+  ```json
+  {
+    "aud": "https://api.enterprise.example",
+    "channel_binding": "<64-hex or 43-char b64url tls-exporter 32B digest>"
+  }
+  ```
+- **Response (`200 OK`, `application/json`):**
+  ```json
+  {
+    "nonce": "tn4_<base64url(24B)>",
+    "epoch_t": 1,
+    "delta": 5,
+    "base_action_digest_hex": "<64-hex>",
+    "hash_profiles": ["BLAKE3", "SHAKE256"],
+    "d_neck": 4,
+    "expires_in": 300
+  }
+  ```
+
+### 3.2 `POST /v1/oauth/token` (RFC 8693 + Klein Edge)
+- **Strict POST-Body Ingress Guard:**
+  - `GET`/non-`POST` $\to$ `405 Method Not Allowed` (`post_body_required`)
+  - Query string containing `subject_token`, `vp`, or `cose_vp` $\to$ `400 Bad Request` (`forbidden_query_ingress`)
+  - Presence of `Cookie`, `Authorization`, or `X-TornNote-Subject-Token` header $\to$ `400 Bad Request` (`forbidden_header_or_cookie_ingress`)
+  - Media type not in `{application/cose, application/x-www-form-urlencoded}` $\to$ `415 Unsupported Media Type`
+  - Unhydrated mesh replica (`!mesh_ready`) $\to$ `503 Service Unavailable` (`mesh_hydration_pending`)
+- **Form Ingress Fields (`application/x-www-form-urlencoded`):**
+  - `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`
+  - `subject_token_type=urn:torn-note:params:oauth:token-type:cose-vp`
+  - `subject_token=<b64url(AuthorizationVp COSE_Sign1 bytes)>`
+  - `audience=<aud>`, `nonce=<tn4_...>`, `channel_binding=<32B hex|b64url>`
+  - Optional: `pqc_profile` (`plonky3-blake3` | `plonky3-shake256`), `epoch_t`, `leaf_addr`, `leaf_idx`, `leaf_ttl`.
+- **Binary Ingress (`application/cose`):** Raw COSE `AuthorizationVp` in body with `X-TornNote-Audience`, `X-TornNote-Nonce`, `X-TornNote-Channel-Binding` headers.
+- **Response (`200 OK` ALWAYS across $\sigma = +1$ and $\sigma = -1$):**
+  ```json
+  {
+    "access_token": "<271-char base64url OpaqueSessionToken>",
+    "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+    "token_type": "Bearer",
+    "expires_in": 300,
+    "next_challenge": "<555-char base64url NextChallengeEnvelope>"
+  }
+  ```
+
+### 3.3 `POST /v1/oauth/introspect` (RFC 7662)
+- **Request (`application/json` or `application/x-www-form-urlencoded`):** `{ "token": "<271 B access_token>" }` + Resource Server auth header `X-TornNote-RP-Auth: <secret>`.
+- **Authenticated Resource Server Responses:**
+  - $\sigma = +1$ valid active token $\to$ `200 OK`: `{ "active": true, "sub": "urn:torn-note:c0:<hex>", "aud": "...", "scope": "...", "pqc_profile": "...", "epoch_t": 1 }`
+  - $\sigma = -1$ shadow / malformed / wrong-RP $\to$ `200 OK`: `{ "active": false }` (zero shadow privilege escalation; overlapping `KeyRing` fallback verifies prior non-retired `kid`s seamlessly).
+
+### 3.4 Isolated JWKS Discovery (`/.well-known/jwks.json` vs `/.well-known/jwks-pqc.json`)
+- **`GET /.well-known/jwks.json`:** Legacy RFC 7517 `{"keys":[{"kty":"OKP","crv":"Ed25519","alg":"EdDSA","use":"sig","kid":"...","x":"..."}]}` (`AKP` keys strictly excluded).
+- **`GET /.well-known/jwks-pqc.json`:** RFC 9964 `{"keys":[{"kty":"AKP","alg":"ML-DSA-65","use":"sig","kid":"...","pub":"..."}, ...]}`.
+
+### 3.5 Operations, Mesh Readiness & Surgical Admin Endpoints
+
+| Endpoint | Response Contract |
+|---|---|
+| `GET /healthz` | `200 OK` `{ "status": "ok", "service": "torn-note-server", "version": "1.0.0", "node_id_hex": "<64-hex>" }` |
+| `GET /readyz` | `503 Service Unavailable` while `!mesh_ready`; `200 OK` `{ "status": "ready", ... }` once 1-RTT $\Psi_t$ hydration matches cluster |
+| `GET /metrics` | `200 OK` `text/plain; version=0.0.4; charset=utf-8` (`klein_transitions_total`, `surgical_decoys_active`, `mesh_psi_synced`, `mesh_hydration_ms`, `epoch_evictions_total`) |
+| `POST /admin/v1/decoy-leaf` | Requires `Authorization: Bearer <TORN_ADMIN_TOKEN>` (`401` otherwise); body `{ tenant_id?, leaf_addr_hex \| (aud, route_scope, leaf_idx), epoch_t? }` |
+| `GET /admin/v1/siem` | Requires `Authorization: Bearer <TORN_ADMIN_TOKEN>` (`401` otherwise); JSON array of `SiemEvent` records |

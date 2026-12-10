@@ -1,0 +1,73 @@
+replicaCount: 3
+
+image:
+  repository: ghcr.io/darshanredkar11/torn-note-server
+  pullPolicy: IfNotPresent
+  tag: "1.0.0"
+
+serviceAccount:
+  create: true
+  name: ""
+
+server:
+  bindAddr: "0.0.0.0:8080"
+  port: 8080
+  windowDelta: 5
+
+service:
+  type: ClusterIP
+  port: 8080
+
+headlessService:
+  port: 8080
+  # Enables Kubernetes DNS SRV records: _http._tcp.<release>-torn-note-server-headless.<ns>.svc.cluster.local
+  publishNotReadyAddresses: true
+
+# Secrets MUST be injected from an external secret store (External Secrets Operator, Vault Agent, or KMS CSI driver).
+# Never commit plaintext secrets into values.yaml.
+secrets:
+  existingSecretName: "torn-note-server-secrets"
+  adminTokenKey: "TORN_ADMIN_TOKEN"
+  rpSecretKey: "TORN_RP_SECRET"
+  vaultCsiMountPath: "/var/run/secrets/torn-note"
+  enableCsiSecretVolume: true
+  csiProviderClass: "torn-note-vault-secrets"
+
+probes:
+  liveness:
+    path: /healthz
+    initialDelaySeconds: 2
+    periodSeconds: 10
+    timeoutSeconds: 2
+  readiness:
+    # /readyz returns 503 until 1-RTT Entangled State-Vector (Psi_t) hydration converges across active epochs.
+    path: /readyz
+    initialDelaySeconds: 1
+    periodSeconds: 2
+    timeoutSeconds: 2
+    failureThreshold: 15
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 64Mi
+  limits:
+    cpu: 1000m
+    memory: 256Mi
+
+serviceMonitor:
+  enabled: true
+  interval: 15s
+  scrapeTimeout: 5s
+  path: /metrics
+  labels: {}

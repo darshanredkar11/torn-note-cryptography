@@ -28,6 +28,7 @@ const kleinDoc = readText("docs/KLEIN_BOTTLE_STATE_MACHINE.md");
 const surgicalDoc = readText("docs/SURGICAL_LEAF_DECOY_REVOCATION.md");
 const benchmarksDoc = readText("docs/BENCHMARKS.md");
 const whitepaperV1 = readText("docs/releases/v0.1.0/RESEARCH_WHITEPAPER_V0_1.md");
+const gaGolden = readJson("spec/v1-golden-vectors.json");
 
 const leanDir = path.join(REPO_ROOT, "lean", "TornNoteFormal");
 const leanFiles = readdirSync(leanDir).filter((f) => f.endsWith(".lean")).sort();
@@ -187,7 +188,7 @@ const kleinBottle = {
 };
 
 const artifacts = {
-  version: "0.6.0",
+  version: "1.0.0",
   generatedAt: new Date().toISOString(),
   goldenVector: {
     version: golden.version,
@@ -238,8 +239,8 @@ const artifacts = {
     axiomAudits,
   },
   rustWorkspace: {
-    crates: 8,
-    testsPassed: 56,
+    crates: 9,
+    testsPassed: 59,
   },
   stark: {
     version: starkProof.version,
@@ -384,6 +385,18 @@ const artifacts = {
     coldHydrationBytes: extractFirst(/Hydration \(`3` active epochs .*?\):\*\* Converged in \*\*`[0-9.]+ ms`\*\* \(`([0-9,]+) B` wire/, benchmarksDoc, "mesh hydration bytes"),
     serverShadowReqSec: extractFirst(/Shadow Absorption \(`5,000` requests\):\*\* \*\*`([0-9,]+) req\/s`\*\*/, benchmarksDoc, "server shadow req/s"),
   },
+  gaReleaseV1: {
+    version: "1.0.0",
+    seed: gaGolden.seed_hex,
+    blake3VpBytes: gaGolden.blake3.authorization_vp_cose_hex.length / 2,
+    shake256VpBytes: gaGolden.shake256.authorization_vp_cose_hex.length / 2,
+    accessTokenB64uBytes: gaGolden.blake3.access_token_b64u.length,
+    nextChallengeB64uBytes: gaGolden.blake3.next_challenge_b64u.length,
+    opaqueTokenCborBytes: gaGolden.blake3.opaque_token_cbor_bytes,
+    nextChallengeCborBytes: gaGolden.blake3.next_challenge_cbor_bytes,
+    tMax: gaGolden.t_max,
+    maxK: gaGolden.max_k,
+  },
 };
 
 mkdirSync(path.join(SHOWCASE_ROOT, "lib"), { recursive: true });
@@ -393,4 +406,4 @@ const payload = JSON.stringify(artifacts, null, 2) + "\n";
 writeFileSync(path.join(SHOWCASE_ROOT, "lib", "artifacts.json"), payload);
 writeFileSync(path.join(SHOWCASE_ROOT, "public", "artifacts.json"), payload);
 
-console.log(`Generated v0.6.0 showcase/lib/artifacts.json and showcase/public/artifacts.json (${payload.length} bytes, ${theoremCount} Lean theorems)`);
+console.log(`Generated v1.0.0 GA showcase/lib/artifacts.json and showcase/public/artifacts.json (${payload.length} bytes, ${theoremCount} Lean theorems)`);

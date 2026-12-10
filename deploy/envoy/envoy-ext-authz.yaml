@@ -1,0 +1,89 @@
+static_resources:
+  listeners:
+    - name: listener_0
+      address:
+        socket_address:
+          address: 0.0.0.0
+          port_value: 10000
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: ingress_http
+                route_config:
+                  name: torn_note_routes
+                  virtual_hosts:
+                    - name: local_service
+                      domains: ["*"]
+                      routes:
+                        # Auth challenge, token exchange & JWKS endpoints route directly to torn-note-server
+                        - match:
+                            prefix: "/v1/auth/"
+                          route:
+                            cluster: torn_note_auth
+                        - match:
+                            prefix: "/v1/oauth/"
+                          route:
+                            cluster: torn_note_auth
+                        - match:
+                            prefix: "/.well-known/"
+                          route:
+                            cluster: torn_note_auth
+                        # Protected upstream application routes guarded by ext_authz
+                        - match:
+                            prefix: "/"
+                          route:
+                            cluster: upstream_app
+                http_filters:
+                  - name: envoy.filters.http.ext_authz
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+                      transport_api_version: V3
+                      failure_mode_allow: false
+                      http_service:
+                        server_uri:
+                          uri: http://torn-note-server:8080
+                          cluster: torn_note_auth
+                          timeout: 0.25s
+                        path_prefix: "/v1/oauth/introspect"
+                        authorization_request:
+                          allowed_headers:
+                            patterns:
+                              - exact: "authorization"
+                              - exact: "x-tenant-id"
+                              - exact: "x-tornnote-rp-auth"
+                        authorization_response:
+                          allowed_upstream_headers:
+                            patterns:
+                              - exact: "x-tornnote-subject"
+                              - exact: "x-tornnote-scope"
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+  clusters:
+    - name: torn_note_auth
+      type: STRICT_DNS
+      lb_policy: ROUND_ROBIN
+      load_assignment:
+        cluster_name: torn_note_auth
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: torn-note-server
+                      port_value: 8080
+    - name: upstream_app
+      type: STRICT_DNS
+      lb_policy: ROUND_ROBIN
+      load_assignment:
+        cluster_name: upstream_app
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: upstream-app
+                      port_value: 8081

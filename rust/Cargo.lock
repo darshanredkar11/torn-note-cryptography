@@ -981,6 +981,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "torn-note-sdk-core"
+version = "1.0.0"
+dependencies = [
+ "blake3",
+ "ciborium",
+ "coset",
+ "ed25519-dalek",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "torn-note-adapter",
+ "torn-note-mesh",
+ "torn-note-nullifier-registry",
+ "torn-note-server",
+ "torn-note-trust-log",
+ "torn-note-vc-envelope",
+ "torn-note-zk-stark",
+ "zeroize",
+]
+
+[[package]]
 name = "torn-note-server"
 version = "0.6.0"
 dependencies = [

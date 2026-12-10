@@ -6,9 +6,24 @@ import artifacts from "@/lib/artifacts.json";
 
 const releases = [
   {
+    version: "v1.0.0 GA",
+    title: "Frozen Wire Contract, Distroless Deploy & Single-Core SDKs",
+    badge: "CURRENT GA · GATES G1–G4 PASS",
+    seed: artifacts.gaReleaseV1.seed,
+    problemSolved:
+      "Freezes the canonical CBOR/COSE & HTTP/OAuth 2.0 wire contract with BLAKE3 + SHAKE256 golden vectors, ships production Docker/Helm/Envoy packaging, and unifies WASM/TypeScript, Swift, Kotlin, Python, and Java 22 FFM / Spring Boot under one audited torn-note-sdk-core binary.",
+    highlights: [
+      `Gate G1 Wire Contract Parity: ${artifacts.gaReleaseV1.blake3VpBytes.toLocaleString()} B BLAKE3 VP & ${artifacts.gaReleaseV1.shake256VpBytes.toLocaleString()} B SHAKE256 VP project cleanly to ${artifacts.gaReleaseV1.accessTokenB64uBytes} B (${artifacts.gaReleaseV1.opaqueTokenCborBytes} B CBOR) tokens`,
+      "Track A Production Deploy: multi-stage gcr.io/distroless/cc-debian12:nonroot image, Helm Chart v1.0.0 (Headless SRV + /readyz + Vault CSI + ServiceMonitor) & Envoy ext_authz sidecar",
+      `Gate G2–G4 Full Regression: ${artifacts.rustWorkspace.testsPassed}/${artifacts.rustWorkspace.testsPassed} Rust tests (${artifacts.rustWorkspace.crates} crates, 0 warnings), ${artifacts.lean.theoremCount} Lean 4 theorems (0 sorry), 54/54 Node tests & Python ctypes FFI E2E`,
+    ],
+    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/WIRE_CONTRACT_V1.md",
+    docLabel: "Read Frozen v1 Wire Contract",
+  },
+  {
     version: "v0.6.0",
     title: "Entangled State-Vector Mesh & torn-note-server Proxy",
-    badge: "CURRENT · GATES M1–M5 PASS",
+    badge: "GATES M1–M5 PASS",
     seed: artifacts.entangledMesh.seed,
     problemSolved:
       "Replaces heavy Raft/consensus coordination with deterministic XOR peer discovery, Klein-gated peer admission, 32-byte commutative Psi_t accumulators, 1-RTT /readyz hydration (503 -> 200), multi-tenant KeyRing rotation, Prometheus /metrics, and SIEM streaming.",
@@ -107,7 +122,7 @@ export function ReleaseTimeline() {
         <div className="story-section-heading">
           <div className="story-eyebrow">
             <Layers size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 5 }} />
-            RELEASE-WISE ARCHITECTURE EVOLUTION · v0.2.0 → v0.6.0
+            RELEASE-WISE ARCHITECTURE EVOLUTION · v0.2.0 → v1.0.0 GA
           </div>
           <h2>Trace every defense milestone <span>in 60 seconds.</span></h2>
           <p>

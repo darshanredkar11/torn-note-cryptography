@@ -1,0 +1,17 @@
+apiVersion: v2
+name: torn-note-server
+description: Post-Quantum Passwordless OAuth 2.0 Edge Proxy, Klein Bottle Active Defense & Entangled State-Vector Mesh
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - post-quantum
+  - plonky3
+  - oauth2
+  - klein-bottle
+  - zero-trust
+home: https://github.com/darshanredkar11/torn-note-cryptography
+sources:
+  - https://github.com/darshanredkar11/torn-note-cryptography
+maintainers:
+  - name: Torn Note Maintainers
