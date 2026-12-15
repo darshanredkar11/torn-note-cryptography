@@ -1,0 +1,62 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\title{Torn Note Core: Bounded-Window, Single-Use, Four-Anchor Post-Quantum Action Capabilities with Hash-Native and Zero-Knowledge Profiles}
+
+\author{\IEEEauthorblockN{Torn Note Cryptography Research}
+\IEEEauthorblockA{\texttt{torn-note-cryptography} v1.0.0 Reference Implementation}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Enterprise authentication relies predominantly on multi-use bearer credentials paired with global certificate revocation lists (CRLs) or unbounded session stores. Even short-lived OAuth~2.0 tokens and IETF Transaction Tokens (\texttt{draft-ietf-oauth-transaction-tokens}) remain replayable inside their validity window. We present \emph{Torn Note Core}, a single-use capability primitive binding each invocation to four independent cryptographic anchors---audience (\texttt{aud}), challenge (\texttt{nonce}), channel binding (\texttt{cb}), and canonical transaction digest (\texttt{tx\_digest})---under bounded self-evicting sliding-window state $[t - \Delta, t + \Delta]$. Behind a shared post-quantum transparency log (\texttt{XMSS-MT-SHA2-FORS-H16}, $2k > n + f$ witness quorum), Torn Note Core provides a lightweight \textbf{Hash-Native Default Profile} ($535\text{--}727\,\mathrm{B}$ COSE tokens, $35.25\text{--}54.61\,\mu\mathrm{s}$ prove+issue, $105.54\text{--}165.84\,\mu\mathrm{s}$ verify+spend) alongside an optional curve-free \texttt{Plonky3} KoalaBear Poseidon2 FRI-STARK profile ($130$-bit conjectured FRI soundness, $O(1)$ hardware-gated epoch folding in $0.906\,\mathrm{ms}$ prove / $2.276\,\mathrm{ms}$ verify). Verifier-derived \texttt{SurgicalDecoyTable} entries isolate compromised leaves inside $[t-\Delta, t+\Delta]$ with zero collateral impact on $9/9$ siblings sharing the same batch commitment $C_0$.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Single-use capabilities, nullifier registries, sliding-window state, post-quantum cryptography, FRI-STARK, transparency logs.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Bearer tokens conflate authentication proof with replayable authority. IETF Transaction Tokens constrain downstream intent metadata across microservices, yet remain multi-use within an expiration window. \emph{Torn Note Core} provides the single-use cryptographic capability layer: every invocation consumes exactly one committed note leaf $\eta$ inside a sharded nullifier registry bounded to the active epoch window $[t - \Delta, t + \Delta]$.
+
+\section{Four-Anchor Action Binding}
+Let $n_{t,j}$ denote a device's leaf secret at epoch $t$ and index $j \in [1, \mathsf{max\_k}]$. Rather than authenticating static identities, verifiers derive both the transaction commitment and nullifier simultaneously over $(\mathsf{aud}, \mathsf{nonce}, \mathsf{cb}, \mathsf{action})$:
+\begin{equation}
+\eta = H_{\eta}\!\left(n_{t,j},\ \mathsf{aud\_digest}(\mathsf{aud}),\ \mathsf{nonce\_digest}(\mathsf{nonce}),\ \mathsf{cb}\right).
+\end{equation}
+A single-bit change in reliance target $\mathsf{aud}$, challenge $\mathsf{nonce}$, mTLS/FIDO2 channel binding $\mathsf{cb}$, or canonical $\mathsf{action}$ invalidates both proof verification and $\eta$, defeating Adversary-in-the-Middle (AiTM) relays.
+
+\section{Dual Proof Profiles \& Surgical Isolation}
+\subsection{Hash-Native Default Profile}
+At batch enrollment, $C_0$ commits $\mathsf{max\_k} \le 4096$ salted BLAKE3 leaves into a strict padded binary Merkle tree. Heavy VCDM~2.0 credentials and \texttt{XMSS-MT-SHA2-FORS-H16} witness receipts are anchored once into a \texttt{VerifiedVcAnchor}. Subsequent requests transmit a binary-framed \texttt{COSE\_Sign1} payload (\texttt{application/torn-hn+cose}) measuring $535\,\mathrm{B}$ ($\mathsf{max\_k}=16$) or $727\,\mathrm{B}$ ($\mathsf{max\_k}=1024$).
+
+\subsection{Plonky3 KoalaBear FRI-STARK Profile}
+When per-request unlinkability across leaf indices is required, \texttt{TornNoteRatchetAir} and $O(1)$ \texttt{SpendStepAir} operate over the $31$-bit KoalaBear field ($p = 2^{31} - 2^{24} + 1$) with Poseidon2 permutations and $130$-bit conjectured FRI soundness ($\log\text{blowup}=3$, $42$ queries, $4$ PoW bits). Consecutive epochs ratchet via $S_t \rightarrow S_{t+1}$ with in-place zeroization of $S_t$ and $C_0$-bound \texttt{HardwareCounterEpochGate} tokens.
+
+\subsection{Sliding-Window Eviction \& Surgical Decoys}
+Verifiers advance $\mathsf{min\_retained\_epoch} = \max(0, t - \Delta)$, pruning older nullifier and decoy buckets in $O(\text{window})$ heap memory. Compromised leaves are blocked by deriving $\mathsf{LeafAddress}(\mathsf{aud}, \mathsf{route\_scope}, t, j)$ solely from STARK/Hash-Native-verified coordinates, ignoring unauthenticated client headers.
+
+\section{Evaluation (--release)}
+\begin{table}[t]
+\centering
+\caption{Measured Core Profile Wire Size and Latency (--release)}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Profile & Prove & Verify & Peak RAM & Wire Size \\
+\midrule
+Hash-Native ($k=16$) & $54.61\,\mu\mathrm{s}$ & $165.84\,\mu\mathrm{s}$ & $<64\,\mathrm{KB}$ & $535\,\mathrm{B}$ \\
+Hash-Native ($k=1024$) & $35.25\,\mu\mathrm{s}$ & $105.54\,\mu\mathrm{s}$ & $<64\,\mathrm{KB}$ & $727\,\mathrm{B}$ \\
+Plonky3 Folded BLAKE3 & $0.906\,\mathrm{ms}$ & $2.276\,\mathrm{ms}$ & $124\,\mathrm{KB}$ & $218,646\,\mathrm{B}$ \\
+Plonky3 Folded SHAKE256 & $1.346\,\mathrm{ms}$ & $2.633\,\mathrm{ms}$ & $124\,\mathrm{KB}$ & $218,565\,\mathrm{B}$ \\
+Plonky3 Ratchet ($t=365$) & $7.450\,\mathrm{ms}$ & $1.920\,\mathrm{ms}$ & $4,000\,\mathrm{KB}$ & $184,713\,\mathrm{B}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+Rollover stress testing across $10,000$ devices ($1,000$ rotations) sustains $156,614.618\,\mathrm{ops/s}$ with $0$ boundary replays; $1,000,000$ surgical decoy operations retain $2$ buckets ($2,000$ leaves, $64,128\,\mathrm{B}$ heap) while preserving $9/9$ healthy sibling notes under a single $C_0$.
+
+\section{Conclusion}
+Torn Note Core decouples single-use capability soundness from global CRL growth, offering microsecond Hash-Native capabilities for agent and API hops alongside $130$-bit FRI post-quantum STARK unlinkability under one formal trust log.
+\end{document}

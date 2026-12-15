@@ -1,7 +1,10 @@
-# Klein Edge: Non-Orientable Protocol-Agnostic Edge Defense with Keyed Polymorphic Mirroring
+# Klein Edge Whitepaper (`v1.0.0`): Protocol-Agnostic Non-Orientable Edge Defense
 
-**Pillar 2 (`pillars/02-klein-bottle`) · Version `1.0.0`**
+## Overview
+Security edges leak exploit feedback whenever malformed JWTs, replayed OAuth presentations, failed Passkey assertions, or tampered MCP calls fail faster or return shorter/distinct HTTP frames than legitimate requests. **Klein Edge** (`pillars/02-klein-bottle/src/klein-edge`) turns authentication boundaries into a **protocol-agnostic non-orientable surface**:
 
-Traditional API gateways implement an orientable boundary: invalid credentials fail fast with HTTP `401/403` and distinct error shapes or timings, giving automated fuzzers and LLM probing agents high-bandwidth feedback. **Klein Edge** extracts Torn Note's non-orientable $\sigma \in \{+1, -1\}$ transition engine into a standalone `torn-note-klein-edge` crate capable of protecting **any** upstream authenticator (`LegacyJwt`, `OAuth2Token`, `Fido2Passkey`, `McpToolCall`) through the `UpstreamAuthEvaluator` trait.
-
-Authenticated calls traverse $\sigma = +1$ and seal claims inside a `203 B` (`271 B` base64url) Encrypt-then-MAC `OpaqueSessionToken`. Unauthenticated, replayed, or forged calls half-twist onto $\sigma = -1$, returning wire-identical `203 B` tokens padded in constant time (`ConstantTimeTwistPadder`), then route follow-up probes statelessly through a **4-Track Keyed Polymorphic Mirror** synthesizing escalating passive metadata in $O(1)$ server memory while shielding legitimate subject identifiers from unauthenticated `D_neck` revocation DoS.
+- **Pluggable `UpstreamAuthEvaluator` Trait:** Drop cleanly in front of **Legacy JWT**, **OAuth 2.0 Opaque**, **FIDO2/Passkey**, **MCP Tool Guards**, or custom verifiers with zero coupling to Torn Note capabilities.
+- **Byte-for-Byte Wire Symmetry:** Both $\sigma = +1$ (Real) and $\sigma = -1$ (Shadow) emit **`203 B` raw (`271 B` base64url)** `OpaqueSessionToken` payloads sealed with Encrypt-then-MAC BLAKE3 keys (`TORN-SESSION-ENC/v1`, `TORN-SESSION-MAC/v1`) and `416 B` `NextChallengeEnvelope` responses.
+- **Constant-Time Twist Padding:** `ConstantTimeTwistPadder` normalizes branch execution distributions (`500 vs 500` `--release`: $\sigma = +1$ `p50 = 6.206 ms`, `p95 = 6.489 ms`; $\sigma = -1$ `p50 = 6.191 ms`, `p95 = 6.406 ms`).
+- **4-Track Keyed Polymorphic Mirroring ($O(1)$ Host RAM):** Trapped $\sigma = -1$ scanners advance through a keyed permutation over four strictly passive JSON metadata tracks (`RbacVcdmGraph`, `OidcJwksMirror`, `McpToolSchemaMirror`, `MeshTopologyMirror`) driven by odd stride $s \in \{1, 3\} \pmod{4}$ from `(K_trap, claimed_eta)`. Across `10,000` concurrent bots $\times$ `11` steps (`110,000` reqs), throughput reached **`49,320.874 req/s`** with **`296 B` server struct** (`0` nullifier writes).
+- **Zero Unauthenticated `D_neck` DoS:** `KleinBottle.lean` formally proves `provenanceVerified = false` keeps `revoked_c0s' = revoked_c0s` at `D_neck = 4`, blocking attackers from auto-revoking victim identifiers via forged probes.

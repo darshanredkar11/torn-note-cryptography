@@ -10,27 +10,27 @@ const deployCards = [
     eyebrow: "DISTROLESS CONTAINER",
     title: "Multi-Arch Stripped Runtime",
     detail: "Compiles torn-note-server in release mode and copies a single stripped static/distroless binary onto gcr.io/distroless/cc-debian12:nonroot (USER nonroot:nonroot).",
-    cmd: "docker build -f deploy/Dockerfile -t torn-note-server:1.0.0 .",
-    fileLink: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/deploy/Dockerfile",
-    fileLabel: "deploy/Dockerfile",
+    cmd: "docker build -f products/passwordless-sidecar/src/deploy/Dockerfile -t torn-note-server:1.0.0 .",
+    fileLink: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/products/passwordless-sidecar/src/deploy/Dockerfile",
+    fileLabel: "products/passwordless-sidecar/src/deploy/Dockerfile",
   },
   {
     id: "helm",
     eyebrow: "KUBERNETES HELM CHART v1.0.0",
     title: "DNS SRV Mesh & /readyz Hydration",
     detail: "Deploys replicas with Headless Service DNS SRV auto-discovery, /healthz liveness, /readyz 1-RTT Psi_t readiness gating, Vault/KMS CSI secret mounts, and ServiceMonitor.",
-    cmd: "helm upgrade --install torn-note deploy/helm/torn-note-server -n auth --create-namespace",
-    fileLink: "https://github.com/darshanredkar11/torn-note-cryptography/tree/main/deploy/helm/torn-note-server",
-    fileLabel: "deploy/helm/torn-note-server",
+    cmd: "helm upgrade --install torn-note products/passwordless-sidecar/src/deploy/helm/torn-note-server -n auth --create-namespace",
+    fileLink: "https://github.com/darshanredkar11/torn-note-cryptography/tree/main/products/passwordless-sidecar/src/deploy/helm/torn-note-server",
+    fileLabel: "products/passwordless-sidecar/src/deploy/helm/torn-note-server",
   },
   {
     id: "envoy",
     eyebrow: "ENVOY EXT_AUTHZ SIDECAR",
     title: "Zero-Code Upstream Protection",
     detail: "Enforces fail-closed Envoy v3 ext_authz against torn-note-server (/v1/oauth/introspect) so legacy services inherit post-quantum + Klein Bottle protection immediately.",
-    cmd: "docker compose -f deploy/envoy/docker-compose.envoy.yml up",
-    fileLink: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/deploy/envoy/envoy-ext-authz.yaml",
-    fileLabel: "deploy/envoy/envoy-ext-authz.yaml",
+    cmd: "docker compose -f products/passwordless-sidecar/src/deploy/envoy/docker-compose.envoy.yml up",
+    fileLink: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/products/passwordless-sidecar/src/deploy/envoy/envoy-ext-authz.yaml",
+    fileLabel: "products/passwordless-sidecar/src/deploy/envoy/envoy-ext-authz.yaml",
   },
 ];
 
@@ -49,7 +49,7 @@ const body = buildRfc8693TokenExchangeBody({
 const { access_token } = await exchangeTokenOverPostBody({
   serverBaseUrl: "https://auth.example", vpCose, aud, nonce, channelBindingHex, pqcProfile: "plonky3-blake3"
 });`,
-    link: "https://github.com/darshanredkar11/torn-note-cryptography/tree/main/sdks/wasm",
+    link: "https://github.com/darshanredkar11/torn-note-cryptography/tree/main/products/passwordless-sidecar/src/sdks/wasm",
   },
   {
     id: "java",
@@ -61,7 +61,7 @@ var stateJson = client.enrollDevice(seed32, 365, 16, false);
 
 // 2. Microservice guardrail: Spring Security introspects compact 271 B Bearer tokens (165k req/s)
 http.addFilterBefore(new TornNoteAuthFilter("http://torn-note-server:8080", rpSecret, "acme"), Filter.class);`,
-    link: "https://github.com/darshanredkar11/torn-note-cryptography/tree/main/sdks/java",
+    link: "https://github.com/darshanredkar11/torn-note-cryptography/tree/main/products/passwordless-sidecar/src/sdks/java",
   },
   {
     id: "mobile",
@@ -74,7 +74,7 @@ state = sdk.enroll_device(seed32, t_max=365, max_k=16, shake256=False)
 state = sdk.advance_epoch(state)  # explicitly zeroes previous epoch secret in RAM
 
 // Identical API exposed via TornNoteSdk.swift (iOS) and TornNoteSdk.kt (Android/JNA)`,
-    link: "https://github.com/darshanredkar11/torn-note-cryptography/tree/main/sdks/uniffi",
+    link: "https://github.com/darshanredkar11/torn-note-cryptography/tree/main/products/passwordless-sidecar/src/sdks/uniffi",
   },
 ];
 
@@ -167,7 +167,7 @@ export function DeployAndSdksSection() {
               Contract frozen across <code>SEED={ga.seed}</code> · <code>OpaqueSessionToken={ga.opaqueTokenCborBytes} B</code> · <code>NextChallengeEnvelope={ga.nextChallengeCborBytes} B</code>
             </span>
             <div style={{ display: "flex", gap: 12 }}>
-              <a href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/WIRE_CONTRACT_V1.md" target="_blank" rel="noreferrer" style={{ color: "#86f2d1", textDecoration: "none" }}>
+              <a href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/products/passwordless-sidecar/docs/WIRE_CONTRACT_V1.md" target="_blank" rel="noreferrer" style={{ color: "#86f2d1", textDecoration: "none" }}>
                 <Terminal size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 4 }} />WIRE_CONTRACT_V1.md →
               </a>
               <a href={tab.link} target="_blank" rel="noreferrer" style={{ color: "#86f2d1", textDecoration: "none" }}>

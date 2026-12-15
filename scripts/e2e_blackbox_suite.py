@@ -27,6 +27,11 @@ import urllib.request
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 RUST_RELEASE_DIR = REPO_ROOT / "rust" / "target" / "release"
 SERVER_BIN = RUST_RELEASE_DIR / "torn-note-server"
+MCP_GUARD_BIN = RUST_RELEASE_DIR / "mcp-guard-server"
+MCP_GUARD_PORT = 18091
+MCP_GUARD_ADDR = f"127.0.0.1:{MCP_GUARD_PORT}"
+MCP_GUARD_URL = f"http://{MCP_GUARD_ADDR}"
+MCP_ADMIN_TOKEN = "prod-mcp-admin-token-e2e-blackbox"
 
 ADMIN_TOKEN = "prod-admin-token-e2e-blackbox-0123456789abcdef"
 RP_SECRET = "prod-rp-secret-e2e-blackbox-0123456789abcdef"
@@ -79,6 +84,12 @@ class SdkCoreBridge:
             ctypes.c_size_t,
         ]
         self.lib.torn_note_sdk_build_rfc8693_token_exchange_body.restype = TornBuffer
+
+        self.lib.torn_note_sdk_derive_fido2_channel_binding.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+        ]
+        self.lib.torn_note_sdk_derive_fido2_channel_binding.restype = TornBuffer
 
     def _call_json(self, fn, payload_obj: dict) -> bytes:
         raw_in = json.dumps(payload_obj).encode("utf-8")
@@ -162,6 +173,19 @@ class SdkCoreBridge:
                 "hw_epoch_token_hex": hw_epoch_token_exchange(hw_epoch_token_hex),
             },
         )
+
+    def derive_fido2_channel_binding(
+        self, rp_id: str, auth_data_hex: str, client_data_hash_hex: str
+    ) -> str:
+        out = self._call_json(
+            self.lib.torn_note_sdk_derive_fido2_channel_binding,
+            {
+                "rp_id": rp_id,
+                "auth_data_hex": auth_data_hex,
+                "client_data_hash_hex": client_data_hash_hex,
+            },
+        )
+        return json.loads(out.decode("utf-8"))["channel_binding_hex"]
 
 
 def hw_epoch_token_exchange(val: str | None) -> str | None:
@@ -366,7 +390,13 @@ def main() -> int:
             assert st_ready_pre == 503, f"Expected Node B /readyz 503 pre-hydration, got {st_ready_pre}"
 
             aud = "https://orders.tornnote.local"
-            cb_hex = "ab" * 32
+            # Bind a real W3C WebAuthn / FIDO2 assertion (37 B authData || 32 B clientDataHash) into 4-anchor cb
+            fido_auth_data_hex = ("21" * 32) + "05" + "00000001"
+            fido_cdh_hex = "cd" * 32
+            cb_hex = sdk.derive_fido2_channel_binding(
+                "orders.tornnote.local", fido_auth_data_hex, fido_cdh_hex
+            )
+            assert len(cb_hex) == 64
             ch_req = json.dumps({"aud": aud, "channel_binding": cb_hex}).encode("utf-8")
             st_ch_pre, _, body_ch_pre, ms_ch_pre = http_request(
                 "POST",
@@ -905,8 +935,227 @@ def main() -> int:
                 ms_m1 + ms_m2 + ms_431 + ms_te + ms_pad,
             )
 
+            # ------------------------------------------------------------------
+            # Step 9: Live MCP Agent Access Guard Process (`products/agent-access`)
+            # ------------------------------------------------------------------
+            if not MCP_GUARD_BIN.exists():
+                raise FileNotFoundError(
+                    f"Missing release binary {MCP_GUARD_BIN}; build with cargo build --offline --locked --release --bins"
+                )
+            proc_mcp = subprocess.Popen(
+                [str(MCP_GUARD_BIN)],
+                env={
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "TORN_MCP_BIND_ADDR": MCP_GUARD_ADDR,
+                    "TORN_MCP_ADMIN_TOKEN": MCP_ADMIN_TOKEN,
+                    "TORN_MCP_PADDER_US": "500",
+                },
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                wait_for_status(f"{MCP_GUARD_URL}/healthz", 200, timeout_s=10.0, proc=proc_mcp)
+                mcp_aud = "mcp://treasury.internal"
+                mcp_cb_hex = "77" * 32
+                mcp_seed_hex = "55" * 32
+                mcp_sess = "e2e-agent-sess-01"
+
+                def mcp_prove(note_j: int, nonce_val: str, step_idx: int, args_obj: dict) -> dict:
+                    pin = json.dumps(
+                        {
+                            "seed_hex": mcp_seed_hex,
+                            "t_max": 365,
+                            "max_k": 16,
+                            "epoch_t": 1,
+                            "note_j": note_j,
+                            "aud": mcp_aud,
+                            "nonce": nonce_val,
+                            "tool_name": "transfer_funds",
+                            "arguments": args_obj,
+                            "agent_session_id": mcp_sess,
+                            "step_index": step_idx,
+                            "channel_binding_hex": mcp_cb_hex,
+                        }
+                    )
+                    res = subprocess.run(
+                        [str(MCP_GUARD_BIN), "prove-fixture"],
+                        input=pin,
+                        text=True,
+                        capture_output=True,
+                        check=True,
+                    )
+                    return json.loads(res.stdout)
+
+                # Step 9.1: Issue challenge 1 & prove transfer_funds(amount=50, to="vendor-a")
+                st_mc1, _, mc1_raw, ms_mc1 = http_request(
+                    "POST", f"{MCP_GUARD_URL}/mcp/v1/challenge", body=b"{}",
+                    headers={"Content-Type": "application/json"},
+                )
+                assert st_mc1 == 200
+                mcp_nonce1 = json.loads(mc1_raw.decode("utf-8"))["nonce"]
+                assert mcp_nonce1.startswith("tn4_")
+
+                p1 = mcp_prove(1, mcp_nonce1, 1, {"amount": 50, "to": "vendor-a"})
+                st_reg, _, _, _ = http_request(
+                    "POST",
+                    f"{MCP_GUARD_URL}/mcp/v1/register-root",
+                    body=json.dumps({"root_c0_hex": p1["root_c0_hex"]}).encode("utf-8"),
+                    headers={
+                        "Authorization": f"Bearer {MCP_ADMIN_TOKEN}",
+                        "Content-Type": "application/json",
+                    },
+                )
+                assert st_reg == 200
+
+                call1_payload = json.dumps(
+                    {
+                        "agent_id": "procurement-bot",
+                        "agent_session_id": mcp_sess,
+                        "step_index": 1,
+                        "tool_name": "transfer_funds",
+                        "arguments": {"to": "vendor-a", "amount": 50},
+                        "aud": mcp_aud,
+                        "nonce": mcp_nonce1,
+                        "channel_binding_hex": mcp_cb_hex,
+                        "root_c0_hex": p1["root_c0_hex"],
+                        "nullifier_hex": p1["nullifier_hex"],
+                        "proof": p1["proof"],
+                        "delegation_depth": 1,
+                    }
+                ).encode("utf-8")
+
+                st_call1, _, r_call1, ms_call1 = http_request(
+                    "POST", f"{MCP_GUARD_URL}/mcp/v1/tools/call",
+                    body=call1_payload, headers={"Content-Type": "application/json"},
+                )
+                assert st_call1 == 200, f"Expected MCP tool call 1 = 200, got {st_call1}: {r_call1}"
+                j1 = json.loads(r_call1.decode("utf-8"))
+                assert j1["admitted"] is True and j1["orientation"] == 1
+                assert len(j1["token_b64url"]) == 271
+                assert j1["tool_result"]["execution_count"] == 1
+
+                # Step 9.2: Prompt-injected replay of the exact same capability -> 401, sigma=-1
+                st_rep_mcp, _, r_rep_mcp, ms_rep_mcp = http_request(
+                    "POST", f"{MCP_GUARD_URL}/mcp/v1/tools/call",
+                    body=call1_payload, headers={"Content-Type": "application/json"},
+                )
+                assert st_rep_mcp == 401
+                jr = json.loads(r_rep_mcp.decode("utf-8"))
+                assert jr["admitted"] is False and jr["orientation"] == -1
+                assert len(jr["token_b64url"]) == 271
+
+                # Step 9.3: Argument tampering (amount=50000) under proof minted for amount=50 -> 401
+                _, _, mc2_raw, _ = http_request(
+                    "POST", f"{MCP_GUARD_URL}/mcp/v1/challenge", body=b"{}",
+                    headers={"Content-Type": "application/json"},
+                )
+                mcp_nonce2 = json.loads(mc2_raw.decode("utf-8"))["nonce"]
+                p2 = mcp_prove(2, mcp_nonce2, 2, {"amount": 50, "to": "vendor-a"})
+                st_mut_mcp, _, r_mut_mcp, _ = http_request(
+                    "POST",
+                    f"{MCP_GUARD_URL}/mcp/v1/tools/call",
+                    body=json.dumps(
+                        {
+                            "agent_id": "procurement-bot",
+                            "agent_session_id": mcp_sess,
+                            "step_index": 2,
+                            "tool_name": "transfer_funds",
+                            "arguments": {"amount": 50000, "to": "vendor-a"},
+                            "aud": mcp_aud,
+                            "nonce": mcp_nonce2,
+                            "channel_binding_hex": mcp_cb_hex,
+                            "root_c0_hex": p2["root_c0_hex"],
+                            "nullifier_hex": p2["nullifier_hex"],
+                            "proof": p2["proof"],
+                            "delegation_depth": 1,
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                )
+                assert st_mut_mcp == 401
+
+                # Step 9.4: Surgical decoy on note_j=3 blocks #3 while sibling #4 executes (count==2)
+                st_dec_mcp, _, _, _ = http_request(
+                    "POST",
+                    f"{MCP_GUARD_URL}/mcp/v1/decoy",
+                    body=json.dumps({"aud": mcp_aud, "epoch_t": 1, "note_j": 3}).encode("utf-8"),
+                    headers={
+                        "Authorization": f"Bearer {MCP_ADMIN_TOKEN}",
+                        "Content-Type": "application/json",
+                    },
+                )
+                assert st_dec_mcp == 200
+
+                _, _, mc3_raw, _ = http_request(
+                    "POST", f"{MCP_GUARD_URL}/mcp/v1/challenge", body=b"{}",
+                    headers={"Content-Type": "application/json"},
+                )
+                mcp_nonce3 = json.loads(mc3_raw.decode("utf-8"))["nonce"]
+                p3 = mcp_prove(3, mcp_nonce3, 3, {"amount": 50, "to": "vendor-a"})
+                st_dec_call, _, _, _ = http_request(
+                    "POST",
+                    f"{MCP_GUARD_URL}/mcp/v1/tools/call",
+                    body=json.dumps(
+                        {
+                            "agent_id": "compromised-subtask",
+                            "agent_session_id": mcp_sess,
+                            "step_index": 3,
+                            "tool_name": "transfer_funds",
+                            "arguments": {"amount": 50, "to": "vendor-a"},
+                            "aud": mcp_aud,
+                            "nonce": mcp_nonce3,
+                            "channel_binding_hex": mcp_cb_hex,
+                            "root_c0_hex": p3["root_c0_hex"],
+                            "nullifier_hex": p3["nullifier_hex"],
+                            "proof": p3["proof"],
+                            "delegation_depth": 1,
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                )
+                assert st_dec_call == 401
+
+                _, _, mc4_raw, _ = http_request(
+                    "POST", f"{MCP_GUARD_URL}/mcp/v1/challenge", body=b"{}",
+                    headers={"Content-Type": "application/json"},
+                )
+                mcp_nonce4 = json.loads(mc4_raw.decode("utf-8"))["nonce"]
+                p4 = mcp_prove(4, mcp_nonce4, 4, {"amount": 50, "to": "vendor-a"})
+                st_sib_call, _, r_sib_call, ms_sib_call = http_request(
+                    "POST",
+                    f"{MCP_GUARD_URL}/mcp/v1/tools/call",
+                    body=json.dumps(
+                        {
+                            "agent_id": "healthy-sibling",
+                            "agent_session_id": mcp_sess,
+                            "step_index": 4,
+                            "tool_name": "transfer_funds",
+                            "arguments": {"amount": 50, "to": "vendor-a"},
+                            "aud": mcp_aud,
+                            "nonce": mcp_nonce4,
+                            "channel_binding_hex": mcp_cb_hex,
+                            "root_c0_hex": p4["root_c0_hex"],
+                            "nullifier_hex": p4["nullifier_hex"],
+                            "proof": p4["proof"],
+                            "delegation_depth": 1,
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                )
+                assert st_sib_call == 200
+                j4 = json.loads(r_sib_call.decode("utf-8"))
+                assert j4["tool_result"]["execution_count"] == 2
+                log_step(
+                    "TEST-9",
+                    f"MCP Guard (live TCP): ok=200 (count=1, 271B), replay=401, arg_mutation=401, decoy=401, sibling=200 (count=2)",
+                    ms_mc1 + ms_call1 + ms_rep_mcp + ms_sib_call,
+                )
+            finally:
+                terminate_proc(proc_mcp)
+
             total_ms = (time.perf_counter() - suite_t0) * 1000.0
-            print(f"\nALL 8 BLACK-BOX MULTI-PROCESS E2E TESTS PASSED in {total_ms:.2f} ms.", flush=True)
+            print(f"\nALL 9 BLACK-BOX MULTI-PROCESS E2E TESTS PASSED in {total_ms:.2f} ms.", flush=True)
             return 0
         finally:
             terminate_proc(proc_a)

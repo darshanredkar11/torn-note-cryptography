@@ -1,0 +1,36 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+
+\title{Klein Edge: Protocol-Agnostic Non-Orientable Edge Defense via Constant-Time $\pi_1(K)$ Filtering and Keyed Polymorphic State Multiplexing}
+
+\author{\IEEEauthorblockN{Torn Note Cryptography Research}
+\IEEEauthorblockA{\texttt{torn-note-klein-edge} v1.0.0 Reference Implementation}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Automated botnets and LLM-driven API fuzzers exploit HTTP \texttt{401/403} status differences and fast-fail timing channels as reward gradients. We present \emph{Klein Edge}, a protocol-agnostic non-orientable authentication perimeter parameterized by a hidden AEAD orientation bit $\sigma \in \{+1, -1\}$. Implementing \texttt{UpstreamAuthEvaluator} decouples Klein Edge from credential specifics, supporting Legacy JWT, OAuth~2.0 Opaque, FIDO2/Passkey, and MCP gateways behind fixed $203\,\mathrm{B}$ CBOR ($271\,\mathrm{B}$ base64url) tokens and constant-time padding ($p_{50}=6.206\,\mathrm{ms}$ vs.\ $6.191\,\mathrm{ms}$). Rejected sessions enter a stateless 4-Track Keyed Polymorphic Mirror driven purely from $K_{\text{trap}}$ via an odd affine stride coprime to $4$, sustaining $49,320.874\,\mathrm{req/s}$ across $110,000$ bot interactions in $296\,\mathrm{B}$ ($O(1)$) server state while formally proving unauthenticated $D_{\text{neck}}=4$ DoS immunity in Lean~4.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Non-orientable authentication, polymorphic tarpits, constant-time padding, Lean 4 formal verification.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Authentication gateways typically leak acceptance vs.\ rejection via status codes, response schema discrepancies, and early-abort latency distributions. \emph{Klein Edge} decouples topological orientation flipping from any specific identity format through the \texttt{UpstreamAuthEvaluator} trait, projecting all traffic onto byte-indistinguishable tokens parameterized only by an authenticated internal orientation $\sigma \in \{+1, -1\}$.
+
+\section{Architecture}
+\subsection{Protocol-Agnostic Filtering \& Fixed Wire Symmetry}
+Both $\sigma = +1$ (accepted) and $\sigma = -1$ (shadow trap) serialize identically to $203\,\mathrm{B}$ CBOR ($271\,\mathrm{B}$ base64url) via Encrypt-then-MAC BLAKE3 framing (\texttt{TORN-SESSION-ENC/v1}, \texttt{TORN-SESSION-MAC/v1}), padded by \texttt{ConstantTimeTwistPadder} to eliminate fast-fail timing oracles.
+
+\subsection{Keyed 4-Track Polymorphic Mirroring}
+For $\sigma=-1$, \texttt{advance\_shadow\_session} selects track $\tau = (\text{offset} + d \cdot s) \bmod 4$ using odd stride $s \in \{1,3\}$ keyed by $K_{\text{trap}}$ and the caller challenge digest. Any four consecutive depths cover all four passive tracks (\texttt{RbacVcdmGraph}, \texttt{OidcJwksMirror}, \texttt{McpToolSchemaMirror}, \texttt{MeshTopologyMirror}) in $O(1)$ server memory with $\text{passive\_data\_only} = \text{true}$.
+
+\subsection{Provenance-Gated $D_{\text{neck}}$ Telemetry}
+Only sessions whose cryptographic provenance independently verified (\texttt{provenance\_verified = true}) may flag victim commitments on $D_{\text{neck}}=4$; unauthenticated probes emit audit telemetry and trap exhaustion while leaving \texttt{RevocationDeltaFilter} untouched (proven in \texttt{KleinBottle.lean}).
+
+\section{Evaluation (--release)}
+Across $500$ real vs.\ $500$ forged probes (\texttt{klein\_bench}), wire tokens remain strictly $203\,\mathrm{B}$ ($416\,\mathrm{B}$ challenges) with latency medians $p_{50}=6.206\,\mathrm{ms}$ ($\sigma=+1$) vs.\ $6.191\,\mathrm{ms}$ ($\sigma=-1$). Under $10,000$ concurrent bots $\times 11$ probes ($110,000$ steps), Klein Edge processed $49,320.874\,\mathrm{req/s}$ with $0$ nullifier writes and a $296\,\mathrm{B}$ engine footprint while feeding bots $87,008\,\mathrm{B}$ cumulative synthetic schema data per bot.
+\end{document}

@@ -532,7 +532,7 @@ export function KleinBottleVisualizer({ viewMode }: KleinBottleVisualizerProps) 
               <div className="doc-pills" style={{ marginTop: 12 }}>
                 <a
                   className="doc-pill"
-                  href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/KLEIN_BOTTLE_STATE_MACHINE.md"
+                  href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/pillars/02-klein-bottle/docs/KLEIN_BOTTLE_STATE_MACHINE.md"
                   target="_blank"
                   rel="noreferrer"
                 >

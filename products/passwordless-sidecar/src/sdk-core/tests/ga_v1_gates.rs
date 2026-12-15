@@ -13,12 +13,14 @@ use torn_note_nullifier_registry::epoch::{EpochWindow, HardwareCounterEpochGate}
 use torn_note_nullifier_registry::registry::NullifierRegistry;
 use torn_note_sdk_core::ffi::{
     torn_note_sdk_advance_epoch, torn_note_sdk_build_rfc8693_token_exchange_body,
-    torn_note_sdk_enroll_device, torn_note_sdk_free_buffer, torn_note_sdk_mint_single_pass_vp,
+    torn_note_sdk_derive_fido2_channel_binding, torn_note_sdk_enroll_device,
+    torn_note_sdk_free_buffer, torn_note_sdk_mint_single_pass_vp,
 };
 use torn_note_sdk_core::{
     advance_epoch, advance_epoch_with_hw_gate, build_rfc8693_token_exchange_body_with_hw,
-    enroll_device, enroll_device_with_hw_gate, hardware_epoch_signing_key_from_seed,
-    mint_single_pass_vp, DeviceState, HashProfile, GA_GOLDEN_SEED_U64,
+    derive_fido2_channel_binding, enroll_device, enroll_device_with_hw_gate,
+    hardware_epoch_signing_key_from_seed, mint_single_pass_vp, DeviceState, HashProfile,
+    GA_GOLDEN_SEED_U64,
 };
 use torn_note_server::{TenantContext, TornNoteServer};
 use torn_note_trust_log::policy::{BatchManifest, DelegationCert, TrustLogEvent};
@@ -740,7 +742,27 @@ fn gap_011_sdk_core_erases_s0_and_mints_forward_secret_folded_vp() {
         3,
     );
     let aud = "https://gap011.tornnote.example";
-    let cb = [0x33u8; 32];
+    let auth_data = vec![0x21u8; 37];
+    let cdh = [0x33u8; 32];
+    let cb = derive_fido2_channel_binding("gap011.tornnote.example", &auth_data, &cdh);
+    let fido_ffi_req = serde_json::json!({
+        "rp_id": "gap011.tornnote.example",
+        "auth_data_hex": hex::encode(&auth_data),
+        "client_data_hash_hex": hex::encode(cdh),
+    })
+    .to_string();
+    let fido_buf = unsafe {
+        torn_note_sdk_derive_fido2_channel_binding(fido_ffi_req.as_ptr(), fido_ffi_req.len())
+    };
+    assert_eq!(fido_buf.status, 0);
+    let fido_json: serde_json::Value = unsafe {
+        serde_json::from_slice(std::slice::from_raw_parts(fido_buf.ptr, fido_buf.len)).unwrap()
+    };
+    unsafe { torn_note_sdk_free_buffer(fido_buf) };
+    assert_eq!(
+        fido_json["channel_binding_hex"].as_str().unwrap(),
+        hex::encode(cb)
+    );
 
     let ch: ChallengeResponse = serde_json::from_slice(
         &srv.handle_http_request(
@@ -835,6 +857,21 @@ fn gap_011_sdk_core_erases_s0_and_mints_forward_secret_folded_vp() {
     assert!(intro.active, "Plonky3FoldedSpend VP must activate real session");
     assert_eq!(intro.epoch_t, Some(3));
     assert_eq!(intro.aud.as_deref(), Some(aud));
+
+    let envoy_ok = srv.handle_http_request(
+        &make_req(
+            "GET",
+            "/v1/envoy/ext-authz/orders",
+            &[
+                ("authorization", &format!("Bearer {}", tok_resp.access_token)),
+                ("x-tornnote-rp-auth", RP_SECRET),
+            ],
+            Vec::new(),
+        ),
+        NOW_MS + 125,
+    );
+    assert_eq!(envoy_ok.status, 200);
+
     srv.with_tenant("default", |t| {
         assert_eq!(t.adapter.nullifier_count(), 1);
         assert_eq!(t.transitions_real, 1);

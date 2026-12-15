@@ -6,6 +6,10 @@ license = "Apache-2.0"
 workspace = "../../../../rust"
 description = "AI Agent & MCP Tool Execution Guard (RFC 8693 + IETF Transaction Tokens) combining Hash-Native capabilities with Klein Edge Track-2 protection"
 
+[[bin]]
+name = "mcp-guard-server"
+path = "src/bin/mcp_guard_server.rs"
+
 [dependencies]
 blake3 = "1.8"
 ciborium = "0.2"

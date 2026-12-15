@@ -545,3 +545,20 @@ pub fn build_rfc8693_token_exchange_body_with_hw(
     let refs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
     encode_form_urlencoded(&refs).into_bytes()
 }
+
+/// Bind a W3C WebAuthn / FIDO2 assertion (`authData || clientDataHash` scoped to `rp_id`)
+/// into a deterministic 32-byte Torn Note channel binding anchor (`cb`) for RFC 8693 exchange.
+pub fn derive_fido2_channel_binding(
+    rp_id: &str,
+    auth_data: &[u8],
+    client_data_hash: &[u8; 32],
+) -> [u8; 32] {
+    let mut h = blake3::Hasher::new();
+    h.update(b"TORN-FIDO2/assertion-cb/v1\0");
+    h.update(&(rp_id.len() as u32).to_be_bytes());
+    h.update(rp_id.as_bytes());
+    h.update(&(auth_data.len() as u32).to_be_bytes());
+    h.update(auth_data);
+    h.update(client_data_hash);
+    *h.finalize().as_bytes()
+}

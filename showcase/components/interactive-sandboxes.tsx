@@ -438,7 +438,7 @@ export function InteractiveSandboxes() {
           </div>
 
           <div className="sandbox-digest-box" style={{ marginBottom: 10 }}>
-            <span><FileJson size={13} style={{ display: "inline", verticalAlign: "-2px", marginRight: 6 }} />Extracted from <code>proofs/evidence_bundle.json</code> (verified in {artifacts.evidenceBundle.offlineVerifyReleaseMs} ms --release)</span>
+            <span><FileJson size={13} style={{ display: "inline", verticalAlign: "-2px", marginRight: 6 }} />Extracted from <code>pillars/01-core/proofs/evidence_bundle.json</code> (verified in {artifacts.evidenceBundle.offlineVerifyReleaseMs} ms --release)</span>
           </div>
 
           {vcdmTab === "delegation" && (

@@ -7,7 +7,7 @@ import { buildBabyjub, buildPoseidon } from "circomlibjs";
 const ROOT = new URL(".", import.meta.url).pathname;
 const REPO_ROOT = path.resolve(ROOT, "..", "..");
 const BUILD = path.join(ROOT, "build");
-const PROOFS_DIR = path.join(REPO_ROOT, "proofs");
+const PROOFS_DIR = path.join(REPO_ROOT, "pillars", "01-core", "proofs");
 const WASM = path.join(BUILD, "TornNote_js", "TornNote.wasm");
 const ZKEY_FINAL = path.join(BUILD, "torn_note_final.zkey");
 const VKEY_PATH = path.join(ROOT, "verification_key.json");

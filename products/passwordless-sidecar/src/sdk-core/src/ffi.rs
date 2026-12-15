@@ -7,9 +7,9 @@ use torn_note_nullifier_registry::surgical_decoy::AddressBlindLeafContext;
 use zeroize::Zeroize;
 
 use crate::{
-    advance_epoch_with_hw_gate, build_rfc8693_token_exchange_body_with_hw, enroll_device,
-    enroll_device_with_hw_gate, hardware_epoch_signing_key_from_seed, mint_single_pass_vp,
-    DeviceState, HashProfile,
+    advance_epoch_with_hw_gate, build_rfc8693_token_exchange_body_with_hw,
+    derive_fido2_channel_binding, enroll_device, enroll_device_with_hw_gate,
+    hardware_epoch_signing_key_from_seed, mint_single_pass_vp, DeviceState, HashProfile,
 };
 
 pub const MAX_FFI_INPUT_BYTES: usize = 1_048_576;
@@ -474,6 +474,51 @@ pub unsafe extern "C" fn torn_note_sdk_build_rfc8693_token_exchange_body(
             req.leaf_context.as_ref(),
             hw_tok.as_deref(),
         ))
+    })
+}
+
+#[derive(Deserialize)]
+struct Fido2BindFfiRequest {
+    rp_id: String,
+    auth_data_hex: String,
+    client_data_hash_hex: String,
+}
+
+/// C-ABI helper mapping a FIDO2/WebAuthn assertion (`authData || clientDataHash`) into a 32-byte `channel_binding` hex string.
+#[no_mangle]
+pub unsafe extern "C" fn torn_note_sdk_derive_fido2_channel_binding(
+    req_json_ptr: *const u8,
+    req_json_len: usize,
+) -> TornBuffer {
+    ffi_catch_unwind(|| {
+        let json_str = match read_ffi_utf8_slice(req_json_ptr, req_json_len) {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+        let req: Fido2BindFfiRequest = match serde_json::from_str(json_str) {
+            Ok(r) => r,
+            Err(e) => return err_buf(2, &e.to_string()),
+        };
+        if req.rp_id.trim().is_empty() {
+            return err_buf(3, "rp_id must be non-empty");
+        }
+        let Ok(auth_data) = hex::decode(req.auth_data_hex.trim()) else {
+            return err_buf(4, "invalid auth_data_hex");
+        };
+        if auth_data.len() < 37 {
+            return err_buf(5, "auth_data must be at least 37 bytes (WebAuthn spec)");
+        }
+        let Ok(cdh_raw) = hex::decode(req.client_data_hash_hex.trim()) else {
+            return err_buf(6, "invalid client_data_hash_hex");
+        };
+        let Ok(cdh) = <[u8; 32]>::try_from(cdh_raw.as_slice()) else {
+            return err_buf(7, "client_data_hash must be 32 bytes");
+        };
+        let cb = derive_fido2_channel_binding(&req.rp_id, &auth_data, &cdh);
+        match serde_json::to_vec(&serde_json::json!({ "channel_binding_hex": hex::encode(cb) })) {
+            Ok(bytes) => ok_buf(bytes),
+            Err(e) => err_buf(8, &e.to_string()),
+        }
     })
 }
 

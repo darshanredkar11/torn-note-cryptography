@@ -20,7 +20,7 @@ const pillars = [
     plainEnglish:
       "Every login proof is cryptographically superglued to your browser's exact TLS session and burned on first use—blocking AiTM proxies, session replays, and future-epoch scraping before they reach your database.",
     metric: `${artifacts.hardeningV020.gate2RolloverOpsSec.toLocaleString()} ops/s rollover · 0 boundary replays`,
-    specUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/releases/v0.2.0-hardening.md",
+    specUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/pillars/01-core/docs/releases/v0.2.0-hardening.md",
     underTheHood:
       "Enforces EpochWindow [t_now - delta, t_now + delta] ring-buffer eviction (peak 64/96 buckets across 1,000 rotations), HardwareCounterEpochGate, Ed25519 signed CRDT edge gossip (3.025 ms convergence across 10 edges), and derive_channel_bound_tx_digest(aud, nonce, tls-exporter). Verified by Gates 1–3 & 5 + TripwireRevocation.lean.",
   },
@@ -33,7 +33,7 @@ const pillars = [
     plainEnglish:
       "Replaced fragile pairing curves (BN254/BabyJubjub) with pure post-quantum hash math. Mobile apps and field devices advance 365 daily epochs locally with constant 124 KB RAM and sub-millisecond spend proofs.",
     metric: `0.846 ms O(1) spend prove · 124 KB RAM (t=1..365)`,
-    specUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/releases/v0.3.0-plonky3-offline-pqc.md",
+    specUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/pillars/01-core/docs/releases/v0.3.0-plonky3-offline-pqc.md",
     underTheHood:
       "Plonky3 0.8.0 TornNoteRatchetAir + EpochStepAir/SpendStepAir over KoalaBear & width-16 Poseidon2 with configurable BLAKE3 (0.825 ms fold / 0.846 ms prove / 1.990 ms verify) and SHAKE256 (1.311 ms / 1.348 ms / 2.288 ms). Unconstrained zero-trace AIR bypass explicitly killed (Gate 4 PASS).",
   },
@@ -46,7 +46,7 @@ const pillars = [
     plainEnglish:
       "Traditional 401/403 firewalls tell AI agents when they failed so they can adapt. Torn Note removes the rejection signal completely—absorbing bad actors into a stateless loop that bloats bot memory to 87 KB+ while holding server state at 296 bytes.",
     metric: `${artifacts.kleinBottle.realP50Ms} ms vs ${artifacts.kleinBottle.shadowP50Ms} ms parity · ${artifacts.kleinBottle.serverStructBytes} B server RAM`,
-    specUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/KLEIN_BOTTLE_STATE_MACHINE.md",
+    specUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/pillars/02-klein-bottle/docs/KLEIN_BOTTLE_STATE_MACHINE.md",
     underTheHood:
       "Non-orientable σ ∈ {+1, -1} state transition sealed inside 203 B BLAKE3-MAC CBOR tokens with calibrated ConstantTimeTwistPadder. Formalized in lean/TornNoteFormal/KleinBottle.lean (shadow_is_absorbing, shadow_zero_registry_pollution, real_single_spend_conservation, neck_revocation_termination) — 0 sorrys, 0 custom axioms.",
   },
@@ -59,7 +59,7 @@ const pillars = [
     plainEnglish:
       "Legacy backends crash on 190 KB post-quantum proofs or new PQC JSON Web Keys. Our sidecar absorbs heavy proofs over POST and hands your existing app a tiny 271-byte standard Bearer token + isolated PQC JWKS discovery.",
     metric: `${artifacts.passwordlessAdapter.accessTokenB64uBytes} B Bearer token · ${artifacts.passwordlessAdapter.introspectReqSec.toLocaleString()} req/s introspect`,
-    specUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/POST_QUANTUM_PASSWORDLESS_ADAPTER.md",
+    specUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/products/passwordless-sidecar/docs/POST_QUANTUM_PASSWORDLESS_ADAPTER.md",
     underTheHood:
       "Implements RFC 8693 Token Exchange (POST /v1/oauth/token, 162.855 req/s), RFC 7662 Introspection (POST /v1/oauth/introspect, active:true ONLY for RP-authenticated σ=+1), bounded anti-replay challenge FIFO (16,384), and isolated RFC 9964 AKP/ML-DSA JWKS (/.well-known/jwks-pqc.json). Verified by Gates A1–A5 (PasswordlessAdapter.lean).",
   },
@@ -72,7 +72,7 @@ const pillars = [
     plainEnglish:
       "Traditional CRLs blacklisting a root certificate cause collateral outages. In Torn Note, leaves arrive pre-expired with single-pass TTL=1 and only know their own address. Operators decoy a single leaf straight into the Klein trap while 9/9 sibling leaves keep authenticating cleanly.",
     metric: `${artifacts.surgicalRevocation.healthySiblingsPassed}/9 siblings +1 · ${artifacts.surgicalRevocation.retainedHeapBytes.toLocaleString()} B / 1M decoys`,
-    specUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/SURGICAL_LEAF_DECOY_REVOCATION.md",
+    specUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/pillars/01-core/docs/SURGICAL_LEAF_DECOY_REVOCATION.md",
     underTheHood:
       "LeafAddress = BLAKE3(\"TORN-LEAF-ADDR/v5\\0\" || aud || route_scope || epoch_t || leaf_idx). Epoch-bounded SurgicalDecoyTable evicts expired buckets in O(window) (2 buckets / 2,000 leaves across 1M decoys) and flips compromised leaves to σ=-1 pre-mutation. Proven in SurgicalRevocation.lean (Gate R5, 0 sorry).",
   },

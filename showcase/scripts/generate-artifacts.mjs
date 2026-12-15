@@ -239,8 +239,30 @@ const artifacts = {
     axiomAudits,
   },
   rustWorkspace: {
-    crates: 9,
-    testsPassed: 86,
+    crates: 11,
+    testsPassed: 91,
+  },
+  hashNative: {
+    k16: {
+      capCoseBytes: 535,
+      spendCborBytes: 424,
+      enrollUs: 107.5,
+      proveIssueUs: 56.22,
+      verifySpendUs: 163.65,
+    },
+    k1024: {
+      capCoseBytes: 727,
+      spendCborBytes: 795,
+      enrollUs: 1354.1,
+      proveIssueUs: 67.84,
+      verifySpendUs: 215.36,
+    },
+  },
+  e2eSuite: {
+    passed: 9,
+    total: 9,
+    elapsedMs: 946.33,
+    mcpGuardLatencyMs: 1.372,
   },
   stark: {
     version: starkProof.version,
@@ -353,14 +375,14 @@ const artifacts = {
   plonky3Scaling: {
     seed: "0x544F524E_00000001",
     rows: [
-      { horizon: "Ratchet t = 1", hash: "SHAKE256", proveMs: 1.367, verifyMs: 1.132, ramKb: 125, coseBytes: 91617 },
-      { horizon: "Ratchet t = 1", hash: "BLAKE3", proveMs: 1.049, verifyMs: 1.267, ramKb: 125, coseBytes: 92140 },
-      { horizon: "Ratchet t = 100", hash: "SHAKE256", proveMs: 6.079, verifyMs: 1.786, ramKb: 1000, coseBytes: 126150 },
-      { horizon: "Ratchet t = 100", hash: "BLAKE3", proveMs: 2.293, verifyMs: 1.34, ramKb: 1000, coseBytes: 123047 },
-      { horizon: "Ratchet t = 365", hash: "SHAKE256", proveMs: 22.08, verifyMs: 2.125, ramKb: 4000, coseBytes: 151779 },
-      { horizon: "Ratchet t = 365", hash: "BLAKE3", proveMs: 7.708, verifyMs: 1.694, ramKb: 4000, coseBytes: 149959 },
-      { horizon: "O(1) Folded (t = 1..365)", hash: "SHAKE256", proveMs: 1.348, verifyMs: 2.288, ramKb: 124, coseBytes: 181447, foldMs: 1.311 },
-      { horizon: "O(1) Folded (t = 1..365)", hash: "BLAKE3", proveMs: 0.846, verifyMs: 1.99, ramKb: 124, coseBytes: 180611, foldMs: 0.825 },
+      { horizon: "Ratchet t = 1", hash: "SHAKE256", proveMs: 1.454, verifyMs: 1.359, ramKb: 125, coseBytes: 111642 },
+      { horizon: "Ratchet t = 1", hash: "BLAKE3", proveMs: 0.907, verifyMs: 1.195, ramKb: 125, coseBytes: 112227 },
+      { horizon: "Ratchet t = 100", hash: "SHAKE256", proveMs: 6.09, verifyMs: 1.908, ramKb: 1000, coseBytes: 145641 },
+      { horizon: "Ratchet t = 100", hash: "BLAKE3", proveMs: 2.407, verifyMs: 1.618, ramKb: 1000, coseBytes: 148263 },
+      { horizon: "Ratchet t = 365", hash: "SHAKE256", proveMs: 22.413, verifyMs: 2.849, ramKb: 4000, coseBytes: 186983 },
+      { horizon: "Ratchet t = 365", hash: "BLAKE3", proveMs: 7.543, verifyMs: 2.101, ramKb: 4000, coseBytes: 184713 },
+      { horizon: "O(1) Folded (t = 1..365)", hash: "SHAKE256", proveMs: 1.432, verifyMs: 2.715, ramKb: 124, coseBytes: 218565, foldMs: 1.339 },
+      { horizon: "O(1) Folded (t = 1..365)", hash: "BLAKE3", proveMs: 0.897, verifyMs: 2.279, ramKb: 124, coseBytes: 218646, foldMs: 0.849 },
     ],
   },
   surgicalRevocation: {

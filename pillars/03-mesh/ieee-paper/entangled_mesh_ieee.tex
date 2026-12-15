@@ -1,0 +1,33 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+
+\title{Entangled $\Psi_t$ Mesh: 1-RTT Sliding-Window Nullifier Convergence and Crash-Safe Replica Synchronization for Single-Use Capability Gateways}
+
+\author{\IEEEauthorblockN{Torn Note Cryptography Research}
+\IEEEauthorblockA{\texttt{torn-note-mesh} v1.0.0 Reference Implementation}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Replicating single-use capability spend state across distributed verification proxies demands sub-second anti-replay convergence without locking hot paths or relying on naive bitwise XOR accumulators vulnerable to collision cancellation ($A \oplus B = C \oplus D$). We present \emph{Entangled $\Psi_t$ Mesh}, a coordinator-free 1-RTT reconciliation protocol over sliding epoch windows $[t - \Delta, t + \Delta]$. Each active epoch summarizes its sorted nullifiers, surgical decoys, and revocation commitments via a domain-separated BLAKE3 Merkle root $\Psi_t$. Replicas synchronize deltas over constant-time BLAKE3-MAC authenticated TCP endpoints (\texttt{/mesh/v1/*}), discover peers via RFC~2782 UDP DNS SRV lookups, enforce uniform \texttt{503} readiness gates across all \texttt{/v1/*} routes prior to hydration, and persist \texttt{(note\_epoch, SpendReceipt)} pairs in crash-safe WAL files. Under \texttt{--release} benchmarks, matched digests transfer $0\,\mathrm{B}$, $1{,}000$ dirty nullifiers converge in $34.107\,\mathrm{ms}$ ($192{,}064\,\mathrm{B}$), cold 3-epoch hydration completes in $52.952\,\mathrm{ms}$ ($288{,}128\,\mathrm{B}$), and multi-process \texttt{SIGKILL} recovery blocks replay in $125.207\,\mathrm{ms}$ without network peers.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Distributed nullifier sync, Merkle set commitments, sliding-window state, write-ahead logging, DNS SRV.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Single-use capability proxies cannot rely on stale caches after a spend occurs on a sibling replica, nor can they afford linear-growth state logs across multi-year deployments. \emph{Entangled $\Psi_t$ Mesh} pairs bounded epoch-bucketed WAL persistence with collision-resistant 1-RTT state synchronization.
+
+\section{Sorted Merkle State Vectors \& Sync Protocol}
+\subsection{Eliminating XOR Cancellation Collisions}
+Instead of XOR-folding digests, $\Psi_t$ hashes lexicographically sorted active nullifiers, sorted surgical decoys, and sorted CRL commitments inside BLAKE3 binary Merkle trees under \texttt{TORN-PSI-ROOT/v1}. Identical sets inserted in arbitrary arrival order produce byte-identical $\Psi_t$ digests, whereas colliding XOR pairs $(A,B)$ and $(C,D)$ produce distinct roots (proven in \texttt{EntangledMesh.lean}).
+
+\subsection{1-RTT Authenticated Sync, SRV Discovery \& WAL Recovery}
+Replicas authenticate \texttt{/mesh/v1/reconcile}, \texttt{/decoy-sync}, and \texttt{/nullifier-sync} with constant-time BLAKE3 MACs (\texttt{X-TornNote-Mesh-Auth}), discover headless Kubernetes pods via a raw UDP RFC~2782 SRV resolver, release tenant locks prior to outbound I/O, and rebuild both \texttt{records} and \texttt{epoch\_buckets} from \texttt{TORN\_WAL\_DIR} on crash restart.
+
+\section{Evaluation}
+Matched $\Psi_t$ comparisons transfer $0\,\mathrm{B}$ in $1{,}121.67\,\mu\mathrm{s}$; $1{,}000$ divergent nullifiers converge in $34.107\,\mathrm{ms}$ ($192{,}064\,\mathrm{B}$); cold 3-epoch hydration takes $52.952\,\mathrm{ms}$ ($288{,}128\,\mathrm{B}$); and unthrottled shadow ingestion sustains $70{,}918\,\mathrm{req/s}$. Two-node black-box \texttt{SIGKILL} + WAL recovery confirms pre-restart nullifier blocking in $125.207\,\mathrm{ms}$ with zero mesh connectivity.
+\end{document}

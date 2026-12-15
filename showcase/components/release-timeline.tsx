@@ -17,7 +17,7 @@ const releases = [
       "Track A Production Deploy: multi-stage gcr.io/distroless/cc-debian12:nonroot image, Helm Chart v1.0.0 (Headless SRV + /readyz + Vault CSI + ServiceMonitor) & Envoy ext_authz sidecar",
       `Gate G2–G4 Full Regression: ${artifacts.rustWorkspace.testsPassed}/${artifacts.rustWorkspace.testsPassed} Rust tests (${artifacts.rustWorkspace.crates} crates, 0 warnings), ${artifacts.lean.theoremCount} Lean 4 theorems (0 sorry), 54/54 Node tests & Python ctypes FFI E2E`,
     ],
-    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/WIRE_CONTRACT_V1.md",
+    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/products/passwordless-sidecar/docs/WIRE_CONTRACT_V1.md",
     docLabel: "Read Frozen v1 Wire Contract",
   },
   {
@@ -32,7 +32,7 @@ const releases = [
       `Gate M3–M4: Zero-downtime K_trap / JWKS rotation + Tenant A/B isolation; single torn-note-server absorbs ${artifacts.entangledMesh.serverShadowReqSec.toLocaleString()} req/s shadow load`,
       `Lean 4 Gate M5 EntangledMesh.lean proves 4 theorems (psi_order_independent_convergence, hydration_guarantees_no_stale_spend, tenant_isolation_noninterference, rogue_join_never_mutates_mesh_state)`,
     ],
-    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/ENTANGLED_MESH_SERVER.md",
+    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/pillars/03-mesh/docs/ENTANGLED_MESH_SERVER.md",
     docLabel: "Read v0.6.0 Mesh & Proxy Spec",
   },
   {
@@ -47,7 +47,7 @@ const releases = [
       `Gate R4 Bounded O(window) Eviction: ${artifacts.surgicalRevocation.totalDecoysProcessed.toLocaleString()} decoys across 1,000 epochs retain only ${artifacts.surgicalRevocation.retainedBuckets} buckets (${artifacts.surgicalRevocation.retainedLeaves.toLocaleString()} leaves, ${artifacts.surgicalRevocation.retainedHeapBytes.toLocaleString()} B)`,
       `Lean 4 Gate R5 SurgicalRevocation.lean proves 4 theorems (0 sorry, 0 custom axioms; healthy p50=${artifacts.surgicalRevocation.healthyP50Ms} ms vs decoyed ${artifacts.surgicalRevocation.decoyedP50Ms} ms)`,
     ],
-    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/SURGICAL_LEAF_DECOY_REVOCATION.md",
+    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/pillars/01-core/docs/SURGICAL_LEAF_DECOY_REVOCATION.md",
     docLabel: "Read v0.5.0 Surgical Decoy Spec",
   },
   {
@@ -62,7 +62,7 @@ const releases = [
       `HTTP 200 OK wire & timing symmetry: +1 p50=${artifacts.passwordlessAdapter.tokenRealP50Ms} ms vs -1 p50=${artifacts.passwordlessAdapter.tokenShadowP50Ms} ms (${artifacts.passwordlessAdapter.tokenCombinedReqSec} req/s)`,
       `RFC 7662 Introspection (${artifacts.passwordlessAdapter.introspectReqSec.toLocaleString()} req/s) + RFC 9964 isolated AKP JWKS + Lean 4 PasswordlessAdapter.lean (4 theorems, 0 sorry)`,
     ],
-    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/POST_QUANTUM_PASSWORDLESS_ADAPTER.md",
+    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/products/passwordless-sidecar/docs/POST_QUANTUM_PASSWORDLESS_ADAPTER.md",
     docLabel: "Read v0.4.0 Adapter Spec",
   },
   {
@@ -77,7 +77,7 @@ const releases = [
       `110,000-request bot swarm (${artifacts.kleinBottle.swarmThroughputReqSec.toLocaleString()} req/s) writes ${artifacts.kleinBottle.registryNullifierDelta} nullifiers & ${artifacts.kleinBottle.serverStructBytes} B server RAM vs ${artifacts.kleinBottle.botCumulativeDepth10Bytes.toLocaleString()} B bot labyrinth`,
       `Gate K5 Lean 4 KleinBottle.lean proves shadow absorption & zero registry pollution (6 theorems, 0 sorry)`,
     ],
-    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/KLEIN_BOTTLE_STATE_MACHINE.md",
+    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/pillars/02-klein-bottle/docs/KLEIN_BOTTLE_STATE_MACHINE.md",
     docLabel: "Read v0.3.5 Klein Bottle Spec",
   },
   {
@@ -92,7 +92,7 @@ const releases = [
       "Ratchet t=365: BLAKE3 7.708 ms prove / 1.694 ms verify (149,959 B COSE); SHAKE256 22.080 ms prove / 2.125 ms verify",
       "O(1) Folded EpochStepAir + SpendStepAir stays constant at 124 KB RAM across t=1..365 (0.825 ms fold / 0.846 ms spend prove)",
     ],
-    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/releases/v0.3.0-plonky3-offline-pqc.md",
+    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/pillars/01-core/docs/releases/v0.3.0-plonky3-offline-pqc.md",
     docLabel: "Read v0.3.0 Plonky3 Spec",
   },
   {
@@ -107,7 +107,7 @@ const releases = [
       `Gate 3 & 5: 10 partitioned edges converge in ${artifacts.hardeningV020.gate3GossipConvergenceMs} ms rejecting rogue gossip; 3/3 1-bit AiTM mutations fail`,
       "Ships SignatureSuite::HybridPq (Ed25519 + SLH-DSA-SHA2-FORS), tripwire decoys, velocity breakers, BlindRelay & ShardWal",
     ],
-    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/releases/v0.2.0-hardening.md",
+    docUrl: "https://github.com/darshanredkar11/torn-note-cryptography/blob/main/pillars/01-core/docs/releases/v0.2.0-hardening.md",
     docLabel: "Read v0.2.0 Hardening Spec",
   },
 ];

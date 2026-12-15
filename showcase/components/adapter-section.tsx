@@ -181,7 +181,7 @@ export function AdapterSection() {
               <div className="doc-pills" style={{ marginTop: 10 }}>
                 <a
                   className="doc-pill"
-                  href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/POST_QUANTUM_PASSWORDLESS_ADAPTER.md"
+                  href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/products/passwordless-sidecar/docs/POST_QUANTUM_PASSWORDLESS_ADAPTER.md"
                   target="_blank"
                   rel="noreferrer"
                 >

@@ -73,8 +73,8 @@ const leanCatalog = [
   { module: "KleinBottle", name: "shadow_is_absorbing", bug: false, summary: "v0.3.5 Gate K5: Once sigma = Shadow (-1), no finite sequence of advance_shadow_session steps can produce Real (+1).", axioms: "propext, Classical.choice, Quot.sound" },
   { module: "KleinBottle", name: "shadow_zero_registry_pollution", bug: false, summary: "v0.3.5 Gate K5: Every invalid/replayed/mutated input leaves next_state.registry unchanged and forces Orientation.Shadow.", axioms: "propext" },
   { module: "KleinBottle", name: "real_single_spend_conservation", bug: false, summary: "v0.3.5 Gate K5: Valid Real (+1) spend burns eta so any repeat transition with the same eta flips to Shadow (-1).", axioms: "propext, Classical.choice, Quot.sound" },
-  { module: "KleinBottle", name: "neck_revocation_termination", bug: false, summary: "v0.3.5 Gate K5: Stepping a Shadow session D_neck times deterministically inserts claimed_c0 into revoked_c0s and appends trust_log.", axioms: "propext, Classical.choice, Quot.sound" },
-  { module: "PasswordlessAdapter", name: "no_401_403_oracle_on_token_exchange", bug: false, summary: "v0.4.0 Gate A5: Every Body token-exchange request returns http_status = 200 with invariant wire sizes across Real (+1) and Shadow (-1).", axioms: "propext, Classical.choice, Quot.sound" },
+  { module: "KleinBottle", name: "neck_revocation_termination", bug: false, summary: "Gate K5 + GAP-007: Unauthenticated D_neck probes leave revoked_c0s unchanged; provenanceVerified=true flags claimed_c0 and appends trust_log.", axioms: "propext, Classical.choice, Quot.sound" },
+  { module: "PasswordlessAdapter", name: "no_401_403_oracle_on_token_exchange", bug: false, summary: "Gate A5 + GAP-008/024: Valid-shape token exchanges return HTTP 200 with invariant wire sizes across +1/-1 (malformed inputs return 400).", axioms: "propext, Classical.choice, Quot.sound" },
   { module: "PasswordlessAdapter", name: "shadow_token_never_active_on_honest_introspect", bug: false, summary: "v0.4.0 Gate A5: All Shadow (-1) tokens strictly return active = false on HonestResourceServer RFC 7662 introspection.", axioms: "propext" },
   { module: "PasswordlessAdapter", name: "header_and_query_ingress_never_mutates_registry", bug: false, summary: "v0.4.0 Gate A5: Header/Query ingress returns 400 without mutating registry or ever minting Orientation.Real.", axioms: "propext" },
   { module: "PasswordlessAdapter", name: "jwks_pqc_isolation_preserves_legacy_parser", bug: false, summary: "v0.4.0 Gate A5: /.well-known/jwks.json excludes AKP keys while /.well-known/jwks-pqc.json exclusively emits AKP / ML-DSA.", axioms: "propext" },
@@ -139,7 +139,7 @@ export function UseCasesAndBenchmarks() {
           <div className="story-section-heading">
             <div className="story-eyebrow">SECTION C · ENTERPRISE USE CASES &amp; COMPARISON</div>
             <h2>Real-world architectures <span>without blockchain tax.</span></h2>
-            <p>Explore the five enterprise problems solved in <code>docs/core/BUSINESS_USE_CASES_AND_DEPLOYMENT.md</code> and compare Torn Note against blockchains and centralized IAM.</p>
+            <p>Explore the five enterprise problems solved in <code>pillars/01-core/docs/core/BUSINESS_USE_CASES_AND_DEPLOYMENT.md</code> and compare Torn Note against blockchains and centralized IAM.</p>
           </div>
 
           <div className="sim-tabs">
@@ -241,7 +241,7 @@ export function UseCasesAndBenchmarks() {
           <div className="story-section-heading">
             <div className="story-eyebrow">SECTION D · UNIFIED RELEASE BENCHMARK DASHBOARD &amp; LEAN 4 PROOFS</div>
             <h2>Verbatim metrics from <span>every --release runner.</span></h2>
-            <p>Every latency, throughput, and byte count below is parsed from <code>docs/BENCHMARKS.md</code>, <code>docs/KLEIN_BOTTLE_STATE_MACHINE.md</code>, and <code>proofs/</code> into <code>showcase/public/artifacts.json</code>.</p>
+            <p>Every latency, throughput, and byte count below is parsed from <code>pillars/01-core/docs/BENCHMARKS.md</code>, <code>pillars/02-klein-bottle/docs/KLEIN_BOTTLE_STATE_MACHINE.md</code>, and <code>pillars/01-core/proofs/</code> into <code>showcase/public/artifacts.json</code>.</p>
           </div>
 
           <div className="sim-tabs" style={{ marginBottom: 18 }}>

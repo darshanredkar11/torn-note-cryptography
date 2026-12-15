@@ -120,7 +120,7 @@ export function StackIntegrationSection() {
           <div className="protocol-detail-card">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
               <span className="story-eyebrow">{active.label}</span>
-              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/docs/POST_QUANTUM_PASSWORDLESS_ADAPTER.md" target="_blank" rel="noreferrer">
+              <a className="doc-pill" href="https://github.com/darshanredkar11/torn-note-cryptography/blob/main/products/passwordless-sidecar/docs/POST_QUANTUM_PASSWORDLESS_ADAPTER.md" target="_blank" rel="noreferrer">
                 Full Integration Guide <ArrowUpRight size={12} />
               </a>
             </div>
