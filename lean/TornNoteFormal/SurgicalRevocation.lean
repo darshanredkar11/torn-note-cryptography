@@ -1,18 +1,18 @@
 /-
   TornNoteFormal.SurgicalRevocation
-  Formal Specification of Zero-CRL Surgical Leaf Decoys & Pre-Expired Single-Pass Revocation (v0.5.0):
+  Formal Specification of Bounded-Window Surgical Leaf Decoys & Pre-Expired Single-Pass Revocation (v1.0.0):
 
-  1. Address-blind leaf carrier (`LeafAddr`, `LeafSubmission`) containing strictly its own
-     `(aud, routeScope, epoch, leafIdx)` and `singlePassTtl = 1` (pre-expired on observation).
+  1. STARK-bound `provenNoteJ` + server-authoritative `deriveLeafAddr` (`GAP-002`):
+     Even if a client omits or spoofs a header (`clientHintAddr`), `SurgicalDecoyTable` is evaluated
+     strictly against `deriveLeafAddr sub.expectedAud sub.expectedRouteScope sub.submittedEpoch sub.provenNoteJ`.
   2. `surgical_decoy_preserves_siblings`: Decoying `target` leaves all sibling leaves
-     (`claimedAddr ≠ target`) and their transition outcomes completely unaffected.
+     (`serverAuthoritativeAddr sub ≠ target`) completely unaffected.
   3. `decoyed_leaf_flips_to_shadow_without_registry_write`: Any decoyed leaf flips to
      `Orientation.Shadow` at `http_status = 200` with zero mutation to `klein.registry`.
-  4. `single_pass_leaf_pre_expired_after_spend`: Any `Real` spend burns `eta`, forcing
-     subsequent replays with the same `eta` (or wrong TTL / out-of-window leaves) onto
-     `Orientation.Shadow` without mutating `klein.registry`.
-  5. `address_blind_scope_isolation`: Presenting a leaf outside its bound `(aud, routeScope)`
-     flips cleanly to `Orientation.Shadow` with zero `klein.registry` writes.
+  4. `client_header_spoof_or_omission_cannot_bypass_decoy`: Omitting or spoofing `clientHintAddr`
+     never alters transition orientation or bypasses `SurgicalDecoyTable`.
+  5. `single_pass_leaf_pre_expired_after_spend`: Any `Real` spend burns `eta`, forcing
+     subsequent replays with the same `eta` onto `Orientation.Shadow`.
 -/
 
 import TornNoteFormal.KleinBottle
@@ -28,6 +28,10 @@ structure LeafAddr where
   leafIdx : Nat
   deriving DecidableEq, Repr
 
+/-- Server-authoritative address derivation bound directly to verified STARK `(epoch, provenNoteJ)`. -/
+def deriveLeafAddr (aud routeScope epoch provenNoteJ : Nat) : LeafAddr :=
+  { aud := aud, routeScope := routeScope, epoch := epoch, leafIdx := provenNoteJ }
+
 structure SurgicalState where
   klein : KleinState
   decoyTable : LeafAddr → Bool
@@ -35,12 +39,17 @@ structure SurgicalState where
   activeWindowMax : Nat
 
 structure LeafSubmission where
-  claimedAddr : LeafAddr
+  provenNoteJ : Nat
+  submittedEpoch : Nat
   expectedAud : Nat
   expectedRouteScope : Nat
+  clientHintAddr : Option LeafAddr
   singlePassTtl : Nat
   vp : KleinInput
   deriving DecidableEq, Repr
+
+def serverAuthoritativeAddr (sub : LeafSubmission) : LeafAddr :=
+  deriveLeafAddr sub.expectedAud sub.expectedRouteScope sub.submittedEpoch sub.provenNoteJ
 
 structure SurgicalTransition where
   http_status : Nat
@@ -50,13 +59,13 @@ structure SurgicalTransition where
 def decoyLeaf (s : SurgicalState) (target : LeafAddr) : SurgicalState :=
   { s with decoyTable := fun a => if a == target then true else s.decoyTable a }
 
+/-- Evaluates decoy membership strictly against `serverAuthoritativeAddr sub`
+    (client hint headers are ignored for revocation gating, matching `GAP-002`). -/
 def isHealthyLeaf (s : SurgicalState) (sub : LeafSubmission) : Bool :=
   (sub.singlePassTtl == 1) &&
-  decide (s.activeWindowMin ≤ sub.claimedAddr.epoch) &&
-  decide (sub.claimedAddr.epoch ≤ s.activeWindowMax) &&
-  (sub.claimedAddr.aud == sub.expectedAud) &&
-  (sub.claimedAddr.routeScope == sub.expectedRouteScope) &&
-  !(s.decoyTable sub.claimedAddr) &&
+  decide (s.activeWindowMin ≤ sub.submittedEpoch) &&
+  decide (sub.submittedEpoch ≤ s.activeWindowMax) &&
+  !(s.decoyTable (serverAuthoritativeAddr sub)) &&
   !(s.klein.registry sub.vp.eta)
 
 def transitionSurgical (s : SurgicalState) (sub : LeafSubmission) : SurgicalTransition :=
@@ -67,15 +76,17 @@ def transitionSurgical (s : SurgicalState) (sub : LeafSubmission) : SurgicalTran
     { http_status := 200, orientation := .Shadow, next_state := s }
 
 /-- **Theorem 1 (`surgical_decoy_preserves_siblings`):**
-    Surgically decoying `target` never touches any healthy sibling leaf (`claimedAddr ≠ target`)
+    Surgically decoying `target` never touches any healthy sibling leaf (`serverAuthoritativeAddr sub ≠ target`)
     under the same batch/tree, preserving both decoy lookup status and transition orientation. -/
 theorem surgical_decoy_preserves_siblings (s : SurgicalState) (target : LeafAddr)
-    (sub : LeafSubmission) (hSib : sub.claimedAddr ≠ target) :
-    (decoyLeaf s target).decoyTable sub.claimedAddr = s.decoyTable sub.claimedAddr ∧
+    (sub : LeafSubmission) (hSib : serverAuthoritativeAddr sub ≠ target) :
+    (decoyLeaf s target).decoyTable (serverAuthoritativeAddr sub) =
+      s.decoyTable (serverAuthoritativeAddr sub) ∧
     (transitionSurgical (decoyLeaf s target) sub).orientation =
       (transitionSurgical s sub).orientation := by
-  have hNeq : (sub.claimedAddr == target) = false := beq_false_of_ne hSib
-  have hDec : (decoyLeaf s target).decoyTable sub.claimedAddr = s.decoyTable sub.claimedAddr := by
+  have hNeq : (serverAuthoritativeAddr sub == target) = false := beq_false_of_ne hSib
+  have hDec : (decoyLeaf s target).decoyTable (serverAuthoritativeAddr sub) =
+      s.decoyTable (serverAuthoritativeAddr sub) := by
     simp only [decoyLeaf, hNeq]
     rfl
   have hHealthy : isHealthyLeaf (decoyLeaf s target) sub = isHealthyLeaf s sub := by
@@ -89,7 +100,7 @@ theorem surgical_decoy_preserves_siblings (s : SurgicalState) (target : LeafAddr
     A surgically decoyed leaf flips deterministically to `Orientation.Shadow` with
     `http_status = 200` and zero mutations to `klein.registry`. -/
 theorem decoyed_leaf_flips_to_shadow_without_registry_write (s : SurgicalState)
-    (sub : LeafSubmission) (hDecoy : s.decoyTable sub.claimedAddr = true) :
+    (sub : LeafSubmission) (hDecoy : s.decoyTable (serverAuthoritativeAddr sub) = true) :
     (transitionSurgical s sub).http_status = 200 ∧
     (transitionSurgical s sub).orientation = .Shadow ∧
     (transitionSurgical s sub).next_state.klein.registry = s.klein.registry := by
@@ -98,7 +109,23 @@ theorem decoyed_leaf_flips_to_shadow_without_registry_write (s : SurgicalState)
   rw [transitionSurgical, hNotHealthy]
   simp
 
-/-- **Theorem 3 (`single_pass_leaf_pre_expired_after_spend`):**
+/-- **Theorem 3 (`client_header_spoof_or_omission_cannot_bypass_decoy`, `GAP-002`):**
+    Changing `clientHintAddr` between `none` and any spoofed `LeafAddr` has zero effect on
+    `isHealthyLeaf` or `transitionSurgical`, so decoyed leaves cannot be bypassed by omitting or
+    forging client headers. -/
+theorem client_header_spoof_or_omission_cannot_bypass_decoy
+    (s : SurgicalState) (sub : LeafSubmission) (hint1 hint2 : Option LeafAddr) :
+    (transitionSurgical s { sub with clientHintAddr := hint1 }).orientation =
+      (transitionSurgical s { sub with clientHintAddr := hint2 }).orientation ∧
+    (s.decoyTable (serverAuthoritativeAddr sub) = true →
+      (transitionSurgical s { sub with clientHintAddr := hint1 }).orientation = .Shadow) := by
+  constructor
+  · simp [transitionSurgical, isHealthyLeaf, serverAuthoritativeAddr]
+  · intro hDecoy
+    exact (decoyed_leaf_flips_to_shadow_without_registry_write s
+      { sub with clientHintAddr := hint1 } hDecoy).2.1
+
+/-- **Theorem 4 (`single_pass_leaf_pre_expired_after_spend`):**
     Once a single-pass leaf authenticates on `Orientation.Real`, any subsequent replay
     carrying the same nullifier (`sub2.vp.eta = sub1.vp.eta`) in `next_state` flips
     to `Orientation.Shadow` without mutating `klein.registry`. -/
@@ -125,25 +152,6 @@ theorem single_pass_leaf_pre_expired_after_spend (s : SurgicalState)
   have hNotHealthy2 : isHealthyLeaf (transitionSurgical s sub1).next_state sub2 = false := by
     simp [isHealthyLeaf, hBurned]
   rw [transitionSurgical, hNotHealthy2]
-  simp
-
-/-- **Theorem 4 (`address_blind_scope_isolation`):**
-    Presenting a leaf whose address fails either `aud` or `routeScope` binding flips silently
-    to `Orientation.Shadow` (`http_status = 200`) with zero `klein.registry` writes. -/
-theorem address_blind_scope_isolation (s : SurgicalState) (sub : LeafSubmission)
-    (hMismatch : sub.claimedAddr.aud ≠ sub.expectedAud ∨
-      sub.claimedAddr.routeScope ≠ sub.expectedRouteScope) :
-    (transitionSurgical s sub).http_status = 200 ∧
-    (transitionSurgical s sub).orientation = .Shadow ∧
-    (transitionSurgical s sub).next_state.klein.registry = s.klein.registry := by
-  have hNotHealthy : isHealthyLeaf s sub = false := by
-    rcases hMismatch with hAud | hRoute
-    · have hFalse : (sub.claimedAddr.aud == sub.expectedAud) = false := beq_false_of_ne hAud
-      simp [isHealthyLeaf, hFalse]
-    · have hFalse : (sub.claimedAddr.routeScope == sub.expectedRouteScope) = false :=
-        beq_false_of_ne hRoute
-      simp [isHealthyLeaf, hFalse]
-  rw [transitionSurgical, hNotHealthy]
   simp
 
 end TornNoteFormal.SurgicalRevocation

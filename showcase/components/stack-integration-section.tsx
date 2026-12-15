@@ -21,8 +21,8 @@ const stackSnippets = [
   {
     id: "keycloak",
     label: "Keycloak / Okta (RFC 8693)",
-    summary: "Keep legacy OIDC parsers happy on /.well-known/jwks.json (Ed25519 OKP only), while opt-in PQC consumers read /.well-known/jwks-pqc.json (ML-DSA-65 / AKP).",
-    code: `# 1. Client posts 190,651 B COSE VP via POST body (never headers/cookies):
+    summary: "Keep legacy OIDC parsers happy on /.well-known/jwks.json (Ed25519 OKP only), while opt-in PQC consumers read /.well-known/jwks-pqc.json (ML-DSA-65/44 AKP when configured).",
+    code: `# 1. Client posts ~432 KB folded COSE VP (130-bit FRI) via POST body:
 POST /v1/oauth/token  (Content-Type: application/cose)
 
 # 2. Sidecar hands Spring / Okta / Keycloak a tiny 271 B Bearer token:

@@ -1,0 +1,16 @@
+[package]
+name = "torn-note-klein-edge"
+version = "1.0.0"
+edition = "2021"
+license = "Apache-2.0"
+workspace = "../../../../rust"
+description = "Protocol-agnostic Klein Bottle non-orientable edge defense, constant-time twist padder, and 4-track keyed polymorphic shadow mirror"
+
+[dependencies]
+blake3 = "1.8"
+ciborium = "0.2"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"

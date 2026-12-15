@@ -431,7 +431,7 @@ export function TornNoteStoryPlayer() {
             drawLeaf(ctx, sx, sy, 7.5, "#ff6b7d", 0);
 
             ctx.fillStyle = "#9fb5b0";
-            ctx.fillText("Zero-CRL · 0 DB writes on L3", midStartX, h * 0.48);
+            ctx.fillText("Windowed Decoy · 0 DB writes on L3", midStartX, h * 0.48);
           }
 
           ctx.restore();

@@ -11,8 +11,13 @@ zk/circuit/**/*.zkey
 implementations/java/.gradle/
 implementations/java/build/
 implementations/java/business-identity-wallet/build/
+products/passwordless-sidecar/src/sdks/java/.gradle/
+products/passwordless-sidecar/src/sdks/java/build/
+**/.gradle/
 lean/.lake/
+rust/.cargo/config.toml
 rust/target/
+rust/vendor/
 docs/paper/*.aux
 docs/paper/*.log
 docs/paper/*.out

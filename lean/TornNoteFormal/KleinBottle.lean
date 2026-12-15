@@ -1,6 +1,6 @@
 /-
   TornNoteFormal.KleinBottle
-  Formal Specification of the Non-Orientable Klein Bottle Active Defense State Machine (v0.3.5):
+  Formal Specification of the Non-Orientable Klein Bottle Active Defense State Machine (v1.0.0):
 
   1. Total transition function (`transition`) over `Orientation` (`Real` / `Shadow`), eliminating
      binary rejection oracles while preserving strict single-spend nullifier conservation.
@@ -10,9 +10,10 @@
      flips to `Shadow` with zero mutation to `registry`.
   4. `real_single_spend_conservation`: Any `Real` spend burns `eta`; any subsequent `transition`
      with the same `eta` in the active registry deterministically flips to `Shadow`.
-  5. `neck_revocation_termination`: Stepping a `Shadow` session until `tok.depth + n >= d_neck`
-     (`n >= 1`) deterministically flags `claimedC0` in `revoked_c0s` and appends a telemetry
-     record in `trust_log`.
+  5. `unauthenticated_neck_preserves_revoked_c0s` & `neck_revocation_termination` (`GAP-007`):
+     Stepping a `Shadow` session past `D_neck` always appends SIEM telemetry, flags `claimedC0`
+     ONLY when cryptographic provenance verified (`provenanceVerified = true`), and leaves
+     `revoked_c0s` strictly unmutated on unauthenticated probes (`provenanceVerified = false`).
 -/
 
 namespace TornNoteFormal.KleinBottle
@@ -26,6 +27,7 @@ structure KleinInput where
   validProof : Bool
   validChannel : Bool
   inActiveWindow : Bool
+  provenanceVerified : Bool
   eta : Nat
   claimedC0 : Nat
   deriving DecidableEq, Repr
@@ -35,12 +37,14 @@ structure OpaqueToken where
   depth : Nat
   claimedC0 : Nat
   claimedEta : Nat
+  provenanceVerified : Bool
   deriving DecidableEq, Repr
 
 structure TelemetryEntry where
   claimedC0 : Nat
   claimedEta : Nat
   depth : Nat
+  provenanceVerified : Bool
   deriving DecidableEq, Repr
 
 structure KleinState where
@@ -76,6 +80,7 @@ def transition (s : KleinState) (inp : KleinInput) : TransitionResult :=
         depth := 0
         claimedC0 := inp.claimedC0
         claimedEta := inp.eta
+        provenanceVerified := inp.provenanceVerified
       }
       next_state := s'
       neck_triggered := false
@@ -89,14 +94,16 @@ def transition (s : KleinState) (inp : KleinInput) : TransitionResult :=
         depth := 0
         claimedC0 := inp.claimedC0
         claimedEta := inp.eta
+        provenanceVerified := inp.provenanceVerified
       }
       next_state := s
       neck_triggered := false
       synthetic_payload_bytes := 256
     }
 
-/-- Stateless Labyrinth / Neck continuation step. Preserves `registry` across all depths
-    while expanding synthetic bot payload and triggering Neck revocation at `depth >= d_neck`. -/
+/-- Stateless Labyrinth / Neck continuation step. Preserves `registry` across all depths,
+    appends SIEM telemetry at `depth >= d_neck`, and only inserts `claimedC0` into `revoked_c0s`
+    when `provenanceVerified = true` (`GAP-007` victim `C_0` DoS immunity). -/
 def advance_shadow_session (s : KleinState) (tok : OpaqueToken) (_reqPayload : Nat) : TransitionResult :=
   let nextDepth := tok.depth + 1
   match tok.orientation with
@@ -111,12 +118,22 @@ def advance_shadow_session (s : KleinState) (tok : OpaqueToken) (_reqPayload : N
   | .Shadow =>
       let synthLen := 256 * (2 ^ (min nextDepth 5)) + 512 * nextDepth
       let neck := decide (nextDepth >= s.d_neck)
+      let nextRevoked : Nat → Bool :=
+        if tok.provenanceVerified then
+          (fun c => if c == tok.claimedC0 then true else s.revoked_c0s c)
+        else
+          s.revoked_c0s
       let s' : KleinState :=
         if neck then
           {
             s with
-            revoked_c0s := fun c => if c == tok.claimedC0 then true else s.revoked_c0s c
-            trust_log := s.trust_log ++ [{ claimedC0 := tok.claimedC0, claimedEta := tok.claimedEta, depth := nextDepth }]
+            revoked_c0s := nextRevoked
+            trust_log := s.trust_log ++ [{
+              claimedC0 := tok.claimedC0,
+              claimedEta := tok.claimedEta,
+              depth := nextDepth,
+              provenanceVerified := tok.provenanceVerified
+            }]
           }
         else
           s
@@ -128,8 +145,7 @@ def advance_shadow_session (s : KleinState) (tok : OpaqueToken) (_reqPayload : N
         synthetic_payload_bytes := synthLen
       }
 
-/-- Iterative multi-step execution of `advance_shadow_session` (`n >= 1` returns final transition;
-    for `n = 0`, returns the initial inert wrapper over `(s, tok)`). -/
+/-- Iterative multi-step execution of `advance_shadow_session`. -/
 def advance_shadow_n : Nat → KleinState → OpaqueToken → (Nat → Nat) → TransitionResult
   | 0, s, tok, _ =>
       {
@@ -150,15 +166,16 @@ theorem advance_shadow_n_orientation_and_depth (n : Nat) (s : KleinState) (tok :
     (advance_shadow_n n s tok reqs).token.depth = tok.depth + n ∧
     (advance_shadow_n n s tok reqs).token.claimedC0 = tok.claimedC0 ∧
     (advance_shadow_n n s tok reqs).token.claimedEta = tok.claimedEta ∧
+    (advance_shadow_n n s tok reqs).token.provenanceVerified = tok.provenanceVerified ∧
     (advance_shadow_n n s tok reqs).next_state.d_neck = s.d_neck := by
   induction n generalizing s tok with
   | zero =>
       simp [advance_shadow_n, hShadow]
   | succ k ih =>
-      obtain ⟨hOri, hTokOri, hDepth, hC0, hEta, hNeck⟩ := ih s tok hShadow
+      obtain ⟨hOri, hTokOri, hDepth, hC0, hEta, hProv, hNeck⟩ := ih s tok hShadow
       simp only [advance_shadow_n, advance_shadow_session]
       rw [hTokOri]
-      refine ⟨rfl, rfl, ?_, hC0, hEta, ?_⟩
+      refine ⟨rfl, rfl, ?_, hC0, hEta, hProv, ?_⟩
       · simp [hDepth, Nat.add_assoc]
       · cases decide ((advance_shadow_n k s tok reqs).token.depth + 1 >= (advance_shadow_n k s tok reqs).next_state.d_neck) <;>
           simp [hNeck]
@@ -216,12 +233,53 @@ theorem real_single_spend_conservation (s : KleinState) (inp1 inp2 : KleinInput)
     simp [isAdmissibleSpend, hRegBurned, Bool.and_false]
   exact shadow_zero_registry_pollution (transition s inp1).next_state inp2 hNotAdm2
 
-/-- **Theorem 4 (`neck_revocation_termination`)**:
-    Any `Orientation.Shadow` session stepped `D_neck` times (or any `n = k + 1` steps reaching
-    `tok.depth + (k + 1) >= s.d_neck`) deterministically inserts `tok.claimedC0` into
-    `revoked_c0s` and appends a `TelemetryEntry` in `trust_log`. -/
+theorem advance_shadow_unverified_preserves_revoked_c0s (n : Nat) (s : KleinState) (tok : OpaqueToken)
+    (reqs : Nat → Nat) (hShadow : tok.orientation = .Shadow) (hUnauth : tok.provenanceVerified = false) :
+    (advance_shadow_n n s tok reqs).next_state.revoked_c0s = s.revoked_c0s := by
+  induction n with
+  | zero => simp [advance_shadow_n]
+  | succ k ih =>
+      have hPrev := advance_shadow_n_orientation_and_depth k s tok reqs hShadow
+      obtain ⟨_, hTokOri, _, _, _, hProv, _⟩ := hPrev
+      simp only [advance_shadow_n, advance_shadow_session, hTokOri, hProv, hUnauth]
+      cases decide ((advance_shadow_n k s tok reqs).token.depth + 1 >= (advance_shadow_n k s tok reqs).next_state.d_neck) <;>
+        simp [ih]
+
+/-- **Theorem 4 (`unauthenticated_neck_preserves_revoked_c0s`, `GAP-007`)**:
+    When `provenanceVerified = false` (garbage/unauthenticated VP carrying a victim `C_0`),
+    hitting `D_neck` emits SIEM telemetry while leaving `revoked_c0s` strictly unchanged. -/
+theorem unauthenticated_neck_preserves_revoked_c0s (s : KleinState) (tok : OpaqueToken)
+    (reqs : Nat → Nat) (k : Nat) (hShadow : tok.orientation = .Shadow)
+    (hUnauth : tok.provenanceVerified = false)
+    (hReachNeck : tok.depth + (k + 1) >= s.d_neck) :
+    let res := advance_shadow_n (k + 1) s tok reqs
+    res.neck_triggered = true ∧
+    res.next_state.revoked_c0s = s.revoked_c0s ∧
+    ∃ entry ∈ res.next_state.trust_log,
+      entry.claimedC0 = tok.claimedC0 ∧
+      entry.depth = tok.depth + (k + 1) ∧
+      entry.provenanceVerified = false := by
+  have hPrev := advance_shadow_n_orientation_and_depth k s tok reqs hShadow
+  obtain ⟨_, hTokOri, hDepth, hC0, hEta, hProv, hNeckEq⟩ := hPrev
+  have hRevPrev := advance_shadow_unverified_preserves_revoked_c0s k s tok reqs hShadow hUnauth
+  have hCond : (advance_shadow_n k s tok reqs).token.depth + 1 >= (advance_shadow_n k s tok reqs).next_state.d_neck := by
+    omega
+  have hDec : decide ((advance_shadow_n k s tok reqs).token.depth + 1 >= (advance_shadow_n k s tok reqs).next_state.d_neck) = true :=
+    decide_eq_true hCond
+  dsimp
+  simp only [advance_shadow_n, advance_shadow_session, hTokOri]
+  rw [hDec]
+  refine ⟨rfl, ?_, ?_⟩
+  · simp [hProv, hUnauth, hRevPrev]
+  · refine ⟨{ claimedC0 := tok.claimedC0, claimedEta := tok.claimedEta, depth := tok.depth + (k + 1), provenanceVerified := false }, ?_, rfl, rfl, rfl⟩
+    simp [hC0, hEta, hDepth, hProv, hUnauth, Nat.add_assoc]
+
+/-- **Theorem 5 (`neck_revocation_termination`)**:
+    When cryptographic issuer provenance actually verified (`provenanceVerified = true`) before a
+    post-provenance fault, hitting `D_neck` flags `tok.claimedC0` in `revoked_c0s` and logs SIEM telemetry. -/
 theorem neck_revocation_termination (s : KleinState) (tok : OpaqueToken) (reqs : Nat → Nat)
     (k : Nat) (hShadow : tok.orientation = .Shadow)
+    (hAuth : tok.provenanceVerified = true)
     (hReachNeck : tok.depth + (k + 1) >= s.d_neck) :
     let res := advance_shadow_n (k + 1) s tok reqs
     res.neck_triggered = true ∧
@@ -231,7 +289,7 @@ theorem neck_revocation_termination (s : KleinState) (tok : OpaqueToken) (reqs :
       entry.claimedEta = tok.claimedEta ∧
       entry.depth = tok.depth + (k + 1) := by
   have hPrev := advance_shadow_n_orientation_and_depth k s tok reqs hShadow
-  obtain ⟨_, hTokOri, hDepth, hC0, hEta, hNeckEq⟩ := hPrev
+  obtain ⟨_, hTokOri, hDepth, hC0, hEta, hProv, hNeckEq⟩ := hPrev
   have hCond : (advance_shadow_n k s tok reqs).token.depth + 1 >= (advance_shadow_n k s tok reqs).next_state.d_neck := by
     omega
   have hDec : decide ((advance_shadow_n k s tok reqs).token.depth + 1 >= (advance_shadow_n k s tok reqs).next_state.d_neck) = true :=
@@ -240,17 +298,8 @@ theorem neck_revocation_termination (s : KleinState) (tok : OpaqueToken) (reqs :
   simp only [advance_shadow_n, advance_shadow_session, hTokOri]
   rw [hDec]
   refine ⟨rfl, ?_, ?_⟩
-  · simp [hC0]
-  · refine ⟨{ claimedC0 := tok.claimedC0, claimedEta := tok.claimedEta, depth := tok.depth + (k + 1) }, ?_, rfl, rfl, rfl⟩
-    have hMem :
-        { claimedC0 := (advance_shadow_n k s tok reqs).token.claimedC0,
-          claimedEta := (advance_shadow_n k s tok reqs).token.claimedEta,
-          depth := (advance_shadow_n k s tok reqs).token.depth + 1 } ∈
-        (advance_shadow_n k s tok reqs).next_state.trust_log ++
-          [{ claimedC0 := (advance_shadow_n k s tok reqs).token.claimedC0,
-             claimedEta := (advance_shadow_n k s tok reqs).token.claimedEta,
-             depth := (advance_shadow_n k s tok reqs).token.depth + 1 }] := by
-      simp
-    simp [hC0, hEta, hDepth, Nat.add_assoc]
+  · simp [hC0, hProv, hAuth]
+  · refine ⟨{ claimedC0 := tok.claimedC0, claimedEta := tok.claimedEta, depth := tok.depth + (k + 1), provenanceVerified := true }, ?_, rfl, rfl, rfl⟩
+    simp [hC0, hEta, hDepth, hProv, hAuth, Nat.add_assoc]
 
 end TornNoteFormal.KleinBottle

@@ -14,20 +14,20 @@ function readText(rel) {
 }
 
 const golden = readJson("vectors/v1_golden.json");
-const groth16Proof = readJson("proofs/groth16_proof.json");
-const groth16Public = readJson("proofs/groth16_public.json");
-const groth16Metrics = readJson("proofs/groth16_metrics.json");
-const starkMetrics = readJson("proofs/stark_metrics.json");
-const starkProof = readJson("proofs/stark_proof.json");
+const groth16Proof = readJson("pillars/01-core/proofs/groth16_proof.json");
+const groth16Public = readJson("pillars/01-core/proofs/groth16_public.json");
+const groth16Metrics = readJson("pillars/01-core/proofs/groth16_metrics.json");
+const starkMetrics = readJson("pillars/01-core/proofs/stark_metrics.json");
+const starkProof = readJson("pillars/01-core/proofs/stark_proof.json");
 const verificationKey = readJson("zk/circuit/verification_key.json");
-const evidenceBundle = readJson("proofs/evidence_bundle.json");
-const axiomAuditRaw = readText("proofs/lean_axiom_audit.txt").trim();
-const benchmarkReportV1 = readText("docs/releases/v0.1.0/SIMULATION_AND_BENCHMARK_REPORT_V0_1.md");
-const benchmarkReportV2 = readText("docs/releases/v0.2.0/SIMULATION_AND_BENCHMARK_REPORT.md");
-const kleinDoc = readText("docs/KLEIN_BOTTLE_STATE_MACHINE.md");
-const surgicalDoc = readText("docs/SURGICAL_LEAF_DECOY_REVOCATION.md");
-const benchmarksDoc = readText("docs/BENCHMARKS.md");
-const whitepaperV1 = readText("docs/releases/v0.1.0/RESEARCH_WHITEPAPER_V0_1.md");
+const evidenceBundle = readJson("pillars/01-core/proofs/evidence_bundle.json");
+const axiomAuditRaw = readText("pillars/01-core/proofs/lean_axiom_audit.txt").trim();
+const benchmarkReportV1 = readText("pillars/01-core/docs/releases/v0.1.0/SIMULATION_AND_BENCHMARK_REPORT_V0_1.md");
+const benchmarkReportV2 = readText("pillars/01-core/docs/releases/v0.2.0/SIMULATION_AND_BENCHMARK_REPORT.md");
+const kleinDoc = readText("pillars/02-klein-bottle/docs/KLEIN_BOTTLE_STATE_MACHINE.md");
+const surgicalDoc = readText("pillars/01-core/docs/SURGICAL_LEAF_DECOY_REVOCATION.md");
+const benchmarksDoc = readText("pillars/01-core/docs/BENCHMARKS.md");
+const whitepaperV1 = readText("pillars/01-core/docs/releases/v0.1.0/RESEARCH_WHITEPAPER_V0_1.md");
 const gaGolden = readJson("spec/v1-golden-vectors.json");
 
 const leanDir = path.join(REPO_ROOT, "lean", "TornNoteFormal");
@@ -240,12 +240,13 @@ const artifacts = {
   },
   rustWorkspace: {
     crates: 9,
-    testsPassed: 59,
+    testsPassed: 86,
   },
   stark: {
     version: starkProof.version,
     field: starkProof.field,
     hash: starkProof.hash,
+    friSecurityBits: starkMetrics.fri_conjectured_security_bits ?? 130,
     ellipticCurves: starkMetrics.elliptic_curves,
     proveAvgMs: starkMetrics.prove_avg_ms,
     verifyAvgMs: starkMetrics.verify_avg_ms,
@@ -279,6 +280,7 @@ const artifacts = {
   },
   evidenceBundle: {
     bundleVersion: evidenceBundle.bundle_version,
+    pqWitnessScheme: evidenceBundle.pq_witness_scheme ?? "XMSS-MT-SHA2-FORS-H16",
     origin: evidenceBundle.origin,
     nonce: evidenceBundle.nonce,
     aud: evidenceBundle.aud,

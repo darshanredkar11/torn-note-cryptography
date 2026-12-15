@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "generatedAt": "2026-12-10T12:22:28.129Z",
+  "generatedAt": "2026-12-15T14:26:47.845Z",
   "goldenVector": {
     "version": "v1",
     "emptyLeafHex": "ad970fbf62b5f32d94e58762ab952964fd83daa06fa6d5de7697aaabeb2405fb",
@@ -31,7 +31,7 @@
     "version": "v4.36.0",
     "lakeJobs": 30,
     "sorryCount": 0,
-    "theoremCount": 102,
+    "theoremCount": 107,
     "modules": [
       "Merkle.lean",
       "Authorization.lean",
@@ -239,17 +239,18 @@
   },
   "rustWorkspace": {
     "crates": 9,
-    "testsPassed": 59
+    "testsPassed": 86
   },
   "stark": {
-    "version": "v0.2.0",
-    "field": "Goldilocks (p = 2^64 - 2^32 + 1)",
-    "hash": "Poseidon2-8x64 + SHA-256 FRI Merkle-IOP",
+    "version": "v1.0.0",
+    "field": "KoalaBear (p = 2^31 - 2^24 + 1)",
+    "hash": "Poseidon2-16 + BLAKE3 TwoAdicFriPcs (Plonky3 0.8.0, log_blowup=3, num_queries=42, pow_bits=4, 130-bit conjectured FRI)",
+    "friSecurityBits": 130,
     "ellipticCurves": 0,
-    "proveAvgMs": 2.736,
-    "verifyAvgMs": 0.601,
-    "proofJsonBytes": 63978,
-    "nullifierHex": "4ebfb85ee7f540a7c0f946aca17b27eaf2a6d7e813f83ab35968436c96623713",
+    "proveAvgMs": 2.685,
+    "verifyAvgMs": 1.926,
+    "proofJsonBytes": 373070,
+    "nullifierHex": "540ac0626fe2b078270b7e6ba68089790dbe1c23305eac342bc353789805352c",
     "batchNoteCount": 8,
     "selectedIndex": 2
   },
@@ -296,8 +297,9 @@
     }
   },
   "evidenceBundle": {
-    "bundleVersion": "torn-note-evidence-v0.1.0",
-    "origin": "torn-note.example/v0.1.0-proof-bundle",
+    "bundleVersion": "torn-note-evidence-v1.0.0",
+    "pqWitnessScheme": "XMSS-MT-SHA2-FORS-H16",
+    "origin": "torn-note.example/v1.0.0-proof-bundle",
     "nonce": "nonce-offline-proof-2026",
     "aud": "aud-treasury-settlement-v1",
     "rootDid": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
@@ -316,7 +318,7 @@
       ]
     },
     "checkpointTreeSize": 3,
-    "checkpointRootHex": "dbf8bf3e3d90922d371ac95dc27d8fc3c35754f248b85ea07075e9ee2ee485c3",
+    "checkpointRootHex": "e23d3ca87a6790cdff970808e19a312553893cc42878b186837c4084d58fb2d2",
     "numShards": 8,
     "spendReceipt": {
       "registryId": "global-nullifier-mesh-v1",
@@ -342,7 +344,7 @@
         "content_type": "application/vc+cose",
         "vds": null,
         "has_vdp_unprotected": false,
-        "payload_bytes": 3514,
+        "payload_bytes": 355700,
         "signature_bytes": 64
       },
       {
@@ -353,7 +355,7 @@
         "content_type": "application/vc+cose",
         "vds": null,
         "has_vdp_unprotected": false,
-        "payload_bytes": 3415,
+        "payload_bytes": 355670,
         "signature_bytes": 64
       },
       {
@@ -364,14 +366,14 @@
         "content_type": "application/vp+cose",
         "vds": null,
         "has_vdp_unprotected": false,
-        "payload_bytes": 16083,
+        "payload_bytes": 1409202,
         "signature_bytes": 64
       },
       {
         "label": "Rfc9942Receipt(Delegation)",
         "tag": 18,
         "alg": -8,
-        "kid": "torn-note.example/v0.1.0-proof-bundle",
+        "kid": "torn-note.example/v1.0.0-proof-bundle",
         "content_type": null,
         "vds": 1,
         "has_vdp_unprotected": true,
@@ -382,7 +384,7 @@
         "label": "Rfc9942Receipt(BatchManifest)",
         "tag": 18,
         "alg": -8,
-        "kid": "torn-note.example/v0.1.0-proof-bundle",
+        "kid": "torn-note.example/v1.0.0-proof-bundle",
         "content_type": null,
         "vds": 1,
         "has_vdp_unprotected": true,
@@ -393,7 +395,7 @@
         "label": "Rfc9942Receipt(SpendBatchAnchor)",
         "tag": 18,
         "alg": -8,
-        "kid": "torn-note.example/v0.1.0-proof-bundle",
+        "kid": "torn-note.example/v1.0.0-proof-bundle",
         "content_type": null,
         "vds": 1,
         "has_vdp_unprotected": true,
@@ -695,8 +697,8 @@
   "gaReleaseV1": {
     "version": "1.0.0",
     "seed": "0x544F524E00001000",
-    "blake3VpBytes": 192470,
-    "shake256VpBytes": 191784,
+    "blake3VpBytes": 432441,
+    "shake256VpBytes": 432527,
     "accessTokenB64uBytes": 271,
     "nextChallengeB64uBytes": 555,
     "opaqueTokenCborBytes": 203,

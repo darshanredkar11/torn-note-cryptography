@@ -69,7 +69,7 @@ jobs:
           java-version: '22'
       - uses: gradle/actions/setup-gradle@v4
       - run: gradle compileJava
-        working-directory: sdks/java
+        working-directory: products/passwordless-sidecar/src/sdks/java
 
   wasm_sdk:
     runs-on: ubuntu-latest
@@ -82,11 +82,11 @@ jobs:
         with:
           node-version: 22
       - name: Build WASM client core
-        run: bash ./sdks/wasm/build_wasm.sh
+        run: bash ./products/passwordless-sidecar/src/sdks/wasm/build_wasm.sh
       - name: Type check TypeScript wrapper
         run: |
           npm install --prefix showcase --no-audit --no-fund
-          ./showcase/node_modules/.bin/tsc -p sdks/wasm/tsconfig.json --noEmit
+          ./showcase/node_modules/.bin/tsc -p products/passwordless-sidecar/src/sdks/wasm/tsconfig.json --noEmit
 
   helm_and_envoy:
     runs-on: ubuntu-latest
@@ -95,14 +95,14 @@ jobs:
       - uses: azure/setup-helm@v4
       - name: Lint and template Helm Chart
         run: |
-          helm lint deploy/helm/torn-note-server
-          helm template torn-note deploy/helm/torn-note-server > /dev/null
+          helm lint products/passwordless-sidecar/src/deploy/helm/torn-note-server
+          helm template torn-note products/passwordless-sidecar/src/deploy/helm/torn-note-server > /dev/null
       - name: Validate Envoy ext_authz YAML
-        run: ruby -ryaml -e 'YAML.load_file("deploy/envoy/envoy-ext-authz.yaml"); YAML.load_file("deploy/envoy/docker-compose.envoy.yml")'
+        run: ruby -ryaml -e 'YAML.load_file("products/passwordless-sidecar/src/deploy/envoy/envoy-ext-authz.yaml"); YAML.load_file("products/passwordless-sidecar/src/deploy/envoy/docker-compose.envoy.yml")'
 
   docker_build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Build distroless production container
-        run: docker build -f deploy/Dockerfile -t torn-note-server:1.0.0 .
+        run: docker build -f products/passwordless-sidecar/src/deploy/Dockerfile -t torn-note-server:1.0.0 .

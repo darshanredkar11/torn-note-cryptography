@@ -25,12 +25,12 @@ const attackCases = [
 ];
 
 const links = [
-  ["Protocol & wire contract", "docs/WIRE_CONTRACT_V1.md"],
-  ["Architecture & philosophy", "docs/core/ARCHITECTURE_AND_PHILOSOPHY.md"],
-  ["Benchmarks and methodology", "docs/BENCHMARKS.md"],
-  ["Developer integration guide", "docs/guides/DEVELOPERS.md"],
-  ["Deployment guide", "docs/guides/DEVOPS.md"],
-  ["Research use cases", "docs/core/BUSINESS_USE_CASES_AND_DEPLOYMENT.md"],
+  ["Protocol & wire contract", "products/passwordless-sidecar/docs/WIRE_CONTRACT_V1.md"],
+  ["Architecture & philosophy", "pillars/01-core/docs/core/ARCHITECTURE_AND_PHILOSOPHY.md"],
+  ["Benchmarks and methodology", "pillars/01-core/docs/BENCHMARKS.md"],
+  ["Developer integration guide", "products/passwordless-sidecar/docs/guides/DEVELOPERS.md"],
+  ["Deployment guide", "products/passwordless-sidecar/docs/guides/DEVOPS.md"],
+  ["Research use cases", "pillars/01-core/docs/core/BUSINESS_USE_CASES_AND_DEPLOYMENT.md"],
 ];
 
 function NoteMark() {
@@ -106,7 +106,7 @@ export function StoryExperience() {
 
     <section className="tn-evidence" id="evidence"><div className="tn-container">
       <div className="tn-section-intro"><div className="tn-eyebrow">SHOW YOUR WORK</div><h2>Research claims should have <em>receipts.</em></h2><p>Current repository-reported artifacts. They are not an external audit, production certification, or proof that every deployment property holds.</p></div>
-      <div className="tn-evidence-grid"><article><span>FORMALIZATION</span><strong>{artifacts.lean.theoremCount}</strong><b>Lean theorems · {artifacts.lean.modules.length} modules</b><p>{artifacts.lean.sorryCount} <code>sorry</code> placeholders reported. Inspect theorem statements and axiom dependencies.</p><a href={base+"lean/TornNoteFormal"} target="_blank" rel="noreferrer">Browse Lean source <ArrowUpRight size={14}/></a></article><article><span>RUST WORKSPACE</span><strong>{artifacts.rustWorkspace.testsPassed}/{artifacts.rustWorkspace.testsPassed}</strong><b>Tests reported in GA snapshot</b><p>Workspace test status is a repository snapshot; reproduce it locally against the pinned commit.</p><a href={base+"rust"} target="_blank" rel="noreferrer">Inspect Rust crates <ArrowUpRight size={14}/></a></article><article><span>WIRE CONTRACT</span><strong>v1</strong><b>Frozen interoperability contract</b><p>Golden vectors and cross-runtime SDKs provide a concrete integration surface.</p><a href={base+"docs/WIRE_CONTRACT_V1.md"} target="_blank" rel="noreferrer">Read wire contract <ArrowUpRight size={14}/></a></article></div>
+      <div className="tn-evidence-grid"><article><span>FORMALIZATION</span><strong>{artifacts.lean.theoremCount}</strong><b>Lean theorems · {artifacts.lean.modules.length} modules</b><p>{artifacts.lean.sorryCount} <code>sorry</code> placeholders reported. Inspect theorem statements and axiom dependencies.</p><a href={base+"lean/TornNoteFormal"} target="_blank" rel="noreferrer">Browse Lean source <ArrowUpRight size={14}/></a></article><article><span>RUST WORKSPACE</span><strong>{artifacts.rustWorkspace.testsPassed}/{artifacts.rustWorkspace.testsPassed}</strong><b>Tests reported in GA snapshot</b><p>Workspace test status is a repository snapshot; reproduce it locally against the pinned commit.</p><a href={base+"rust"} target="_blank" rel="noreferrer">Inspect Rust crates <ArrowUpRight size={14}/></a></article><article><span>WIRE CONTRACT</span><strong>v1</strong><b>Frozen interoperability contract</b><p>Golden vectors and cross-runtime SDKs provide a concrete integration surface.</p><a href={base+"products/passwordless-sidecar/docs/WIRE_CONTRACT_V1.md"} target="_blank" rel="noreferrer">Read wire contract <ArrowUpRight size={14}/></a></article></div>
       <div className="tn-doc-grid">{links.map(([label,path])=><a key={path} href={base+path} target="_blank" rel="noreferrer">{label}<ArrowUpRight size={14}/></a>)}</div>
     </div></section>
 

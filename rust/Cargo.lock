@@ -922,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "torn-note-adapter"
-version = "0.4.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "ciborium",
@@ -933,6 +933,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror",
+ "torn-note-klein-edge",
  "torn-note-nullifier-registry",
  "torn-note-trust-log",
  "torn-note-vc-envelope",
@@ -940,14 +941,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "torn-note-agent-guard"
+version = "1.0.0"
+dependencies = [
+ "blake3",
+ "ciborium",
+ "ed25519-dalek",
+ "hex",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "torn-note-klein-edge",
+ "torn-note-nullifier-registry",
+ "torn-note-trust-log",
+ "torn-note-vc-envelope",
+]
+
+[[package]]
+name = "torn-note-klein-edge"
+version = "1.0.0"
+dependencies = [
+ "blake3",
+ "ciborium",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "torn-note-mesh"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
  "hex",
  "serde",
  "thiserror",
+ "torn-note-klein-edge",
  "torn-note-nullifier-registry",
  "torn-note-trust-log",
  "torn-note-vc-envelope",
@@ -955,7 +987,7 @@ dependencies = [
 
 [[package]]
 name = "torn-note-nullifier-registry"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "ciborium",
@@ -970,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "torn-note-oblivious-relay"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "hex",
  "serde",
@@ -994,6 +1026,7 @@ dependencies = [
  "sha2",
  "thiserror",
  "torn-note-adapter",
+ "torn-note-klein-edge",
  "torn-note-mesh",
  "torn-note-nullifier-registry",
  "torn-note-server",
@@ -1005,17 +1038,19 @@ dependencies = [
 
 [[package]]
 name = "torn-note-server"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "ciborium",
  "ed25519-dalek",
+ "getrandom",
  "hex",
  "serde",
  "serde_json",
  "sha2",
  "thiserror",
  "torn-note-adapter",
+ "torn-note-klein-edge",
  "torn-note-mesh",
  "torn-note-nullifier-registry",
  "torn-note-trust-log",
@@ -1025,7 +1060,7 @@ dependencies = [
 
 [[package]]
 name = "torn-note-trust-log"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "ciborium",
  "ed25519-dalek",
@@ -1038,7 +1073,7 @@ dependencies = [
 
 [[package]]
 name = "torn-note-vc-envelope"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "ciborium",
@@ -1050,6 +1085,7 @@ dependencies = [
  "sha2",
  "sha3",
  "thiserror",
+ "torn-note-klein-edge",
  "torn-note-nullifier-registry",
  "torn-note-oblivious-relay",
  "torn-note-trust-log",
@@ -1058,7 +1094,7 @@ dependencies = [
 
 [[package]]
 name = "torn-note-zk-stark"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "ciborium",

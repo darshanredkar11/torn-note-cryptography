@@ -1,15 +1,17 @@
 [workspace]
 resolver = "2"
 members = [
-  "adapter",
-  "trust-log",
-  "nullifier-registry",
-  "vc-envelope",
-  "zk-stark",
-  "oblivious-relay",
-  "mesh",
-  "server",
-  "sdk-core",
+  "../pillars/01-core/src/zk-stark",
+  "../pillars/01-core/src/vc-envelope",
+  "../pillars/01-core/src/nullifier-registry",
+  "../pillars/01-core/src/trust-log",
+  "../pillars/01-core/src/oblivious-relay",
+  "../pillars/02-klein-bottle/src/klein-edge",
+  "../pillars/03-mesh/src/mesh",
+  "../products/agent-access/src/agent-guard",
+  "../products/passwordless-sidecar/src/adapter",
+  "../products/passwordless-sidecar/src/server",
+  "../products/passwordless-sidecar/src/sdk-core",
 ]
 
 [workspace.dependencies]

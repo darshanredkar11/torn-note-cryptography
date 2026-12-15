@@ -1,0 +1,18 @@
+[package]
+name = "torn-note-mesh"
+version = "1.0.0"
+edition = "2021"
+license = "Apache-2.0"
+workspace = "../../../../rust"
+description = "Torn Note Entangled State-Vector Mesh: XOR-metric peer discovery, Klein Bottle single-pass admission, 32-byte Psi_t accumulators, and 1-RTT reconciliation"
+
+[dependencies]
+blake3 = "1.8"
+ed25519-dalek = { version = "2", features = ["pkcs8"] }
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+torn-note-klein-edge = { path = "../../../02-klein-bottle/src/klein-edge" }
+torn-note-nullifier-registry = { path = "../../../01-core/src/nullifier-registry" }
+torn-note-trust-log = { path = "../../../01-core/src/trust-log" }
+torn-note-vc-envelope = { path = "../../../01-core/src/vc-envelope" }

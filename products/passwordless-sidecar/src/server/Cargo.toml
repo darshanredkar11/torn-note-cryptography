@@ -1,0 +1,31 @@
+[package]
+name = "torn-note-server"
+version = "1.0.0"
+edition = "2021"
+license = "Apache-2.0"
+workspace = "../../../../rust"
+description = "Deployable multi-tenant Torn Note proxy server wrapping torn-note-adapter, KleinBottleStateMachine, torn-note-mesh, Prometheus /metrics, and SIEM TrustLog streaming"
+
+[[bin]]
+name = "torn-note-server"
+path = "src/main.rs"
+
+[dependencies]
+blake3 = "1.8"
+ciborium = "0.2"
+ed25519-dalek = { version = "2", features = ["pkcs8"] }
+getrandom = "0.2"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+torn-note-adapter = { path = "../adapter" }
+torn-note-klein-edge = { path = "../../../../pillars/02-klein-bottle/src/klein-edge" }
+torn-note-mesh = { path = "../../../../pillars/03-mesh/src/mesh" }
+torn-note-nullifier-registry = { path = "../../../../pillars/01-core/src/nullifier-registry" }
+torn-note-trust-log = { path = "../../../../pillars/01-core/src/trust-log" }
+torn-note-vc-envelope = { path = "../../../../pillars/01-core/src/vc-envelope" }
+
+[dev-dependencies]
+torn-note-zk-stark = { path = "../../../../pillars/01-core/src/zk-stark" }

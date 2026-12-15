@@ -1,0 +1,10 @@
+{
+  "version": "v1.0.0",
+  "prove_avg_ms": 2.685,
+  "verify_avg_ms": 1.926,
+  "proof_json_bytes": 373070,
+  "fri_conjectured_security_bits": 130,
+  "rounds": 10,
+  "elliptic_curves": 0,
+  "nullifier_hex": "540ac0626fe2b078270b7e6ba68089790dbe1c23305eac342bc353789805352c"
+}

@@ -33,7 +33,7 @@ if [[ "$SCENARIO" == "all" || "$SCENARIO" == "v2-all" ]]; then
   echo ""
   echo ">>> [2/4] Offline Evidence & STARK Bundle Verification"
   (cd "$ROOT_DIR/rust" && cargo run --offline --release --bin generate_and_verify_proofs -- --verify-only)
-  if [[ -f "$ROOT_DIR/proofs/stark_proof.json" ]]; then
+  if [[ -f "$ROOT_DIR/pillars/01-core/proofs/stark_proof.json" ]]; then
     (cd "$ROOT_DIR/rust" && cargo run --offline --release --bin generate_and_verify_proofs -- --v2-stark --verify-only)
   fi
 
@@ -43,8 +43,8 @@ if [[ "$SCENARIO" == "all" || "$SCENARIO" == "v2-all" ]]; then
   (cd "$ROOT_DIR/implementations/node" && node benchmark.js)
 
   echo ""
-  echo ">>> [4/4] Groth16 ZK Proof Verification (if proofs/groth16_proof.json present)"
-  if [[ -f "$ROOT_DIR/proofs/groth16_proof.json" ]]; then
+  echo ">>> [4/4] Groth16 ZK Proof Verification (if pillars/01-core/proofs/groth16_proof.json present)"
+  if [[ -f "$ROOT_DIR/pillars/01-core/proofs/groth16_proof.json" ]]; then
     (cd "$ROOT_DIR/zk/circuit" && node prove_and_verify.mjs --verify-only)
   else
     echo "Skipped Groth16 verify-only (run 'cd zk/circuit && npm run prove' first)."

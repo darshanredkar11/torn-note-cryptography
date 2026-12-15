@@ -8,6 +8,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Hardware HSM/KMS signer integration for NIST `ML-DSA-65` and multi-organization WAN witness quorum benchmarks.
 
+## [1.0.0 Hardening (Waves 1–3: GAP-001..GAP-032)] - 2026-12-15
+
+### Security & Hardening
+- **Wave 1 (`GAP-001`–`GAP-006`, Critical Cryptographic & Fail-Closed Fixes):**
+  - Replaced non-binding `note_j` lookup with in-AIR constrained `note_j` binding in `TornNoteRatchetAir` & `SpendStepAir` (`GAP-001`), preventing intra-epoch replay swaps.
+  - Derived `LeafAddress` server-side from STARK-proven `(aud, scope, epoch_t, note_j)` (`GAP-002`) instead of trusting client-supplied headers.
+  - Bound `HardwareCounterEpochGate` tokens cryptographically to root `C_0` (`GAP-003`).
+  - Removed deterministic startup key derivation in production `torn-note-server`, enforcing fail-closed `TORN_SECRETS_DIR` file loading or explicit `--dev-ephemeral` CSPRNG seeding (`GAP-004`).
+  - Enforced real `XMSS-MT-SHA2-FORS-H16` signatures for `TrustLog` witnesses and restricted `/.well-known/jwks-pqc.json` `ML-DSA-65`/`44` emission strictly to configured FIPS 204 keys (`GAP-005`).
+  - Added fail-closed Envoy `ext_authz` route `/v1/envoy/ext-authz` returning `200 OK` exclusively when `active == true` and `401` on all shadow/expired/malformed tokens (`GAP-006`).
+- **Wave 2 (`GAP-007`–`GAP-017`, Operational Resilience, Mesh Networking & SDKs):**
+  - Prevented 4-probe unauthenticated `D_neck` victim `C_0` revocation DoS in `KleinBottleStateMachine` by requiring verified issuer provenance before writing to `RevocationDeltaFilter` (`GAP-007`).
+  - Enforced real `SystemTime` wall-clock timestamps and `300 s` challenge expiry (`GAP-008`), `300 s` token TTL, and cross-replica stateless Encrypt-then-MAC `203 B` (`271 B` b64url) `OpaqueSessionToken` introspection (`GAP-009`).
+  - Persisted `note_epoch` in `ShardWal` for lossless post-restart `epoch_buckets` / $\Psi_t$ recovery and wired `TORN_WAL_DIR` into `torn-note-server` (`GAP-010`).
+  - Purged permanent `s0_raw` from `sdk-core::DeviceState`, switching `mint_single_pass_vp` to forward-secret `Plonky3FoldedSpend` (`GAP-011`) with panic-safe `catch_unwind` and zeroized `extern "C"` buffers (`GAP-017`).
+  - Hardened HTTP/1.1 parser against Slowloris (`5 s` timeouts), header OOM (`4096 B` line, `64` headers, `16384 B` total -> `431`), and smuggling (`400` on duplicate `Content-Length` / `Transfer-Encoding`) (`GAP-012`), plus bounded per-tenant concurrency (`TORN_MAX_CONCURRENT_REQUESTS=256`, lock-free `/healthz`/`/readyz`, panic isolation) (`GAP-013`) and default-enabled `6,000 µs` `ConstantTimeTwistPadder` (`GAP-014`).
+  - Implemented authenticated `/mesh/v1/*` TCP/HTTP 1-RTT hydration gating `/readyz`, live decoy/nullifier broadcast, RFC 2782 DNS SRV discovery (`GAP-015`), and live `RevocationDeltaFilter`/`TrustLog` merging in `exchange_token` (`GAP-016`).
+- **Wave 3 (`GAP-018`–`GAP-032`, Cryptographic Hygiene, SDKs, Helm, Lean 4 Parity & Packaging):**
+  - Replaced evictable pre-auth challenge FIFO with stateless `K_trap`-authenticated challenge nonces + bounded `real_sessions` cap (`GAP-018`, `GAP-032`).
+  - Upgraded FRI parameters (`log_blowup = 3`, `num_queries = 42`, `pow_bits = 4` = `130`-bit conjectured soundness) with `512 KiB` proof CBOR cap and `catch_unwind` verification (`GAP-019`).
+  - Replaced XOR $\Psi_t$ accumulation with collision-resistant canonical sorted-set BLAKE3 Merkle commitments (`GAP-020`), added `MAX_FUTURE_SKEW_MS` + duplicate key checks on `TrustLog` witnesses (`GAP-021`), constant-time MAC + expiry in `oblivious-relay` (`GAP-022`), authenticated `/metrics` + escaped Prometheus labels + uniform `/readyz` gating (`GAP-023`), and `400` rejection on malformed `channel_binding` (`GAP-024`).
+  - Hardened Java FFM, Spring Boot filter, Swift, Kotlin, Python, and WASM/TS SDKs (`GAP-025`, `GAP-026`), aligned Helm/Docker/Compose manifests (`GAP-027`), closed all Lean 4 protocol-model parity theorems (`GAP-028`, `107` public theorems across `13` modules, `0` `sorry`), unified all workspace/package versions to `1.0.0` (`GAP-030`), regenerated `v1.0.0` `proofs/` and `spec/v1-golden-vectors.json` (`GAP-031`, folded VP `432,441 B` BLAKE3 / `432,527 B` SHAKE256), and synced documentation & showcase (`GAP-029`).
+
 ## [1.0.0] - 2026-12-10
 
 ### Added
