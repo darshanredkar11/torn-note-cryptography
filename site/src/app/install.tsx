@@ -29,6 +29,7 @@ export function Install() {
   useEffect(() => {
     const update = () => setEvent(ready);
     changed.addEventListener("change", update);
+    update(); // It may have come between the first render and now.
     return () => changed.removeEventListener("change", update);
   }, []);
   if (installed() || framed || (!event && !apple)) return null;
