@@ -6,7 +6,7 @@ use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use thiserror::Error;
 use torn_note_nullifier_registry::epoch::{EpochGate, EpochWindow};
 use torn_note_nullifier_registry::registry::{
-    epochless_note_spend_key, note_spend_key, NullifierRegistry,
+    batch_lifetime_note_spend_key, note_spend_key, NullifierRegistry,
 };
 use torn_note_nullifier_registry::shard::{RegistryError, SpendReceipt};
 use torn_note_nullifier_registry::surgical_decoy::{
@@ -769,21 +769,20 @@ pub fn verify_vc_chain_anchor(
     })
 }
 
-/// Note coordinates established by a verified proof. `epoch_proven` is false when the proof does
-/// not itself bind the epoch (Hash-Native leaves), so the epoch cannot distinguish two spends.
+/// Note coordinates established by a verified proof. `batch_ends` is set when the proof binds only
+/// the batch's last epoch (Hash-Native leaves), so the epoch cannot distinguish two spends.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct VerifiedNoteCoords {
     pub epoch_t: u64,
     pub note_j: u64,
-    pub epoch_proven: bool,
+    pub batch_ends: Option<u32>,
 }
 
 impl VerifiedNoteCoords {
     fn spend_key(&self, c0: &[u8; 32]) -> [u8; 32] {
-        if self.epoch_proven {
-            note_spend_key(c0, self.epoch_t, self.note_j)
-        } else {
-            epochless_note_spend_key(c0, self.note_j)
+        match self.batch_ends {
+            None => note_spend_key(c0, self.epoch_t, self.note_j),
+            Some(t_max) => batch_lifetime_note_spend_key(c0, self.note_j, t_max),
         }
     }
 }
@@ -1015,7 +1014,7 @@ fn verify_and_spend_vp_inner(
                 verified_stark_coords = Some(VerifiedNoteCoords {
                     epoch_t: epoch_t as u64,
                     note_j: note_j as u64,
-                    epoch_proven: true,
+                    batch_ends: None,
                 });
             }
             SpendProofV2::Plonky3FoldedSpend {
@@ -1083,7 +1082,7 @@ fn verify_and_spend_vp_inner(
                 verified_stark_coords = Some(VerifiedNoteCoords {
                     epoch_t: checkpoint.epoch_t as u64,
                     note_j: note_j as u64,
-                    epoch_proven: true,
+                    batch_ends: None,
                 });
             }
             SpendProofV2::HashNative(hn) => {
@@ -1117,7 +1116,7 @@ fn verify_and_spend_vp_inner(
                 verified_stark_coords = Some(VerifiedNoteCoords {
                     epoch_t: hn.epoch_t as u64,
                     note_j: hn.note_j as u64,
-                    epoch_proven: false,
+                    batch_ends: Some(hn.t_max),
                 });
             }
         }

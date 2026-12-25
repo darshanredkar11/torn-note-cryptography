@@ -46,6 +46,8 @@ pub enum WalEntry {
         new_epoch: u64,
         nullifier_root: Digest,
     },
+    /// A spend whose record has expired but which no `SpendBatchAnchor` covers yet.
+    Unanchored { eta: [u8; 32] },
 }
 
 fn frame_checksum(payload: &[u8]) -> [u8; 32] {
@@ -137,7 +139,30 @@ impl ShardWal {
         &self.path
     }
 
+    /// Swap the whole log for `entries`. A crash leaves either the old file or the new one.
+    pub fn replace(&mut self, entries: &[WalEntry]) -> Result<(), WalError> {
+        let next = self.path.with_extension("next");
+        let file = OpenOptions::new().create(true).write(true).truncate(true).open(&next)?;
+        let mut fresh = Self { path: self.path.clone(), file };
+        for entry in entries {
+            fresh.write(entry)?;
+        }
+        fresh.file.sync_all()?;
+        fs::rename(&next, &self.path)?;
+        *self = fresh;
+        if let Some(dir) = self.path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            File::open(dir)?.sync_all()?;
+        }
+        Ok(())
+    }
+
     pub fn append(&mut self, entry: &WalEntry) -> Result<(), WalError> {
+        self.write(entry)?;
+        self.file.sync_data()?;
+        Ok(())
+    }
+
+    fn write(&mut self, entry: &WalEntry) -> Result<(), WalError> {
         let mut payload = Vec::new();
         ciborium::ser::into_writer(entry, &mut payload)
             .map_err(|e| WalError::Serialization(e.to_string()))?;
@@ -150,7 +175,6 @@ impl ShardWal {
         self.file.write_all(&len_be)?;
         self.file.write_all(&payload)?;
         self.file.write_all(&sum)?;
-        self.file.sync_data()?;
         Ok(())
     }
 }

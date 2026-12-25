@@ -655,7 +655,7 @@ pub fn verify_and_spend_hash_native_capability(
         Some(VerifiedNoteCoords {
             epoch_t: frame.epoch_t as u64,
             note_j: frame.note_j as u64,
-            epoch_proven: false,
+            batch_ends: Some(frame.t_max),
         }),
         expected_aud,
         epoch_check,

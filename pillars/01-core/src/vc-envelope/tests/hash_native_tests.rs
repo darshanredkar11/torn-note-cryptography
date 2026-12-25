@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use ed25519_dalek::SigningKey;
 use torn_note_nullifier_registry::epoch::EpochWindow;
-use torn_note_nullifier_registry::registry::{epochless_note_spend_key, NullifierRegistry};
+use torn_note_nullifier_registry::registry::{batch_lifetime_note_spend_key, NullifierRegistry};
 use torn_note_nullifier_registry::surgical_decoy::{LeafAddress, SurgicalDecoyTable};
 use torn_note_trust_log::policy::{BatchManifest, DelegationCert, TrustLogEvent};
 use torn_note_trust_log::service::TrustLog;
@@ -223,7 +223,7 @@ fn hash_native_default_profile_is_compact_under_2kb_fast_and_enforces_decoy_and_
     )
     .unwrap();
     let cap_verify_elapsed = t_ver_cap.elapsed();
-    assert_eq!(cap_receipt.eta, epochless_note_spend_key(&batch.c0, 1));
+    assert_eq!(cap_receipt.eta, batch_lifetime_note_spend_key(&batch.c0, 1, batch.t_max));
     assert_eq!(cap_summary.nullifier, eta1);
     assert_eq!(cap_summary.note_index, 1);
     assert!(
@@ -414,7 +414,7 @@ fn hash_native_default_profile_is_compact_under_2kb_fast_and_enforces_decoy_and_
     )
     .unwrap();
     let verify_elapsed = t_ver0.elapsed();
-    assert_eq!(receipt1.eta, epochless_note_spend_key(&batch.c0, 3));
+    assert_eq!(receipt1.eta, batch_lifetime_note_spend_key(&batch.c0, 3, batch.t_max));
     assert!(
         verify_elapsed.as_millis() < 25 * SPEED_ALLOWANCE,
         "HashNative verify took too long: {verify_elapsed:?}"

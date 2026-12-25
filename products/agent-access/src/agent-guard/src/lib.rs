@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use torn_note_klein_edge::{KleinEdgeEngine, KleinTransitionOutput, Orientation};
 use torn_note_nullifier_registry::epoch::EpochWindow;
-use torn_note_nullifier_registry::registry::{epochless_note_spend_key, NullifierRegistry};
+use torn_note_nullifier_registry::registry::{batch_lifetime_note_spend_key, NullifierRegistry};
 use torn_note_nullifier_registry::surgical_decoy::{LeafAddress, SurgicalDecoyTable};
 use torn_note_vc_envelope::hash_native::{
     derive_hash_native_action_digest, derive_hash_native_nullifier, verify_hash_native_spend,
@@ -346,7 +346,7 @@ impl McpAgentAccessGuard {
             req.proof.note_j as u64,
         );
         // One leaf authorizes one tool call, whatever nonce or epoch the caller presents.
-        let spend_key = epochless_note_spend_key(&req.root_c0, req.proof.note_j as u64);
+        let spend_key = batch_lifetime_note_spend_key(&req.root_c0, req.proof.note_j as u64, req.proof.t_max);
         let pre_blocked = nonce_expiry.is_err()
             || canon_args_res.is_err()
             || self.registry.is_nullifier_spent(&spend_key)

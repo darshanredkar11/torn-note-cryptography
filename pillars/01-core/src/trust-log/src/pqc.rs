@@ -397,6 +397,84 @@ fn verify_fors_ots(
     Ok(ots_pk_from_fors_roots(pk_seed, addr, &fors_roots))
 }
 
+/// Which half of a split note a single-use key belongs to. The values sit above every XMSS layer, so
+/// a half can never share an address with a witness key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum NoteHalf {
+    A = 0xA0,
+    B = 0xB0,
+}
+
+/// One single-use `32 x 16` FORS signature on its own, outside the XMSS hyper-tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HalfSignature {
+    pub randomizer: [u8; 32],
+    pub openings: Vec<PqForsOpening>,
+}
+
+impl HalfSignature {
+    pub const BYTES: usize = 32 + PQ_FORS_K * 32 * (1 + PQ_FORS_TREE_HEIGHT);
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = self.randomizer.to_vec();
+        for o in &self.openings {
+            out.extend_from_slice(&o.secret_leaf);
+            o.auth_path.iter().for_each(|n| out.extend_from_slice(n));
+        }
+        out
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, PqcError> {
+        if bytes.len() != Self::BYTES {
+            return Err(PqcError::MalformedPqSignature);
+        }
+        let mut parts = bytes.chunks_exact(32).map(|c| <[u8; 32]>::try_from(c).expect("32 bytes"));
+        let mut next = || parts.next().expect("length checked");
+        Ok(Self {
+            randomizer: next(),
+            openings: (0..PQ_FORS_K)
+                .map(|_| PqForsOpening { secret_leaf: next(), auth_path: std::array::from_fn(|_| next()) })
+                .collect(),
+        })
+    }
+}
+
+fn half_address(half: NoteHalf, position: u32) -> OtsAddress {
+    OtsAddress { layer: half as u8, tree_idx: position, sub_idx: 0 }
+}
+
+/// Public key of the half at `position`. The seed must sign one message at most.
+pub fn half_public_key(sk_seed: &[u8; 32], pk_seed: &[u8; 32], half: NoteHalf, position: u32) -> [u8; 32] {
+    let addr = half_address(half, position);
+    let roots = std::array::from_fn(|t| build_fors_tree(sk_seed, pk_seed, addr, t).2);
+    ots_pk_from_fors_roots(pk_seed, addr, &roots)
+}
+
+pub fn half_sign(
+    sk_seed: &[u8; 32],
+    pk_seed: &[u8; 32],
+    half: NoteHalf,
+    position: u32,
+    message: &[u8; 32],
+) -> HalfSignature {
+    let (randomizer, openings) = sign_fors_ots(sk_seed, pk_seed, half_address(half, position), message);
+    HalfSignature { randomizer, openings }
+}
+
+/// The only public key `signature` can belong to for this message. Callers must compare it with the
+/// committed one.
+pub fn half_recover_public_key(
+    pk_seed: &[u8; 32],
+    half: NoteHalf,
+    position: u32,
+    message: &[u8; 32],
+    signature: &HalfSignature,
+) -> Result<[u8; 32], PqcError> {
+    let addr = half_address(half, position);
+    verify_fors_ots(pk_seed, addr, message, &signature.randomizer, &signature.openings)
+}
+
 impl PqSigningKey {
     pub fn from_seed(seed: [u8; 32]) -> Self {
         Self::from_seed_at_index(seed, 0)

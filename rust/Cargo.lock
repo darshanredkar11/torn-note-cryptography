@@ -3195,6 +3195,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "torn-note-split-note"
+version = "1.0.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "torn-note-trust-log",
+ "zeroize",
+]
+
+[[package]]
 name = "torn-note-trust-log"
 version = "1.0.0"
 dependencies = [

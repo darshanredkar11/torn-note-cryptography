@@ -11,7 +11,7 @@ use torn_note_trust_log::witness::Witness;
 
 use crate::epoch::{EpochGate, EpochWindow};
 use crate::shard::{
-    route_shard, AnchoredSpendBatch, EPOCHLESS_KEY_TAG, NullifierRecord, NullifierShard, RegistryError, SpendReceipt,
+    route_shard, AnchoredSpendBatch, BATCH_LIFETIME_KEY_TAG, NullifierRecord, NullifierShard, RegistryError, SpendReceipt,
 };
 
 pub struct NullifierRegistry {
@@ -163,7 +163,7 @@ impl NullifierRegistry {
         res
     }
 
-    /// Spend one note at most once, keyed by `note_spend_key` / `epochless_note_spend_key`.
+    /// Spend one note at most once, keyed by `note_spend_key` / `batch_lifetime_note_spend_key`.
     ///
     /// Unlike `commit_in_window` / `commit`, an identical retry is NOT idempotent: any existing
     /// record for `spend_key` is a double spend, whatever nonce, audience or channel it carries.
@@ -318,7 +318,7 @@ impl NullifierRegistry {
 }
 
 const NOTE_SPEND_KEY_DOMAIN: &[u8] = b"TORN-NOTE/spend-key/v1\0";
-const EPOCHLESS_NOTE_SPEND_KEY_DOMAIN: &[u8] = b"TORN-NOTE/spend-key-epochless/v1\0";
+const BATCH_LIFETIME_NOTE_SPEND_KEY_DOMAIN: &[u8] = b"TORN-NOTE/spend-key-batch/v1\0";
 
 /// Registry key of ratcheted note `(C_0, epoch_t, note_j)`.
 ///
@@ -334,18 +334,20 @@ pub fn note_spend_key(c0: &[u8; 32], epoch_t: u64, note_j: u64) -> [u8; 32] {
     h.finalize().into()
 }
 
-/// Registry key of Hash-Native note `(C_0, note_j)`.
+/// Registry key of Hash-Native note `(C_0, note_j)` in a batch that ends after epoch `t_max`.
 ///
-/// Hash-Native Merkle leaves do not commit to an epoch: `epoch_t` is only claimed by the
-/// presenter, so it must not be able to select a different key for the same leaf. The key ends in
-/// `EPOCHLESS_KEY_TAG`, which exempts it from epoch eviction on every node and after WAL replay.
-pub fn epochless_note_spend_key(c0: &[u8; 32], note_j: u64) -> [u8; 32] {
+/// Hash-Native Merkle leaves do not commit to an epoch: `epoch_t` is only claimed by the presenter,
+/// so it must not be able to select a different key for the same leaf. They do commit to `t_max`, so
+/// the key carries it: the record outlives epoch eviction until no one can present the note again,
+/// and is then dropped like any other.
+pub fn batch_lifetime_note_spend_key(c0: &[u8; 32], note_j: u64, t_max: u32) -> [u8; 32] {
     let mut h = Sha256::new();
-    h.update(EPOCHLESS_NOTE_SPEND_KEY_DOMAIN);
+    h.update(BATCH_LIFETIME_NOTE_SPEND_KEY_DOMAIN);
     h.update(c0);
     h.update(note_j.to_be_bytes());
     let mut key: [u8; 32] = h.finalize().into();
-    key[32 - EPOCHLESS_KEY_TAG.len()..].copy_from_slice(&EPOCHLESS_KEY_TAG);
+    key[24..28].copy_from_slice(&t_max.to_be_bytes());
+    key[28..].copy_from_slice(&BATCH_LIFETIME_KEY_TAG);
     key
 }
 

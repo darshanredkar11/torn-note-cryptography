@@ -6,6 +6,7 @@ members = [
   "../pillars/01-core/src/nullifier-registry",
   "../pillars/01-core/src/trust-log",
   "../pillars/01-core/src/oblivious-relay",
+  "../pillars/01-core/src/split-note",
   "../pillars/02-klein-bottle/src/klein-edge",
   "../pillars/03-mesh/src/mesh",
   "../products/agent-access/src/agent-guard",

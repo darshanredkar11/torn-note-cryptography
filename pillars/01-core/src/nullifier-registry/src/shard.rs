@@ -73,9 +73,16 @@ pub enum SpendStatus {
     Consumed,
 }
 
-/// Suffix of spend keys for notes that no epoch expires (see `epochless_note_spend_key`).
-/// Bounded by the number of enrolled Hash-Native notes, these records are kept for good.
-pub const EPOCHLESS_KEY_TAG: [u8; 4] = *b"HN\0\x01";
+/// Suffix of spend keys for Hash-Native notes, which stay spendable until their batch's last epoch
+/// rather than for one epoch. The four bytes before it hold that last epoch.
+pub const BATCH_LIFETIME_KEY_TAG: [u8; 4] = *b"HN\0\x02";
+
+/// The last epoch in which the note behind `eta` could still be presented, if its key says so.
+fn last_spendable_epoch(eta: &[u8; 32]) -> Option<u64> {
+    let (head, tag) = eta.split_at(28);
+    (*tag == BATCH_LIFETIME_KEY_TAG)
+        .then(|| u32::from_be_bytes([head[24], head[25], head[26], head[27]]) as u64)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpendReceipt {
@@ -263,6 +270,7 @@ impl NullifierShard {
                 WalEntry::TripwireRevoke { batch_id, .. } => {
                     shard.revoked_batches.insert(batch_id);
                 }
+                WalEntry::Unanchored { eta } => shard.unanchored_etas.push(eta),
                 WalEntry::AnchorEpoch { new_epoch, .. } => {
                     shard.unanchored_etas.clear();
                     shard.shard_epoch = new_epoch;
@@ -471,8 +479,8 @@ impl NullifierShard {
                 if retained.contains(&eta) {
                     continue;
                 }
-                if eta.ends_with(&EPOCHLESS_KEY_TAG) {
-                    // No epoch ever makes this note expire, so carry it into the oldest live bucket.
+                if last_spendable_epoch(&eta).is_some_and(|last| last >= new_floor) {
+                    // Its note can still be presented, so carry it into the oldest live bucket.
                     self.epoch_buckets.entry(new_floor).or_default().push(eta);
                 } else {
                     if self.records.remove(&eta).is_some() {
@@ -498,7 +506,59 @@ impl NullifierShard {
                 delta,
             });
         }
-        self.apply_advance_epoch_in_memory(new_active_epoch, delta)
+        let evicted = self.apply_advance_epoch_in_memory(new_active_epoch, delta);
+        let live = self.live_entries();
+        if let Some(wal) = &mut self.wal {
+            // If this fails the longer log is still complete, and the next epoch tries again.
+            let _ = wal.replace(&live);
+        }
+        evicted
+    }
+
+    /// The shortest log that rebuilds this shard. Replay order matters: an anchor clears the spends
+    /// before it, and the final epoch entry sets the floor.
+    fn live_entries(&self) -> Vec<WalEntry> {
+        let mut epochs: HashMap<[u8; 32], Vec<u64>> = HashMap::new();
+        for (epoch, etas) in &self.epoch_buckets {
+            etas.iter().for_each(|eta| epochs.entry(*eta).or_default().push(*epoch));
+        }
+        let commits = |eta: &[u8; 32]| -> Vec<WalEntry> {
+            let Some(record) = self.records.get(eta) else { return Vec::new() };
+            let commit = |e: &u64| WalEntry::Commit { note_epoch: *e, receipt: record.receipt.clone() };
+            epochs.get(eta).into_iter().flatten().map(commit).collect()
+        };
+        let unanchored: HashSet<&[u8; 32]> = self.unanchored_etas.iter().collect();
+
+        let mut out: Vec<WalEntry> = self
+            .batch_tripwires
+            .iter()
+            .map(|(batch_id, set)| WalEntry::RegisterTripwires {
+                batch_id: batch_id.clone(),
+                commitments: set.iter().copied().collect(),
+            })
+            .collect();
+        out.extend(self.revoked_batches.iter().map(|batch_id| WalEntry::TripwireRevoke {
+            batch_id: batch_id.clone(),
+            eta: [0; 32],
+        }));
+        for eta in epochs.keys().filter(|eta| !unanchored.contains(eta)) {
+            out.extend(commits(eta));
+        }
+        out.push(WalEntry::AnchorEpoch {
+            shard_id: self.shard_id,
+            new_epoch: self.shard_epoch,
+            nullifier_root: [0; 32],
+        });
+        for eta in &self.unanchored_etas {
+            let kept = commits(eta);
+            if kept.is_empty() {
+                // Expired, but the transparency log has yet to be told about it.
+                out.push(WalEntry::Unanchored { eta: *eta });
+            }
+            out.extend(kept);
+        }
+        out.push(WalEntry::AdvanceEpoch { new_active_epoch: self.min_retained_epoch, delta: 0 });
+        out
     }
 
     pub fn max_bucket_epoch(&self) -> Option<u64> {
