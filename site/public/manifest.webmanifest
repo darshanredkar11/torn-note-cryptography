@@ -1,0 +1,14 @@
+{
+  "name": "Torn Note",
+  "short_name": "Torn Note",
+  "description": "Sign in and approve without passwords",
+  "start_url": "app.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#dfe9e3",
+  "theme_color": "#dfe9e3",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

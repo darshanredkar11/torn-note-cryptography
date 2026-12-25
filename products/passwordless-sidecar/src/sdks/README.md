@@ -23,7 +23,7 @@ const body = buildRfc8693TokenExchangeBody({
 });
 ```
 
-> **WASM target note:** Building `.wasm` modules via [`wasm/build_wasm.sh`](wasm/build_wasm.sh) uses `rustup target add wasm32-wasip1` (`--locked --target wasm32-wasip1`); offline native workspace builds compile `torn-note-sdk-core` as `rlib` + `cdylib` + `staticlib`. `TornNoteWasmBridge` requires linear-memory allocator exports (`torn_note_wasm_alloc` / `torn_note_wasm_dealloc`) alongside `torn_note_sdk_*`.
+> **WASM target note:** Building `.wasm` modules via [`wasm/build_wasm.sh`](wasm/build_wasm.sh) uses `rustup target add wasm32-unknown-unknown` (`--locked --target wasm32-wasip1`); offline native workspace builds compile `torn-note-sdk-core` as `rlib` + `cdylib` + `staticlib`. `TornNoteWasmBridge` requires linear-memory allocator exports (`torn_note_wasm_alloc` / `torn_note_wasm_dealloc`) alongside `torn_note_sdk_*`.
 
 ---
 

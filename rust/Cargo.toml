@@ -12,6 +12,7 @@ members = [
   "../products/passwordless-sidecar/src/adapter",
   "../products/passwordless-sidecar/src/server",
   "../products/passwordless-sidecar/src/sdk-core",
+  "../products/passwordless-app",
 ]
 
 [workspace.dependencies]

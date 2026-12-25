@@ -1,4 +1,4 @@
-name: Deploy Torn Note GitHub Pages Showcase
+name: Deploy site to GitHub Pages
 
 on:
   push:
@@ -33,26 +33,21 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install showcase dependencies
-        working-directory: showcase
-        run: npm install --no-audit --no-fund
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
 
-      - name: Sync artifacts manifest & typecheck
-        working-directory: showcase
+      - name: Build site and app preview
+        working-directory: site
         run: |
-          npm run artifacts
-          npm run typecheck
-
-      - name: Build static export for GitHub Pages
-        working-directory: showcase
-        run: npm run build
-        env:
-          GITHUB_PAGES: "true"
+          npm ci
+          npm run wasm
+          npm run build
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: showcase/out
+          path: site/dist
 
       - name: Deploy to GitHub Pages
         id: deployment

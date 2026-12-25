@@ -1,0 +1,46 @@
+# Get started
+
+This page takes you from nothing to a fully set up account. It takes about three minutes on a phone.
+
+You need a device with a screen lock and an up-to-date browser: Chrome, Safari, Edge or Firefox.
+
+## Create your account
+
+1. Open [the app](../app.html) and choose **Create an account**.
+2. Pick a username.
+3. Choose **Create passkey**. Your device asks for your fingerprint, face or screen lock.
+
+There is no password to choose or remember. Your passkey is stored by your device, and often syncs to your others through Google Password Manager, iCloud Keychain or similar.
+
+## Set it up
+
+The app then walks you through four steps.
+
+**Trust this device.** Your device makes a book of 256 single-use notes. It takes about a second. From now on this device can keep you signed in and approve things.
+
+**Save recovery codes.** You get ten codes, shown once. Store them away from this device, for example printed or in a password manager. If you lose all your passkeys, they are the only way back in.
+
+**Add an authenticator app.** Optional. It lets you look at your account on a computer that doesn't have your passkey.
+
+**Approve something.** A practice payment. Check the details, confirm with your passkey, and watch your device spend a note. No money moves.
+
+You can skip any of the last three. **Home** lists what is left.
+
+## Add a second device
+
+Do this early, so that losing one device isn't a crisis.
+
+- If your passkey syncs, open the app on the other device and choose **Sign in with a passkey**.
+- If it doesn't, choose **Sign in with a passkey** on the other device and pick the option to use your phone. Then open **Security** and choose **Add a passkey**.
+
+The new device makes its own book of notes. Notes are never copied between devices.
+
+## If something goes wrong
+
+| What happened | What to do |
+|---|---|
+| Lost a device | Sign in on another, open **Security**, and remove the lost one under **Trusted devices** |
+| Lost every passkey | Choose **I can't use my passkey**, then **Recovery code** |
+| "Your session ended" | Sign in again. This happens on devices that hold no notes |
+| "This device's note was not accepted" | Remove this device under **Security**, then trust it again from **Home** |
+| You see something you didn't do | **Security**, then **Sign out everywhere** |

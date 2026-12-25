@@ -1,0 +1,8 @@
+.git
+**/target
+**/node_modules
+site/dist
+site/public/torn-note.wasm
+lean
+spec
+zk

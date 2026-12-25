@@ -22,6 +22,8 @@ pub enum BootstrapMode {
     DevEphemeral,
 }
 
+pub const DEFAULT_ENROLLMENT_TTL: Duration = Duration::from_secs(24 * 3600);
+
 #[derive(Debug, Error)]
 pub enum BootstrapError {
     #[error("missing required production secret `{0}` (set env var, mount in TORN_SECRETS_DIR, or pass --dev-ephemeral for local testing)")]
@@ -50,6 +52,8 @@ pub struct ServerBootstrapSecrets {
     pub mesh_headless_srv: Option<String>,
     /// Total cluster size including this node (`TORN_CLUSTER_SIZE`).
     pub cluster_size: Option<usize>,
+    /// How long an enrolled device can log in before it must enroll again (`TORN_ENROLLMENT_TTL_HOURS`).
+    pub enrollment_ttl: Duration,
     pub padder_floor_us: u64,
     pub disable_padder: bool,
     pub max_concurrent_requests: usize,
@@ -226,6 +230,10 @@ pub fn load_bootstrap_secrets_with_args_from(
     let mesh_peers = parse_mesh_peers_env(&get_env);
     let mesh_headless_srv = parse_optional_env_string("TORN_MESH_HEADLESS_SRV", &get_env);
 
+    let enrollment_ttl = get_env("TORN_ENROLLMENT_TTL_HOURS")
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|hours| *hours > 0)
+        .map_or(DEFAULT_ENROLLMENT_TTL, |hours| Duration::from_secs(hours.saturating_mul(3600)));
     let cluster_size = parse_optional_env_string("TORN_CLUSTER_SIZE", &get_env)
         .map(|v| v.parse::<usize>().ok().filter(|n| *n > 0).ok_or(BootstrapError::InvalidClusterSize))
         .transpose()?;
@@ -254,6 +262,7 @@ pub fn load_bootstrap_secrets_with_args_from(
                 mesh_peers,
                 mesh_headless_srv,
                 cluster_size,
+                enrollment_ttl,
                 padder_floor_us,
                 disable_padder,
                 max_concurrent_requests,
@@ -293,6 +302,7 @@ pub fn load_bootstrap_secrets_with_args_from(
                 mesh_peers,
                 mesh_headless_srv,
                 cluster_size,
+                enrollment_ttl,
                 padder_floor_us,
                 disable_padder,
                 max_concurrent_requests,

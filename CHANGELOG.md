@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Passwordless app** (`products/passwordless-app`, `site/`): sign-up and sign-in with passkeys, guided setup, authenticator codes, recovery codes, trusted devices, sample approvals, activity history. Ships as one container, with a Render blueprint. Tested in Chrome by `site/test/app.test.mjs`.
+- **New website and docs** in `site/`, replacing `showcase/`.
+- `launch_server` lets other programs embed `torn-note-server`. `TORN_ENROLLMENT_TTL_HOURS` replaces the fixed 24-hour enrollment.
+
+### Fixed
+- The browser SDK works: it now exports the memory functions its wrapper needs, and releases buffers correctly. It builds for `wasm32-unknown-unknown`.
+
 ### Security
 - **Single-use notes were reusable.** The registry recorded the proof nullifier, which absorbs the challenge nonce, so one note could be spent again under every fresh challenge, past the `max_k` limit. The registry now records a note spend key: `(C_0, epoch_t, note_j)` for STARK notes and `(C_0, note_j)` for Hash-Native notes, whose leaves do not prove an epoch. Applies to OAuth token exchange, Hash-Native capabilities and the MCP agent guard.
 - **Simultaneous spends.** A clustered login now stands only if a majority of nodes confirm the note was unspent (`POST /mesh/v1/note-claim`). Without a majority, logins are refused.

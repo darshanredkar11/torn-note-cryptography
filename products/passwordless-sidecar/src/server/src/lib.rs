@@ -1,6 +1,7 @@
 pub mod bootstrap;
 pub mod http_server;
 pub mod keyring;
+pub mod launch;
 pub mod mesh_transport;
 pub mod observability;
 pub mod tenant;
@@ -16,6 +17,7 @@ pub use http_server::{
     AdminDecoyLeafRequest, AdminDecoyLeafResponse, TornNoteServer,
 };
 pub use keyring::{IssuerKeySlot, KeyRing, TrapKeySlot};
+pub use launch::launch_server;
 pub use mesh_transport::{
     build_srv_query, claim_note_with_peers, compute_mesh_auth_mac, discover_mesh_peers,
     dispatch_mesh_pushes,

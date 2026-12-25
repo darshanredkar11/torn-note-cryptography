@@ -25,6 +25,7 @@ use torn_note_vc_envelope::models::{
     EVIDENCE_TYPE_TRANSPARENCY_RECEIPT,
 };
 
+use crate::bootstrap::DEFAULT_ENROLLMENT_TTL;
 use crate::bootstrap::DEFAULT_MAX_CONCURRENT_REQUESTS;
 use crate::mesh_transport::{
     claim_note_with_peers, dispatch_mesh_pushes, normalize_peer_host_port, post_mesh_json, verify_mesh_auth_mac,
@@ -152,6 +153,7 @@ pub struct TornNoteServer {
     instance_id: String,
     cluster_size: Option<usize>,
     response_floor: Option<Duration>,
+    enrollment_ttl: Duration,
 }
 
 impl TornNoteServer {
@@ -185,6 +187,7 @@ impl TornNoteServer {
             instance_id: hex::encode(crate::bootstrap::csprng_32().expect("OS CSPRNG")),
             cluster_size: None,
             response_floor: None,
+            enrollment_ttl: DEFAULT_ENROLLMENT_TTL,
         }
     }
 
@@ -219,6 +222,13 @@ impl TornNoteServer {
     /// spend majority too small.
     pub fn with_cluster_size(mut self, nodes: usize) -> Self {
         self.cluster_size = Some(nodes);
+        self
+    }
+
+    /// Lifetime of issued enrollments. The tenant's `WitnessPolicy::max_checkpoint_age_ms` must be at
+    /// least this long, since every login re-checks the enrollment's log receipts.
+    pub fn with_enrollment_ttl(mut self, ttl: Duration) -> Self {
+        self.enrollment_ttl = ttl;
         self
     }
 
@@ -1208,7 +1218,7 @@ impl TornNoteServer {
                         Vec::new(),
                     );
                 };
-                let valid_until = now_ms.saturating_add(86_400_000);
+                let valid_until = now_ms.saturating_add(self.enrollment_ttl.as_millis() as u64);
                 let pq_enrollment_cert_hex = match &tenant.pq_root_signing_key {
                     None => None,
                     Some(issuer) => {

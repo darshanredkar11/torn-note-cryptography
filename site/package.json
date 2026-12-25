@@ -1,0 +1,22 @@
+{
+  "name": "torn-note-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "wasm": "../products/passwordless-sidecar/src/sdks/wasm/build_wasm.sh && cp ../rust/target/wasm32-unknown-unknown/release/torn_note_sdk_core.wasm public/torn-note.wasm",
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node test/app.test.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/archivo": "^5.2.0",
+    "preact": "^10.27.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "marked": "^16.0.0",
+    "playwright-core": "^1.55.0",
+    "typescript": "^5.9.0"
+  }
+}

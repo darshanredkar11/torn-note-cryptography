@@ -9,6 +9,19 @@
 
 ---
 
+## The App
+
+[`products/passwordless-app`](products/passwordless-app/) is a complete passwordless account system you can host yourself: passkeys (WebAuthn), authenticator codes (TOTP), recovery codes, guided setup, and approvals that each spend one single-use note from the device.
+
+```sh
+docker build -f products/passwordless-app/Dockerfile -t torn-note-app .
+docker run --rm -p 8080:8080 torn-note-app   # then open http://localhost:8080/app.html
+```
+
+The documentation is in [`site/docs`](site/docs/), and the app serves it at `/docs/start.html`. Start with [Get started](site/docs/start.md), [Run your own](site/docs/run.md) and [Security and limits](site/docs/security.md). **None of this has been independently audited.**
+
+---
+
 ## Deploy in 60 Seconds
 
 Choose your deployment pattern from [`products/passwordless-sidecar/src/deploy/`](products/passwordless-sidecar/src/deploy/Dockerfile):
@@ -113,10 +126,11 @@ cd rust && SEED=0x544F524E_00000004 CARGO_INCREMENTAL=0 cargo run --offline --re
 cd rust && SEED=0x544F524E_00000005 CARGO_INCREMENTAL=0 cargo run --offline --release --example surgical_revocation_bench
 cd rust && SEED=0x544F524E_00000006 CARGO_INCREMENTAL=0 cargo run --offline --release -p torn-note-server --example mesh_bench
 
-# 4. Run Node.js, Java & Next.js static showcase verification
+# 4. Run Node.js and Java verification, then build and test the app in Chrome
 cd implementations/node && npm test
 cd implementations/java && gradle test :business-identity-wallet:test
-cd showcase && npm run artifacts && npm run typecheck && npm run build
+cd rust && cargo build --release -p torn-note-app
+cd site && npm ci && npm run typecheck && npm run wasm && npm run build && npm test
 ```
 
 ---
@@ -156,7 +170,7 @@ torn-note-cryptography/
 ├── spec/v1-golden-vectors.json          # Frozen v1.0.0 BLAKE3 + SHAKE256 golden vectors
 ├── vectors/v1_golden.json               # Cross-language golden vector
 ├── simulations/                         # Multi-runtime simulation runner
-└── showcase/                            # Interactive Next.js showcase
+└── site/                                # Website, docs and the app's screens (served by products/passwordless-app)
 ```
 
 ## License

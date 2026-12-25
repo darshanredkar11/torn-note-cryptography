@@ -1,9 +1,7 @@
 implementations/node/node_modules/
-showcase/node_modules/
-showcase/.next/
-showcase/out/
-showcase/next-env.d.ts
-showcase/*.tsbuildinfo
+site/node_modules/
+site/dist/
+site/public/torn-note.wasm
 zk/circuit/node_modules/
 zk/circuit/build/
 zk/circuit/**/*.ptau
@@ -31,3 +29,4 @@ __pycache__/
 .idea/
 .vscode/
 .DS_Store
+/data/

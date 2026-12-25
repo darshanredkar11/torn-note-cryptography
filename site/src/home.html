@@ -1,0 +1,100 @@
+<div class="wrap hero">
+  <div>
+    <h1>Every approval works once.</h1>
+    <p>
+      Torn Note is a sign-in system without passwords. You use your fingerprint or face. Behind it, your device keeps a book of
+      single-use notes and tears one off for each thing you approve. A used note is worth nothing to anyone who copies it.
+    </p>
+    <div class="row">
+      <a class="button" href="app.html">Open the app</a>
+      <a class="button quiet" href="docs/start.html">Read the docs</a>
+    </div>
+  </div>
+  <div class="desk">
+    <div class="note" id="book">
+      <svg class="rosette" viewBox="-104 -104 208 208" aria-hidden="true"></svg>
+      <div class="note-text">
+        <strong id="book-count">12 left</strong>
+        <span>A book of notes, made in this browser</span>
+      </div>
+    </div>
+    <div class="note" id="torn" hidden>
+      <svg class="rosette" viewBox="-104 -104 208 208" aria-hidden="true"></svg>
+      <div class="note-text">
+        <strong id="torn-number"></strong>
+        <span id="torn-serial"></span>
+      </div>
+    </div>
+    <div class="row">
+      <button type="button" class="button" id="tear" disabled>Tear off a note</button>
+      <button type="button" class="button quiet" id="spend" disabled>Use this note</button>
+    </div>
+    <p id="book-status" role="status">These are real proofs. Tear one off and try to use it twice.</p>
+  </div>
+</div>
+
+<section class="band">
+  <div class="wrap">
+    <h2>What happens when you use it</h2>
+    <ul class="uses">
+      <li>
+        <h3>Signing in</h3>
+        <p>Your passkey does this. It only works on the real site, so a fake one has nothing to steal.</p>
+      </li>
+      <li>
+        <h3>Staying signed in</h3>
+        <p>Sessions last 15 minutes. Your device quietly spends a note to extend one. A stolen cookie can't do that, so it dies within 15 minutes.</p>
+      </li>
+      <li>
+        <h3>Approving something</h3>
+        <p>You see the details and use your passkey. Your device spends a note tied to that exact action. Change the amount and it's refused.</p>
+      </li>
+    </ul>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap shot">
+    <h2>Ways back in when something goes missing</h2>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr><th>You have</th><th>You can</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>A passkey</td><td>Do everything</td></tr>
+          <tr><td>An authenticator code</td><td>Look at your account, change nothing</td></tr>
+          <tr><td>A recovery code</td><td>Add a new passkey, once per code</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap shot">
+    <h2>Run it on your own server</h2>
+    <div>
+      <p>One container holds the app, the server and these docs. It needs a web address with HTTPS and a secret you generate.</p>
+      <pre><code>docker build -f products/passwordless-app/Dockerfile -t torn-note-app .
+docker run -p 8080:8080 -v torn-note:/data \
+  -e PUBLIC_URL=https://id.example.com \
+  -e APP_SECRET="$(openssl rand -base64 32)" torn-note-app</code></pre>
+      <p><a href="docs/run.html">Set up your own copy</a></p>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap shot">
+    <h2>What to know before you rely on it</h2>
+    <div>
+      <p>Nobody independent has audited this code yet. Try it, build on it, but don't guard real money with it until someone has.</p>
+      <p>
+        Notes carry two signatures: Ed25519, used widely today, and ML-DSA-65, designed to resist quantum computers. Passkeys
+        themselves aren't quantum-safe yet.
+      </p>
+      <p><a href="docs/security.html">Read the security model and its limits</a></p>
+    </div>
+  </div>
+</section>

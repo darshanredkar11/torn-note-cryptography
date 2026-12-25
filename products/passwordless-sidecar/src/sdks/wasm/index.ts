@@ -48,7 +48,8 @@ export interface TornNoteWasmExports {
     reqJsonPtr: number,
     reqJsonLen: number,
   ): void;
-  torn_note_sdk_free_buffer(ptr: number, len: number, cap: number, status: number): void;
+  /** The C ABI passes `TornBuffer` by reference, so this takes its address. */
+  torn_note_sdk_free_buffer(bufPtr: number): void;
   torn_note_wasm_alloc?(size: number): number;
   torn_note_wasm_dealloc?(ptr: number, size: number): void;
 }
@@ -133,7 +134,7 @@ export class TornNoteWasmBridge {
           ? new Uint8Array(this.exports.memory.buffer, buf.ptr, buf.len).slice()
           : new Uint8Array(0);
     } finally {
-      this.exports.torn_note_sdk_free_buffer(buf.ptr, buf.len, buf.cap, buf.status);
+      this.exports.torn_note_sdk_free_buffer(retPtr);
     }
     if (buf.status !== 0) {
       const msg = UTF8_DECODER.decode(out);

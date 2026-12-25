@@ -644,3 +644,29 @@ mod tests {
         drop(backing);
     }
 }
+
+/// Allocate `size` bytes of linear memory for a WebAssembly host to write a request into.
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn torn_note_wasm_alloc(size: usize) -> *mut u8 {
+    match std::alloc::Layout::from_size_align(size.max(1), 8) {
+        Ok(layout) => unsafe { std::alloc::alloc_zeroed(layout) },
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Wipe and release memory returned by `torn_note_wasm_alloc(size)`.
+///
+/// # Safety
+/// `ptr` must come from `torn_note_wasm_alloc` with the same `size` and not be used afterwards.
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub unsafe extern "C" fn torn_note_wasm_dealloc(ptr: *mut u8, size: usize) {
+    if ptr.is_null() {
+        return;
+    }
+    if let Ok(layout) = std::alloc::Layout::from_size_align(size.max(1), 8) {
+        std::slice::from_raw_parts_mut(ptr, size).zeroize();
+        std::alloc::dealloc(ptr, layout);
+    }
+}

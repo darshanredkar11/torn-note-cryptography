@@ -1,0 +1,82 @@
+# Run your own
+
+One container serves the app, its API and this site. It stores everything in one folder.
+
+## What you need
+
+- **A host name with HTTPS.** Browsers only allow passkeys on HTTPS, and not on bare IP addresses. The exception is `localhost`, for trying it out.
+- **A disk that survives restarts.** Losing it means losing every account.
+
+Choose the host name carefully. Passkeys are tied to it, so moving to another one later means everyone has to register again.
+
+## Try it on your computer
+
+```sh
+git clone https://github.com/darshanredkar11/torn-note-cryptography
+cd torn-note-cryptography
+docker build -f products/passwordless-app/Dockerfile -t torn-note-app .
+docker run --rm -p 8080:8080 torn-note-app
+```
+
+Open `http://localhost:8080/app.html`. Accounts disappear when you stop it, because nothing is stored outside the container.
+
+## Put it on a server
+
+```sh
+docker run -d --name torn-note --restart unless-stopped \
+  -p 127.0.0.1:8080:8080 \
+  -v torn-note:/data \
+  -e PUBLIC_URL=https://id.example.com \
+  -e APP_SECRET=paste-the-output-of-openssl-rand-base64-32 \
+  -e TRUST_PROXY=1 \
+  torn-note-app
+```
+
+Put a web server with a certificate in front. With [Caddy](https://caddyserver.com) that is two lines:
+
+```
+id.example.com
+reverse_proxy 127.0.0.1:8080
+```
+
+## Deploy from GitHub with Render
+
+The repository includes a `render.yaml`, so this works from a phone.
+
+1. In [Render](https://render.com), choose **New**, then **Blueprint**, and pick your copy of the repository.
+2. Confirm. Render builds the container and generates the secret.
+3. Open the address Render gives you, followed by `/app.html`.
+
+The blueprint uses an instance without a disk, so accounts are erased whenever it restarts or redeploys. That's fine for a trial. Before inviting people, switch to an instance with a disk mounted at `/data`, and set up your own domain first.
+
+## Settings
+
+| Variable | Needed | Meaning |
+|---|---|---|
+| `PUBLIC_URL` | In production | The exact address people open, such as `https://id.example.com` |
+| `APP_SECRET` | In production | At least 32 random characters. Every key the server uses comes from it |
+| `DATA_DIR` | No | Where to store data. `/data` in the container |
+| `PORT` | No | Port to listen on. `8080` by default |
+| `TRUST_PROXY` | Behind a proxy | Set to `1` so attempt limits count real visitors. Only use it behind exactly one proxy that sets `X-Forwarded-For` |
+
+**Changing `APP_SECRET`** cancels every recovery code, authenticator code and trusted device. Passkeys keep working.
+
+## Back up
+
+Back up the whole data folder and `APP_SECRET`, separately. The folder holds public keys, hashes, encrypted authenticator secrets and the list of spent notes.
+
+```sh
+docker stop torn-note
+docker run --rm -v torn-note:/data -v "$PWD":/out busybox tar czf /out/torn-note.tgz /data
+docker start torn-note
+```
+
+Restoring an old backup also restores its list of spent notes. Notes spent since then could be used again, so have everyone sign out everywhere after a restore.
+
+## Update
+
+Build the new image, stop the old container, and start the new one with the same volume and settings. Run only one copy at a time: it keeps sign-ins in progress in memory. To spread note checking over several machines, see [Several servers](cluster.html).
+
+## Check that it's up
+
+`GET /healthz` answers `{"status":"ok"}`.

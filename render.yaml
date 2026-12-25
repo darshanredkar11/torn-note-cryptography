@@ -1,0 +1,14 @@
+# One-tap trial on Render: New > Blueprint, then pick this repository.
+# This plan has no disk, so accounts are erased on every restart. For real use, choose a plan with
+# a disk, mount it at /data, and set PUBLIC_URL to your own domain before anyone registers.
+services:
+  - type: web
+    name: torn-note-app
+    runtime: docker
+    dockerfilePath: products/passwordless-app/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: APP_SECRET
+        generateValue: true

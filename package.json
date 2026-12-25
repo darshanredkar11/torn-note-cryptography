@@ -1,8 +1,7 @@
 {
-  "name": "torn-note-showcase-deploy",
+  "name": "torn-note",
   "private": true,
   "scripts": {
-    "build": "npm --prefix showcase install && npm --prefix showcase run build",
-    "start": "npm --prefix showcase start"
+    "build": "npm --prefix site ci && npm --prefix site run build"
   }
 }
