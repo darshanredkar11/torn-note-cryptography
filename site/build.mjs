@@ -1,7 +1,8 @@
 /** Builds the whole site into dist/: home page, docs, and the app. Links are relative, so it runs at any path. */
 
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { build } from "esbuild";
 import { marked } from "marked";
 
@@ -58,7 +59,7 @@ function page({ title, description, body, section, script, up = "" }) {
 <meta name="theme-color" content="#dfe9e3" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#121a33" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="${up}icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="${up}icon-512.png">
+<link rel="apple-touch-icon" href="${up}icon-180.png">
 <link rel="manifest" href="${up}manifest.webmanifest">
 <link rel="preload" href="${up}archivo.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${up}styles.css">
@@ -131,4 +132,13 @@ for (const [i, [id, title]] of DOCS.entries()) {
     }),
   );
 }
+const files = (await readdir(at("dist"), { recursive: true, withFileTypes: true }))
+  .filter((f) => f.isFile() && !/^screenshot|^404/.test(f.name))
+  .map((f) => `${f.parentPath}/${f.name}`.slice(at("dist/").pathname.length).replace(/^\/+/, ""))
+  .sort();
+const hash = createHash("sha256");
+for (const f of files) hash.update(f).update(await readFile(at(`dist/${f}`)));
+const worker = await source("src/sw.js");
+await write("sw.js", worker.replace("__VERSION__", hash.digest("hex").slice(0, 12)).replace("__FILES__", JSON.stringify(files)));
+
 console.log(`Built ${DOCS.length + 3} pages into dist/`);

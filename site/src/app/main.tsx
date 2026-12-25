@@ -1,6 +1,8 @@
 import { render } from "preact";
 import { useCallback, useEffect, useState } from "preact/hooks";
+import { registerWorker } from "../offline";
 import * as client from "./client";
+import { Install } from "./install";
 import * as preview from "./preview";
 import { ApprovalForm, Onboarding, SetupStep, type Step, Welcome } from "./setup";
 import { Button, Confirm, day, Dialog, money, NoteCard, Problem, type Question, useAction, when } from "./ui";
@@ -60,7 +62,7 @@ function App() {
       <PasskeyPreview />
       {client.isPreview && (
         <p class="ribbon">
-          Preview. There is no server here: accounts vanish when you reload, and passkey prompts are pretend.
+          Demo. There is no server here: your account stays in this browser, and passkey prompts are pretend.
         </p>
       )}
       <main class="app">
@@ -75,7 +77,10 @@ function App() {
             Opening your account
           </p>
         ) : !me ? (
-          <Welcome onDone={signedIn} onNew={() => setOnboarding(true)} />
+          <>
+            <Welcome onDone={signedIn} onNew={() => setOnboarding(true)} />
+            <Install />
+          </>
         ) : me.method === "recovery" ? (
           <Recover onDone={signedIn} onQuit={refresh} />
         ) : onboarding ? (
@@ -207,6 +212,7 @@ function Home({ me, refresh }: { me: client.Me; refresh: () => Promise<void> }) 
       ) : (
         me.method === "passkey" && <p>Your account is fully set up.</p>
       )}
+      <Install />
       {step && <StepDialog step={step} me={me} onClose={close} />}
     </>
   );
@@ -506,4 +512,5 @@ function PasskeyPreview() {
   );
 }
 
+registerWorker();
 render(<App />, document.getElementById("app")!);

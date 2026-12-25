@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - **Passwordless app** (`products/passwordless-app`, `site/`): sign-up and sign-in with passkeys, guided setup, authenticator codes, recovery codes, trusted devices, sample approvals, activity history. Ships as one container, with a Render blueprint. Tested in Chrome by `site/test/app.test.mjs`.
-- **New website and docs** in `site/`, replacing `showcase/`.
+- **New website and docs** in `site/`, replacing `showcase/`. It installs as an app (PWA), opens offline, and runs as a demo where there is no server.
 - `launch_server` lets other programs embed `torn-note-server`. `TORN_ENROLLMENT_TTL_HOURS` replaces the fixed 24-hour enrollment.
 
 ### Fixed

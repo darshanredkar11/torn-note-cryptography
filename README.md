@@ -18,7 +18,7 @@ docker build -f products/passwordless-app/Dockerfile -t torn-note-app .
 docker run --rm -p 8080:8080 torn-note-app   # then open http://localhost:8080/app.html
 ```
 
-The documentation is in [`site/docs`](site/docs/), and the app serves it at `/docs/start.html`. Start with [Get started](site/docs/start.md), [Run your own](site/docs/run.md) and [Security and limits](site/docs/security.md). **None of this has been independently audited.**
+The documentation is in [`site/docs`](site/docs/), and the app serves it at `/docs/start.html`. Try the [live site and demo](https://darshanredkar11.github.io/torn-note-cryptography/), which installs on your phone like an app. The demo has no server, so its passkey prompts are pretend; the note proofs are real. Start with [Get started](site/docs/start.md), [Run your own](site/docs/run.md) and [Security and limits](site/docs/security.md). **None of this has been independently audited.**
 
 ---
 

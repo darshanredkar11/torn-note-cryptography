@@ -1,6 +1,7 @@
 /** The tear-off book on the home page. Notes here are real proofs, made in the visitor's browser. */
 
 import { type EngineState, enroll, mint, type Note, toHex } from "./engine";
+import { registerWorker } from "./offline";
 import { rosette, serial } from "./note-art";
 
 const BOOK = 12;
@@ -82,3 +83,5 @@ draw(book, "5f1c93a7e20b44d8916e3c7af2580b6dc4193e8a70f5d2b6418c9e07a35bd1f2");
 tear.addEventListener("click", tearOff);
 spend.addEventListener("click", useNote);
 tear.disabled = false;
+
+registerWorker();

@@ -6,7 +6,7 @@
     "wasm": "../products/passwordless-sidecar/src/sdks/wasm/build_wasm.sh && cp ../rust/target/wasm32-unknown-unknown/release/torn_note_sdk_core.wasm public/torn-note.wasm",
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node test/app.test.mjs"
+    "test": "node test/demo.test.mjs && node test/app.test.mjs"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^5.2.0",

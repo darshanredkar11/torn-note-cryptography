@@ -50,6 +50,6 @@ python3 ../scripts/cluster_security_suite.py
 
 Each page is a Markdown file in `site/docs`. The list of pages and their order is at the top of `site/build.mjs`.
 
-## The preview
+## The demo
 
-Without a server, for example on GitHub Pages, the app switches to a preview. Accounts live in memory and passkey prompts are pretend. The notes are still real proofs made in your browser. That stand-in is `site/src/app/preview.ts`.
+Without a server, for example on GitHub Pages, the app runs as a demo. The account is kept in that browser only, and passkey prompts are pretend. The notes are still real proofs made in your browser. That stand-in is `site/src/app/preview.ts`.

@@ -65,7 +65,9 @@ export async function request<T>(method: string, path: string, body?: unknown): 
     throw new ApiError("offline", "Can't reach the server. Check your connection and try again.");
   }
   const json = await response.json().catch(() => undefined);
-  if (json === undefined) throw new ApiError("no_server", "The server gave an unexpected answer. Try again.");
+  // A static host answers 404 with a page. Anything else is a real server that is starting or in trouble.
+  if (json === undefined)
+    throw new ApiError(response.status === 404 ? "no_server" : "offline", "The server isn't ready yet. Try again in a minute.");
   if (!response.ok) throw new ApiError(json.error, json.message);
   return json as T;
 }
@@ -176,9 +178,9 @@ export async function me(): Promise<Me | undefined> {
     return await request<Me>("GET", "me");
   } catch (e) {
     if (!(e instanceof ApiError)) throw e;
-    if (e.code === "no_server" && !isPreview) {
+    if (!isPreview && (e.code === "no_server" || (e.code === "offline" && preview.usedBefore()))) {
       isPreview = true;
-      return undefined;
+      return me();
     }
     if (e.code === "session_expired" && (await vault.read())) {
       try {

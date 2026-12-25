@@ -1,4 +1,5 @@
 {
+  "id": "app.html",
   "name": "Torn Note",
   "short_name": "Torn Note",
   "description": "Sign in and approve without passwords",
@@ -7,8 +8,18 @@
   "display": "standalone",
   "background_color": "#dfe9e3",
   "theme_color": "#dfe9e3",
+  "categories": ["security", "utilities"],
   "icons": [
-    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "screenshots": [
+    { "src": "screenshot-home.png", "sizes": "780x1688", "type": "image/png", "form_factor": "narrow", "label": "Your account and your next note" },
+    { "src": "screenshot-approved.png", "sizes": "780x1688", "type": "image/png", "form_factor": "narrow", "label": "An approval that used up one note" }
+  ],
+  "shortcuts": [
+    { "name": "Approvals", "url": "app.html#approvals" },
+    { "name": "Security", "url": "app.html#security" }
   ]
 }

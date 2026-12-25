@@ -26,6 +26,13 @@ The app then walks you through four steps.
 
 You can skip any of the last three. **Home** lists what is left.
 
+## Put it on your home screen
+
+- **Android and desktop Chrome or Edge:** open the app and choose **Install app**.
+- **iPhone and iPad:** in Safari, tap **Share**, then **Add to Home Screen**.
+
+It then opens like any other app. The screens and docs load without a connection; signing in and approving need one.
+
 ## Add a second device
 
 Do this early, so that losing one device isn't a crisis.

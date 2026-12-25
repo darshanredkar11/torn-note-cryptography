@@ -472,6 +472,9 @@ input[type="checkbox"] {
   font-size: 0.95rem;
   text-align: center;
 }
+.install {
+  margin-top: 3rem;
+}
 .inset {
   padding-top: 0.5rem;
 }
