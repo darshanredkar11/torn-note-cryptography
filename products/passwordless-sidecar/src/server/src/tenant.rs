@@ -287,7 +287,7 @@ impl EpochSyncTarget for TenantContext {
     ) -> Result<usize, RegistryError> {
         let mut applied = 0usize;
         for r in receipts {
-            if self.adapter.registry.import_epoch_record(epoch_t, r)? {
+            if self.adapter.registry.merge_epoch_record(epoch_t, r)? {
                 applied += 1;
             }
         }

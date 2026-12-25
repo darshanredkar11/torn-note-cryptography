@@ -132,7 +132,7 @@ fn main() {
         1,
         1,
         365,
-        8,
+        512,
         &aud_dig,
         &nonce_context_digest("bench-init"),
         &cb,
@@ -141,13 +141,13 @@ fn main() {
         &root_sk,
         "bench-del",
         del_sk.verifying_key().to_bytes(),
-        16,
+        512,
         8,
         "oidc:login",
         now_ms + 3_600_000,
         1,
     );
-    let batch = BatchManifest::sign(&del_sk, "bench-del", "bench-batch", 0, 8, c0);
+    let batch = BatchManifest::sign(&del_sk, "bench-del", "bench-batch", 0, 512, c0);
     let mut wrefs: Vec<&mut Witness> = witnesses.iter_mut().collect();
     let del_entry = log
         .append_with_witnesses(TrustLogEvent::Delegate(cert.clone()), &mut wrefs, now_ms)
@@ -166,7 +166,7 @@ fn main() {
             cert_id: "bench-cert".to_string(),
             delegate_id: cert.delegate_id,
             delegate_pk: cert.delegate_pk,
-            max_note_count: 16,
+            max_note_count: 512,
             max_batches: 8,
             scope: cert.asset_scope,
             revocation_epoch: 1,
@@ -187,7 +187,7 @@ fn main() {
             batch_id: "bench-batch".to_string(),
             batch_seq: 0,
             merkle_root: c0,
-            note_count: 8,
+            note_count: 512,
             delegation_cert_id: "bench-cert".to_string(),
             delegate_id: "bench-del".to_string(),
             holder_pk: Some(holder_sk.verifying_key().to_bytes()),
@@ -242,16 +242,16 @@ fn main() {
             })
             .unwrap();
         let nonce_dig = nonce_context_digest(&chall.nonce);
-        let note_j = ((i % 8) + 1) as u32;
+        let note_j = (i + 1) as u32;
         let (_, eta) =
-            derive_channel_nullifier_bytes(&s0, 1, note_j, 365, 8, &aud_dig, &nonce_dig, &cb);
+            derive_channel_nullifier_bytes(&s0, 1, note_j, 365, 512, &aud_dig, &nonce_dig, &cb);
         let proof: RatchetSpendProof = prove_ratchet_spend(
             &RatchetWitness { s0, note_j },
             &RatchetPublicStatement {
                 c0,
                 epoch_t: 1,
                 t_max: 365,
-                max_k: 8,
+                max_k: 512,
                 note_j,
                 aud_digest: aud_dig,
                 nonce_digest: nonce_dig,
@@ -267,7 +267,7 @@ fn main() {
                 proof,
                 epoch_t: 1,
                 t_max: 365,
-                max_k: 8,
+                max_k: 512,
                 note_j,
             },
             &mut spend_cbor,

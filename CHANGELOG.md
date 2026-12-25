@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Security
+- **Single-use notes were reusable.** The registry recorded the proof nullifier, which absorbs the challenge nonce, so one note could be spent again under every fresh challenge, past the `max_k` limit. The registry now records a note spend key: `(C_0, epoch_t, note_j)` for STARK notes and `(C_0, note_j)` for Hash-Native notes, whose leaves do not prove an epoch. Applies to OAuth token exchange, Hash-Native capabilities and the MCP agent guard.
+- Mesh reconciliation now converges when two partitioned nodes accepted the same note, instead of failing hydration.
+- **Upgrade note:** spends recorded by earlier versions use the old key. Deploy to all mesh nodes together, and re-enroll devices so notes spent before the upgrade cannot be spent once more.
+
+### Planned
 - Hardware HSM/KMS signer integration for NIST `ML-DSA-65` and multi-organization WAN witness quorum benchmarks.
 
 ## [1.0.0 Hardening (Waves 1–3: GAP-001..GAP-032)] - 2026-12-15

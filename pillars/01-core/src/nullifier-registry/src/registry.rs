@@ -1,3 +1,4 @@
+use sha2::{Digest as _, Sha256};
 use std::path::Path;
 use std::sync::{Mutex, RwLock};
 
@@ -162,6 +163,32 @@ impl NullifierRegistry {
         res
     }
 
+    /// Spend one note at most once, keyed by `note_spend_key` / `epochless_note_spend_key`.
+    ///
+    /// Unlike `commit_in_window` / `commit`, an identical retry is NOT idempotent: any existing
+    /// record for `spend_key` is a double spend, whatever nonce, audience or channel it carries.
+    pub fn spend_note_once(
+        &mut self,
+        spend_key: [u8; 32],
+        tx_digest: [u8; 32],
+        batch_id: &str,
+        epoch_check: Option<(u64, &EpochWindow, Option<(&dyn EpochGate, Option<&[u8]>)>)>,
+    ) -> Result<SpendReceipt, RegistryError> {
+        if let Some(existing) = self.get_record(&spend_key) {
+            return Err(RegistryError::DoubleSpendConflict {
+                eta_hex: hex::encode(spend_key),
+                existing_tx_hex: hex::encode(existing.receipt.tx_digest),
+                attempted_tx_hex: hex::encode(tx_digest),
+            });
+        }
+        match epoch_check {
+            Some((note_epoch, window, gate)) => {
+                self.commit_in_window(spend_key, tx_digest, batch_id, note_epoch, window, gate)
+            }
+            None => self.commit(spend_key, tx_digest, batch_id),
+        }
+    }
+
     pub fn min_retained_epoch(&self) -> u64 {
         self.shards
             .iter()
@@ -210,6 +237,16 @@ impl NullifierRegistry {
     ) -> Result<bool, RegistryError> {
         let shard_id = self.shard_id_for(&receipt.eta);
         self.shards[shard_id as usize].import_epoch_record(note_epoch, receipt)
+    }
+
+    /// See `NullifierShard::merge_epoch_record`.
+    pub fn merge_epoch_record(
+        &mut self,
+        note_epoch: u64,
+        receipt: SpendReceipt,
+    ) -> Result<bool, RegistryError> {
+        let shard_id = self.shard_id_for(&receipt.eta);
+        self.shards[shard_id as usize].merge_epoch_record(note_epoch, receipt)
     }
 
     pub fn commit(
@@ -278,6 +315,35 @@ impl NullifierRegistry {
         let shard = self.shard_mut(shard_id)?;
         shard.anchor_spend_batch(log, witnesses, now_ms)
     }
+}
+
+const NOTE_SPEND_KEY_DOMAIN: &[u8] = b"TORN-NOTE/spend-key/v1\0";
+const EPOCHLESS_NOTE_SPEND_KEY_DOMAIN: &[u8] = b"TORN-NOTE/spend-key-epochless/v1\0";
+
+/// Registry key of ratcheted note `(C_0, epoch_t, note_j)`.
+///
+/// The proof's public nullifier also absorbs `(aud, nonce, channel_binding)`, so it changes with
+/// every challenge and cannot enforce single use. This key depends only on the proven note
+/// coordinates, so presenting the same note under a fresh challenge collides.
+pub fn note_spend_key(c0: &[u8; 32], epoch_t: u64, note_j: u64) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(NOTE_SPEND_KEY_DOMAIN);
+    h.update(c0);
+    h.update(epoch_t.to_be_bytes());
+    h.update(note_j.to_be_bytes());
+    h.finalize().into()
+}
+
+/// Registry key of Hash-Native note `(C_0, note_j)`.
+///
+/// Hash-Native Merkle leaves do not commit to an epoch: `epoch_t` is only claimed by the
+/// presenter, so it must not be able to select a different key for the same leaf.
+pub fn epochless_note_spend_key(c0: &[u8; 32], note_j: u64) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(EPOCHLESS_NOTE_SPEND_KEY_DOMAIN);
+    h.update(c0);
+    h.update(note_j.to_be_bytes());
+    h.finalize().into()
 }
 
 /// Lock-sharded concurrent registry isolating each deterministic shard under its own `Mutex`

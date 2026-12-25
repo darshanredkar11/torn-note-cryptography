@@ -138,7 +138,7 @@ fn main() {
         1,
         1,
         365,
-        8,
+        512,
         &aud_dig,
         &nonce_context_digest("n0"),
         &cb,
@@ -148,14 +148,14 @@ fn main() {
         &root_sk,
         "del-klein-bench",
         delegate_sk.verifying_key().to_bytes(),
-        16,
+        512,
         4,
         "auth:passwordless",
         now_ms + 3_600_000,
         1,
     );
     let batch_id = "batch-klein-bench-01".to_string();
-    let batch = BatchManifest::sign(&delegate_sk, "del-klein-bench", &batch_id, 0, 8, c0);
+    let batch = BatchManifest::sign(&delegate_sk, "del-klein-bench", &batch_id, 0, 512, c0);
     let mut wrefs: Vec<&mut Witness> = witnesses.iter_mut().collect();
     let de = log
         .append_with_witnesses(TrustLogEvent::Delegate(cert.clone()), &mut wrefs, now_ms)
@@ -174,7 +174,7 @@ fn main() {
             cert_id: "cert-kb-01".into(),
             delegate_id: cert.delegate_id,
             delegate_pk: cert.delegate_pk,
-            max_note_count: 16,
+            max_note_count: 512,
             max_batches: 4,
             scope: cert.asset_scope,
             revocation_epoch: 1,
@@ -196,7 +196,7 @@ fn main() {
             batch_id: batch_id.clone(),
             batch_seq: 0,
             merkle_root: c0,
-            note_count: 8,
+            note_count: 512,
             delegation_cert_id: "cert-kb-01".into(),
             delegate_id: "del-klein-bench".into(),
             holder_pk: Some(holder_sk.verifying_key().to_bytes()),
@@ -221,16 +221,16 @@ fn main() {
     for i in 0..n_timing {
         let nonce_i = format!("klein-k3-{i}");
         let nonce_dig = nonce_context_digest(&nonce_i);
-        let note_j = (i as u32 % 8) + 1;
+        let note_j = i as u32 + 1;
         let (_, eta_i) =
-            derive_channel_nullifier_bytes(&s0, 1, note_j, 365, 8, &aud_dig, &nonce_dig, &cb);
+            derive_channel_nullifier_bytes(&s0, 1, note_j, 365, 512, &aud_dig, &nonce_dig, &cb);
         let proof = prove_ratchet_spend(
             &RatchetWitness { s0, note_j },
             &RatchetPublicStatement {
                 c0,
                 epoch_t: 1,
                 t_max: 365,
-                max_k: 8,
+                max_k: 512,
                 note_j,
                 aud_digest: aud_dig,
                 nonce_digest: nonce_dig,
@@ -246,7 +246,7 @@ fn main() {
                 proof,
                 epoch_t: 1,
                 t_max: 365,
-                max_k: 8,
+                max_k: 512,
                 note_j,
             },
             &mut spend_cbor,
@@ -297,7 +297,7 @@ fn main() {
             },
             epoch_t: 1,
             t_max: 365,
-            max_k: 8,
+            max_k: 512,
             note_j: 1,
         },
         &mut forged_cbor,

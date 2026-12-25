@@ -465,6 +465,7 @@ def main() -> int:
 
             # Issue 3 real stateless challenges on Node A & mint 3 real Plonky3FoldedSpend VPs
             # (STARK AIR uses 1-based note_j = 1, 2, 3 corresponding to ordinal indices 0, 1, 2)
+            state_with_note1_unspent = json.loads(json.dumps(state))
             challenges = []
             vps = []
             for idx in range(3):
@@ -568,6 +569,53 @@ def main() -> int:
                 f"OAuth token ({len(bearer0)} B b64url) on Node A -> cross-replica active=true on Node B -> Envoy 200 (sub={sub_hdr[:28]}...) / bad=401",
                 ms_tok0 + ms_in0 + ms_env_ok + ms_env_bad,
             )
+
+            # Note 1 was spent on Node A. Present it again under fresh challenges on both nodes.
+            for node_url in (NODE_A_URL, NODE_B_URL):
+                _, _, ch_body, _ = http_request(
+                    "POST",
+                    f"{node_url}/v1/auth/challenge",
+                    body=ch_req,
+                    headers={"Content-Type": "application/json"},
+                )
+                fresh_nonce = json.loads(ch_body)["nonce"]
+                reused = sdk.mint_single_pass_vp(
+                    state=state_with_note1_unspent,
+                    delegation_vc_hex=del_vc_hex,
+                    batch_manifest_vc_hex=batch_vc_hex,
+                    batch_id=batch_id,
+                    aud=aud,
+                    route_scope="/v1/oauth/token",
+                    nonce=fresh_nonce,
+                    channel_binding_hex=cb_hex,
+                )
+                assert reused["leaf_context"]["leaf_idx"] == vp0["leaf_context"]["leaf_idx"]
+                assert reused["nullifier_hex"] != vp0["nullifier_hex"]
+                _, _, raw, _ = http_request(
+                    "POST",
+                    f"{node_url}/v1/oauth/token",
+                    body=sdk.build_rfc8693_body(
+                        vp_cose_hex=reused["authorization_vp_hex"],
+                        aud=aud,
+                        nonce=fresh_nonce,
+                        channel_binding_hex=cb_hex,
+                        pqc_profile="plonky3-blake3",
+                        leaf_context=reused["leaf_context"],
+                        hw_epoch_token_hex=reused["hw_epoch_token_hex"],
+                    ),
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                )
+                _, _, raw, _ = http_request(
+                    "POST",
+                    f"{node_url}/v1/oauth/introspect",
+                    body=urllib.parse.urlencode({"token": json.loads(raw)["access_token"]}).encode(),
+                    headers={
+                        "Authorization": f"Bearer {RP_SECRET}",
+                        "Content-Type": "application/x-www-form-urlencoded",
+                    },
+                )
+                assert json.loads(raw)["active"] is False, f"spent note reused on {node_url}"
+            log_step("TEST-4b", "Spent note rejected under fresh challenges on Node A and Node B")
 
             # ------------------------------------------------------------------
             # Step 5: Cross-Node Replay Detection & Surgical Leaf Decoy Isolation

@@ -18,7 +18,7 @@ use torn_note_mesh::discovery::{xor_distance, PeerDescriptor};
 use torn_note_mesh::node::{MeshError, MeshNode};
 use torn_note_mesh::psi::reconcile_epoch;
 use torn_note_nullifier_registry::epoch::EpochWindow;
-use torn_note_nullifier_registry::registry::NullifierRegistry;
+use torn_note_nullifier_registry::registry::{note_spend_key, NullifierRegistry};
 use torn_note_nullifier_registry::surgical_decoy::{LeafAddress, SINGLE_PASS_TTL};
 use torn_note_server::{
     load_bootstrap_secrets_from, parse_bootstrap_mode, serve_proxy, serve_proxy_with_clock,
@@ -2240,16 +2240,7 @@ fn gap_015_live_tcp_two_node_hydration_readyz_and_decoy_broadcast() {
     };
 
     // 4. Verify L_1's nullifier is in Node B post-hydration, and presenting L_1 (replayed) or L_2 (decoyed) to B twists to -1!
-    let (_, eta_l1) = derive_channel_nullifier_bytes(
-        &s0,
-        1,
-        1,
-        365,
-        64,
-        &aud_context_digest(&aud),
-        &nonce_context_digest(&ch1.nonce),
-        &cb,
-    );
+    let eta_l1 = note_spend_key(&c0, 1, 1);
     assert!(
         shared_b.with_tenant("mesh2b", |t| t.adapter.registry.is_nullifier_spent(&eta_l1)),
         "Node B must have L_1 nullifier hydrated from Node A"
@@ -2338,16 +2329,7 @@ fn gap_015_live_tcp_two_node_hydration_readyz_and_decoy_broadcast() {
         ),
     );
     assert_eq!(st_t4, 200);
-    let (_, eta_l4) = derive_channel_nullifier_bytes(
-        &s0,
-        1,
-        4,
-        365,
-        64,
-        &aud_context_digest(&aud),
-        &nonce_context_digest(&ch4.nonce),
-        &cb,
-    );
+    let eta_l4 = note_spend_key(&c0, 1, 4);
     assert!(
         shared_b.with_tenant("mesh2b", |t| t.adapter.registry.is_nullifier_spent(&eta_l4)),
         "L_4 nullifier spent on Node A must be immediately replicated to Node B via /mesh/v1/nullifier-sync"

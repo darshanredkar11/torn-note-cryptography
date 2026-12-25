@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use ed25519_dalek::SigningKey;
 use torn_note_nullifier_registry::epoch::EpochWindow;
-use torn_note_nullifier_registry::registry::NullifierRegistry;
+use torn_note_nullifier_registry::registry::{epochless_note_spend_key, NullifierRegistry};
 use torn_note_nullifier_registry::surgical_decoy::{LeafAddress, SurgicalDecoyTable};
 use torn_note_trust_log::policy::{BatchManifest, DelegationCert, TrustLogEvent};
 use torn_note_trust_log::service::TrustLog;
@@ -220,7 +220,8 @@ fn hash_native_default_profile_is_compact_under_2kb_fast_and_enforces_decoy_and_
     )
     .unwrap();
     let cap_verify_elapsed = t_ver_cap.elapsed();
-    assert_eq!(cap_receipt.eta, eta1);
+    assert_eq!(cap_receipt.eta, epochless_note_spend_key(&batch.c0, 1));
+    assert_eq!(cap_summary.nullifier, eta1);
     assert_eq!(cap_summary.note_index, 1);
     assert!(
         cap_verify_elapsed.as_millis() < 25,
@@ -263,6 +264,46 @@ fn hash_native_default_profile_is_compact_under_2kb_fast_and_enforces_decoy_and_
         replay_err.to_string().contains("DoubleSpendConflict"),
         "expected DoubleSpendConflict rejection, got: {replay_err}"
     );
+
+    // Spent note #1 stays spent under a fresh nonce, and under another claimed in-window epoch.
+    for claimed_epoch in [1u32, 2] {
+        let fresh_nonce = format!("tn4_hn_fresh_{claimed_epoch}");
+        let fresh_dig = nonce_context_digest(&fresh_nonce);
+        let (reused, eta_reused) =
+            prove_hash_native_spend(&batch, claimed_epoch, 1, &aud_dig, &fresh_dig, &cb).unwrap();
+        assert_ne!(eta_reused, eta1);
+        let cap_reused = issue_hash_native_capability_token(
+            &holder_sk,
+            fresh_nonce.as_str(),
+            aud,
+            cb,
+            derive_channel_bound_tx_digest(&action, aud, &fresh_nonce, &cb),
+            "hn-batch-1",
+            batch.c0,
+            eta_reused,
+            &reused,
+        )
+        .unwrap();
+        let err = verify_and_spend_hash_native_capability(
+            &cap_reused,
+            &anchor,
+            &fresh_nonce,
+            aud,
+            &cb,
+            &action,
+            Some((claimed_epoch as u64, &win, None)),
+            &root_pk,
+            &log_pk,
+            origin,
+            &policy,
+            &rev_view,
+            &mut reg,
+            now_ms + 7,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("DoubleSpendConflict"), "got: {err}");
+    }
 
     // AiTM wrong audience rejects cleanly on capability token.
     let (hn_aitm, eta_aitm) =
@@ -370,7 +411,7 @@ fn hash_native_default_profile_is_compact_under_2kb_fast_and_enforces_decoy_and_
     )
     .unwrap();
     let verify_elapsed = t_ver0.elapsed();
-    assert_eq!(receipt1.eta, eta3);
+    assert_eq!(receipt1.eta, epochless_note_spend_key(&batch.c0, 3));
     assert!(
         verify_elapsed.as_millis() < 25,
         "HashNative verify took too long: {verify_elapsed:?}"

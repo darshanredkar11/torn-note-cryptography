@@ -109,20 +109,20 @@ fn setup_klein_fixture() -> KleinTestFixture {
     let aud_dig = aud_context_digest(aud);
     let nonce_dig = nonce_context_digest(nonce);
     let (c0, valid_eta) =
-        derive_channel_nullifier_bytes(&s0, 1, 1, 365, 8, &aud_dig, &nonce_dig, &cb);
+        derive_channel_nullifier_bytes(&s0, 1, 1, 365, 32, &aud_dig, &nonce_dig, &cb);
 
     let cert = DelegationCert::sign(
         &root_sk,
         "del-klein",
         delegate_sk.verifying_key().to_bytes(),
-        16,
+        32,
         4,
         "auth:passwordless",
         now_ms + 3_600_000,
         1,
     );
     let batch_id = "batch-klein-01".to_string();
-    let batch = BatchManifest::sign(&delegate_sk, "del-klein", &batch_id, 0, 8, c0);
+    let batch = BatchManifest::sign(&delegate_sk, "del-klein", &batch_id, 0, 32, c0);
 
     let mut wrefs: Vec<&mut Witness> = witnesses.iter_mut().collect();
     let de = log.append_with_witnesses(TrustLogEvent::Delegate(cert.clone()), &mut wrefs, now_ms).unwrap();
@@ -138,7 +138,7 @@ fn setup_klein_fixture() -> KleinTestFixture {
             cert_id: "cert-klein-01".into(),
             delegate_id: cert.delegate_id,
             delegate_pk: cert.delegate_pk,
-            max_note_count: 16,
+            max_note_count: 32,
             max_batches: 4,
             scope: cert.asset_scope,
             revocation_epoch: 1,
@@ -160,7 +160,7 @@ fn setup_klein_fixture() -> KleinTestFixture {
             batch_id: batch_id.clone(),
             batch_seq: 0,
             merkle_root: c0,
-            note_count: 8,
+            note_count: 32,
             delegation_cert_id: "cert-klein-01".into(),
             delegate_id: "del-klein".into(),
             holder_pk: Some(holder_sk.verifying_key().to_bytes()),
@@ -178,7 +178,7 @@ fn setup_klein_fixture() -> KleinTestFixture {
         c0,
         epoch_t: 1,
         t_max: 365,
-        max_k: 8,
+        max_k: 32,
         note_j: 1,
         aud_digest: aud_dig,
         nonce_digest: nonce_dig,
@@ -192,7 +192,7 @@ fn setup_klein_fixture() -> KleinTestFixture {
             proof,
             epoch_t: 1,
             t_max: 365,
-            max_k: 8,
+            max_k: 32,
             note_j: 1,
         },
         &mut spend_cbor,
@@ -313,7 +313,7 @@ fn gate_k1_wire_length_and_entropy_indistinguishability() {
             },
             epoch_t: 1,
             t_max: 365,
-            max_k: 8,
+            max_k: 32,
             note_j: 1,
         },
         &mut forged_cbor,
@@ -501,21 +501,21 @@ fn gate_k3_constant_time_orientation_flip_indistinguishability() {
         let (_, eta_i) = derive_channel_nullifier_bytes(
             &f.s0,
             1,
-            (i as u32 % 8) + 1,
+            i as u32 + 1,
             365,
-            8,
+            32,
             &aud_dig,
             &nonce_dig,
             &f.cb,
         );
         let proof = prove_ratchet_spend(
-            &RatchetWitness { s0: f.s0, note_j: (i as u32 % 8) + 1 },
+            &RatchetWitness { s0: f.s0, note_j: i as u32 + 1 },
             &RatchetPublicStatement {
                 c0: f.c0,
                 epoch_t: 1,
                 t_max: 365,
-                max_k: 8,
-                note_j: (i as u32 % 8) + 1,
+                max_k: 32,
+                note_j: i as u32 + 1,
                 aud_digest: aud_dig,
                 nonce_digest: nonce_dig,
                 channel_binding: f.cb,
@@ -530,8 +530,8 @@ fn gate_k3_constant_time_orientation_flip_indistinguishability() {
                 proof,
                 epoch_t: 1,
                 t_max: 365,
-                max_k: 8,
-                note_j: (i as u32 % 8) + 1,
+                max_k: 32,
+                note_j: i as u32 + 1,
             },
             &mut spend_cbor,
         )
@@ -646,7 +646,7 @@ fn gate_k4_neck_self_intersection_trust_log_and_crl_feedback() {
             batch_id: f.batch_id.clone(),
             batch_seq: 0,
             merkle_root: f.c0,
-            note_count: 8,
+            note_count: 32,
             delegation_cert_id: "rogue-cert".into(),
             delegate_id: "rogue-del".into(),
             holder_pk: Some(rogue_sk.verifying_key().to_bytes()),
@@ -763,7 +763,7 @@ fn gate_k4_neck_self_intersection_trust_log_and_crl_feedback() {
             },
             epoch_t: 1,
             t_max: 365,
-            max_k: 8,
+            max_k: 32,
             note_j: 1,
         },
         &mut forged_cbor,

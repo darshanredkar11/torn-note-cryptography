@@ -5,7 +5,9 @@ use coset::{CoseSign1, CoseSign1Builder, HeaderBuilder, TaggedCborSerializable};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use thiserror::Error;
 use torn_note_nullifier_registry::epoch::{EpochGate, EpochWindow};
-use torn_note_nullifier_registry::registry::NullifierRegistry;
+use torn_note_nullifier_registry::registry::{
+    epochless_note_spend_key, note_spend_key, NullifierRegistry,
+};
 use torn_note_nullifier_registry::shard::{RegistryError, SpendReceipt};
 use torn_note_nullifier_registry::surgical_decoy::{
     AddressBlindLeafContext, LeafAddress, SurgicalDecoyTable,
@@ -767,6 +769,25 @@ pub fn verify_vc_chain_anchor(
     })
 }
 
+/// Note coordinates established by a verified proof. `epoch_proven` is false when the proof does
+/// not itself bind the epoch (Hash-Native leaves), so the epoch cannot distinguish two spends.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct VerifiedNoteCoords {
+    pub epoch_t: u64,
+    pub note_j: u64,
+    pub epoch_proven: bool,
+}
+
+impl VerifiedNoteCoords {
+    fn spend_key(&self, c0: &[u8; 32]) -> [u8; 32] {
+        if self.epoch_proven {
+            note_spend_key(c0, self.epoch_t, self.note_j)
+        } else {
+            epochless_note_spend_key(c0, self.note_j)
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn enforce_decoy_and_commit(
     c0: &[u8; 32],
@@ -774,7 +795,7 @@ pub(crate) fn enforce_decoy_and_commit(
     tx_digest: [u8; 32],
     batch_id: &str,
     note_index: usize,
-    verified_coords: Option<(u64, u64)>,
+    verified_coords: Option<VerifiedNoteCoords>,
     expected_aud: &str,
     epoch_check: Option<EpochCheck<'_>>,
     decoy_policy: Option<AuthoritativeDecoyPolicy<'_>>,
@@ -785,8 +806,8 @@ pub(crate) fn enforce_decoy_and_commit(
     }
 
     if let Some(dp) = decoy_policy {
-        let (auth_epoch, auth_note_idx) = if let Some((ep, j)) = verified_coords {
-            (ep, j)
+        let (auth_epoch, auth_note_idx) = if let Some(coords) = verified_coords {
+            (coords.epoch_t, coords.note_j)
         } else {
             let ep = epoch_check
                 .as_ref()
@@ -822,6 +843,11 @@ pub(crate) fn enforce_decoy_and_commit(
                 ));
             }
         }
+    }
+
+    // Proven notes are single use across every challenge, not just per nullifier.
+    if let Some(coords) = verified_coords {
+        return Ok(registry.spend_note_once(coords.spend_key(c0), tx_digest, batch_id, epoch_check)?);
     }
 
     let receipt = if let Some((note_epoch, win, gate)) = epoch_check {
@@ -928,7 +954,7 @@ fn verify_and_spend_vp_inner(
         )));
     }
     let mut stark_context_verified = false;
-    let mut verified_stark_coords: Option<(u64, u64)> = None;
+    let mut verified_stark_coords: Option<VerifiedNoteCoords> = None;
     if let Ok(v2_proof) = ciborium::de::from_reader::<SpendProofV2, _>(inner.spend_proof.as_slice()) {
         let cb_for_air = match (channel_check, vp.channel_binding) {
             (Some((expected_cb, _, _)), Some(vp_cb)) if vp_cb == *expected_cb => *expected_cb,
@@ -986,7 +1012,11 @@ fn verify_and_spend_vp_inner(
                     ))
                 })?;
                 stark_context_verified = true;
-                verified_stark_coords = Some((epoch_t as u64, note_j as u64));
+                verified_stark_coords = Some(VerifiedNoteCoords {
+                    epoch_t: epoch_t as u64,
+                    note_j: note_j as u64,
+                    epoch_proven: true,
+                });
             }
             SpendProofV2::Plonky3FoldedSpend {
                 checkpoint,
@@ -1050,7 +1080,11 @@ fn verify_and_spend_vp_inner(
                     ))
                 })?;
                 stark_context_verified = true;
-                verified_stark_coords = Some((checkpoint.epoch_t as u64, note_j as u64));
+                verified_stark_coords = Some(VerifiedNoteCoords {
+                    epoch_t: checkpoint.epoch_t as u64,
+                    note_j: note_j as u64,
+                    epoch_proven: true,
+                });
             }
             SpendProofV2::HashNative(hn) => {
                 if (hn.max_k as u64) > batch_vc.credential_subject.note_count
@@ -1080,7 +1114,11 @@ fn verify_and_spend_vp_inner(
                     &inner.nullifier,
                 )?;
                 stark_context_verified = true;
-                verified_stark_coords = Some((hn.epoch_t as u64, hn.note_j as u64));
+                verified_stark_coords = Some(VerifiedNoteCoords {
+                    epoch_t: hn.epoch_t as u64,
+                    note_j: hn.note_j as u64,
+                    epoch_proven: false,
+                });
             }
         }
     } else {

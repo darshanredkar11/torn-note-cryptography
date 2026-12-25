@@ -297,7 +297,7 @@ impl EpochSyncTarget for MeshNode {
     ) -> Result<usize, RegistryError> {
         let mut applied = 0usize;
         for receipt in receipts {
-            if self.state_registry.import_epoch_record(epoch_t, receipt)? {
+            if self.state_registry.merge_epoch_record(epoch_t, receipt)? {
                 applied += 1;
             }
         }

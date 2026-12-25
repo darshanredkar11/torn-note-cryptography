@@ -7,7 +7,7 @@ use torn_note_trust_log::witness::WitnessPolicy;
 
 use crate::cose_vcdm::{
     check_revocation_view_for_anchor, enforce_decoy_and_commit, AuthoritativeDecoyPolicy,
-    EpochCheck, RevocationView, VcError, VerifiedVcAnchor,
+    EpochCheck, RevocationView, VcError, VerifiedNoteCoords, VerifiedVcAnchor,
 };
 use crate::did::ed25519_pk_to_did_key;
 use crate::models::{
@@ -652,7 +652,11 @@ pub fn verify_and_spend_hash_native_capability(
         frame.tx_digest,
         &anchor.batch_id,
         frame.note_j as usize,
-        Some((frame.epoch_t as u64, frame.note_j as u64)),
+        Some(VerifiedNoteCoords {
+            epoch_t: frame.epoch_t as u64,
+            note_j: frame.note_j as u64,
+            epoch_proven: false,
+        }),
         expected_aud,
         epoch_check,
         decoy_policy,

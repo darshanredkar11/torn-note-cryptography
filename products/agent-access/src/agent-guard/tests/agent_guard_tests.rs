@@ -14,7 +14,7 @@ use torn_note_vc_envelope::hash_native::{
 };
 
 use torn_note_agent_guard::{
-    b64url_decode, canonicalize_json, derive_mcp_action_context, McpAgentAccessGuard,
+    b64url_decode, canonicalize_json, canonicalize_json_str, derive_mcp_action_context, McpAgentAccessGuard,
     McpHttpGateway, McpTransactionRequest,
 };
 
@@ -79,6 +79,31 @@ fn agent_guard_enforces_single_use_mcp_txn_token_args_binding_and_surgical_decoy
             .orientation,
         Orientation::RealPlusOne
     );
+
+    // 1b. Spent note #1 stays spent under a fresh nonce, and under another claimed in-window epoch.
+    for claimed_epoch in [1u32, 2] {
+        let nonce = format!("mcp-nonce-reuse-{claimed_epoch}");
+        let (aud_r, non_r, _) = derive_mcp_action_context(
+            aud,
+            &nonce,
+            &req1.tool_name,
+            &canonicalize_json_str(&req1.args_canonical_json).unwrap(),
+            &req1.agent_session_id,
+            req1.step_index,
+        );
+        let (proof_r, eta_r) =
+            prove_hash_native_spend(&batch, claimed_epoch, 1, &aud_r, &non_r, &cb).unwrap();
+        assert_ne!(eta_r, req1.nullifier);
+        let reuse = McpTransactionRequest {
+            nonce,
+            nullifier: eta_r,
+            proof: proof_r,
+            ..req1.clone()
+        };
+        let (_, txn) = guard.authorize_tool_call(&reuse, 300_000).unwrap();
+        assert!(txn.is_none(), "note reuse authorized a second tool call");
+    }
+    assert_eq!(guard.registry.total_retained_nullifiers(), 1);
 
     // 2. Argument tampering on note #2 -> twists silently to -1, 0 writes
     let (aud_d2, non_d2, _) = derive_mcp_action_context(

@@ -234,7 +234,6 @@ impl NullifierShard {
                 }
                 WalEntry::Commit { note_epoch, receipt } => {
                     let eta = receipt.eta;
-                    let existed = shard.records.contains_key(&eta);
                     shard.records.insert(
                         eta,
                         NullifierRecord {
@@ -243,11 +242,9 @@ impl NullifierShard {
                             receipt,
                         },
                     );
-                    if !existed {
-                        let bucket = shard.epoch_buckets.entry(note_epoch).or_default();
-                        if !bucket.contains(&eta) {
-                            bucket.push(eta);
-                        }
+                    let bucket = shard.epoch_buckets.entry(note_epoch).or_default();
+                    if !bucket.contains(&eta) {
+                        bucket.push(eta);
                     }
                     if !shard.unanchored_etas.contains(&eta) {
                         shard.unanchored_etas.push(eta);
@@ -394,6 +391,41 @@ impl NullifierShard {
         Ok(true)
     }
 
+    /// Merge a peer receipt during set reconciliation, where only "is this key spent" must agree.
+    ///
+    /// Two partitioned nodes can each accept the same note, leaving different receipts under one
+    /// spend key. The key is spent on both sides, so keep the local receipt and converge instead of
+    /// failing hydration. Returns `Ok(true)` if the key was newly learned.
+    pub fn merge_epoch_record(
+        &mut self,
+        note_epoch: u64,
+        receipt: SpendReceipt,
+    ) -> Result<bool, RegistryError> {
+        let eta = receipt.eta;
+        let Some(local) = self.records.get(&eta).map(|r| r.receipt.clone()) else {
+            return self.import_epoch_record(note_epoch, receipt);
+        };
+        if note_epoch < self.min_retained_epoch {
+            return Ok(false);
+        }
+        receipt.verify()?;
+        // The peer may have spent it under another epoch bucket; membership must match for Psi_t.
+        let known = self
+            .epoch_buckets
+            .get(&note_epoch)
+            .is_some_and(|b| b.contains(&eta));
+        if !known {
+            if let Some(wal) = &mut self.wal {
+                wal.append(&WalEntry::Commit {
+                    note_epoch,
+                    receipt: local,
+                })?;
+            }
+            self.epoch_buckets.entry(note_epoch).or_default().push(eta);
+        }
+        Ok(false)
+    }
+
     pub fn unanchored_count(&self) -> usize {
         self.unanchored_etas.len()
     }
@@ -421,10 +453,18 @@ impl NullifierShard {
             .range(..new_floor)
             .map(|(k, _)| *k)
             .collect();
+        let expired: Vec<[u8; 32]> = expired_keys
+            .iter()
+            .filter_map(|k| self.epoch_buckets.remove(k))
+            .flatten()
+            .collect();
         let mut evicted = 0usize;
-        for epoch_key in expired_keys {
-            if let Some(etas) = self.epoch_buckets.remove(&epoch_key) {
-                for eta in etas {
+        if !expired.is_empty() {
+            // A key merged into a later bucket stays spent until that bucket expires too.
+            let retained: std::collections::HashSet<[u8; 32]> =
+                self.epoch_buckets.values().flatten().copied().collect();
+            for eta in expired {
+                if !retained.contains(&eta) {
                     if self.records.remove(&eta).is_some() {
                         evicted += 1;
                     }

@@ -115,7 +115,7 @@ fn setup_adapter_fixture(with_padder: bool) -> AdapterFixture {
         1,
         1,
         365,
-        8,
+        128,
         &aud_dig,
         &nonce_context_digest("init"),
         &cb,
@@ -125,13 +125,13 @@ fn setup_adapter_fixture(with_padder: bool) -> AdapterFixture {
         &root_sk,
         "adp-delegate-1",
         del_sk.verifying_key().to_bytes(),
-        16,
+        128,
         8,
         "oidc:passwordless",
         now_ms + 3_600_000,
         1,
     );
-    let batch = BatchManifest::sign(&del_sk, "adp-delegate-1", "adp-batch-1", 0, 8, c0);
+    let batch = BatchManifest::sign(&del_sk, "adp-delegate-1", "adp-batch-1", 0, 128, c0);
     let mut wrefs: Vec<&mut Witness> = witnesses.iter_mut().collect();
     let del_entry = log
         .append_with_witnesses(TrustLogEvent::Delegate(cert.clone()), &mut wrefs, now_ms)
@@ -150,7 +150,7 @@ fn setup_adapter_fixture(with_padder: bool) -> AdapterFixture {
             cert_id: "adp-cert-1".to_string(),
             delegate_id: cert.delegate_id,
             delegate_pk: cert.delegate_pk,
-            max_note_count: 16,
+            max_note_count: 128,
             max_batches: 8,
             scope: cert.asset_scope,
             revocation_epoch: 1,
@@ -172,7 +172,7 @@ fn setup_adapter_fixture(with_padder: bool) -> AdapterFixture {
             batch_id: "adp-batch-1".to_string(),
             batch_seq: 0,
             merkle_root: c0,
-            note_count: 8,
+            note_count: 128,
             delegation_cert_id: "adp-cert-1".to_string(),
             delegate_id: "adp-delegate-1".to_string(),
             holder_pk: Some(holder_sk.verifying_key().to_bytes()),
@@ -240,7 +240,7 @@ fn mint_valid_vp(fix: &AdapterFixture, nonce: &str, note_j: u32, hash: OuterHash
         1,
         note_j,
         365,
-        8,
+        128,
         &aud_dig,
         &nonce_dig,
         &fix.cb,
@@ -254,7 +254,7 @@ fn mint_valid_vp(fix: &AdapterFixture, nonce: &str, note_j: u32, hash: OuterHash
             c0: fix.c0,
             epoch_t: 1,
             t_max: 365,
-            max_k: 8,
+            max_k: 128,
             note_j,
             aud_digest: aud_dig,
             nonce_digest: nonce_dig,
@@ -271,7 +271,7 @@ fn mint_valid_vp(fix: &AdapterFixture, nonce: &str, note_j: u32, hash: OuterHash
             proof,
             epoch_t: 1,
             t_max: 365,
-            max_k: 8,
+            max_k: 128,
             note_j,
         },
         &mut spend_cbor,
@@ -348,7 +348,7 @@ fn gate_a1_rfc8693_wire_indistinguishability_and_zero_rejection_oracle() {
                 channel_binding: hex::encode(fix.cb),
             })
             .expect("challenge");
-        let vp = mint_valid_vp(&fix, &chall.nonce, ((i % 8) + 1) as u32, OuterHash::Blake3);
+        let vp = mint_valid_vp(&fix, &chall.nonce, (i + 1) as u32, OuterHash::Blake3);
         let (status, raw, body) = post_form_token_exchange(
             &mut fix.adapter,
             &vp,
@@ -757,7 +757,7 @@ fn gate_a3_resource_server_isolation_and_neck_revocation() {
             },
             epoch_t: 1,
             t_max: 365,
-            max_k: 8,
+            max_k: 128,
             note_j: 2,
         },
         &mut forged_stark,
@@ -1940,4 +1940,37 @@ fn gap_032_real_sessions_cache_stays_bounded_under_load() {
     .unwrap();
     assert!(intro.active, "sealed 203 B bearer token must remain introspectable after cache eviction");
     assert_eq!(intro.aud.as_deref(), Some(fix.aud));
+}
+
+/// One note is worth one login, however many fresh challenges it is presented under.
+#[test]
+fn same_note_under_fresh_challenges_is_spent_once() {
+    let mut fix = setup_adapter_fixture(false);
+    let mut accepted = Vec::new();
+    for (i, note_j) in [1u32, 1, 1, 2, 1, 2].into_iter().enumerate() {
+        let chall = fix
+            .adapter
+            .issue_challenge_at(
+                ChallengeRequest {
+                    aud: fix.aud.to_string(),
+                    channel_binding: hex::encode(fix.cb),
+                },
+                fix.now_ms + i as u64,
+            )
+            .expect("challenge");
+        let vp = mint_valid_vp(&fix, &chall.nonce, note_j, OuterHash::Blake3);
+        let sessions_before = fix.adapter.real_session_count();
+        let (status, _, _) = post_form_token_exchange(
+            &mut fix.adapter,
+            &vp,
+            fix.aud,
+            &chall.nonce,
+            &fix.cb,
+            fix.now_ms + i as u64,
+        );
+        assert_eq!(status, 200, "reuse must not create a status-code oracle");
+        accepted.push(fix.adapter.real_session_count() > sessions_before);
+    }
+    assert_eq!(accepted, [true, false, false, true, false, false]);
+    assert_eq!(fix.adapter.nullifier_count(), 2);
 }
