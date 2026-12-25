@@ -1,12 +1,14 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
+use std::sync::mpsc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use torn_note_nullifier_registry::shard::SpendReceipt;
 
 pub const MESH_HTTP_TIMEOUT: Duration = Duration::from_secs(2);
+pub const MESH_CLAIM_TIMEOUT: Duration = Duration::from_secs(1);
 pub const HEADER_MESH_AUTH: &str = "x-tornnote-mesh-auth";
 
 const DNS_TYPE_SRV: u16 = 33;
@@ -56,6 +58,15 @@ pub struct MeshNullifierSyncRequest {
     pub tenant_id: String,
     pub note_epoch: u64,
     pub receipt: SpendReceipt,
+}
+
+/// Answer to `POST /mesh/v1/note-claim`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MeshNoteClaimResponse {
+    /// True only if this node had never seen the note spent and has now durably recorded it.
+    pub granted: bool,
+    /// Random per-process id, so one node reached through two addresses is counted once.
+    pub instance_id: String,
 }
 
 #[derive(Debug, Clone)]
@@ -406,6 +417,50 @@ pub fn post_mesh_json<T: Serialize>(
         .ok_or_else(|| "missing HTTP status code from mesh peer".to_string())?;
     let resp_body = raw[split_pos + 4..].to_vec();
     Ok((status, resp_body))
+}
+
+/// Ask every peer to claim a note this node has just spent, returning true once `needed` distinct
+/// peers granted it. Any two majorities share a node, and a node grants a note once, so at most one
+/// of several simultaneous spends across the cluster can succeed.
+///
+/// Every peer is contacted even after the outcome is known, so all of them learn the spend.
+pub fn claim_note_with_peers(
+    peers: &[String],
+    own_instance_id: &str,
+    mesh_auth_key: &[u8; 32],
+    claim: &MeshNullifierSyncRequest,
+    needed: usize,
+) -> bool {
+    let (tx, rx) = mpsc::channel();
+    for peer in peers {
+        let (tx, peer, key, claim) = (tx.clone(), peer.clone(), *mesh_auth_key, claim.clone());
+        std::thread::spawn(move || {
+            let answer = post_mesh_json(
+                &peer,
+                "/mesh/v1/note-claim",
+                &claim,
+                &key,
+                MESH_CLAIM_TIMEOUT,
+            )
+            .ok()
+            .filter(|(status, _)| *status == 200)
+            .and_then(|(_, body)| serde_json::from_slice::<MeshNoteClaimResponse>(&body).ok());
+            let _ = tx.send(answer);
+        });
+    }
+    drop(tx);
+
+    let mut granted = BTreeSet::new();
+    while granted.len() < needed {
+        match rx.recv() {
+            Ok(Some(a)) if a.granted && a.instance_id != own_instance_id => {
+                granted.insert(a.instance_id);
+            }
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    }
+    true
 }
 
 pub fn dispatch_mesh_pushes(

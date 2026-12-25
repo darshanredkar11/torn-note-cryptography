@@ -30,6 +30,8 @@ pub enum BootstrapError {
     WeakSecret(&'static str),
     #[error("secret `{0}` must be valid 64-char hex (32 bytes)")]
     MalformedHexSecret(&'static str),
+    #[error("TORN_CLUSTER_SIZE must be the total number of nodes (>= 1) when TORN_MESH_HEADLESS_SRV is set")]
+    InvalidClusterSize,
     #[error("OS CSPRNG failure: {0}")]
     Csprng(String),
 }
@@ -46,6 +48,8 @@ pub struct ServerBootstrapSecrets {
     pub wal_dir: Option<PathBuf>,
     pub mesh_peers: Vec<String>,
     pub mesh_headless_srv: Option<String>,
+    /// Total cluster size including this node (`TORN_CLUSTER_SIZE`).
+    pub cluster_size: Option<usize>,
     pub padder_floor_us: u64,
     pub disable_padder: bool,
     pub max_concurrent_requests: usize,
@@ -222,6 +226,13 @@ pub fn load_bootstrap_secrets_with_args_from(
     let mesh_peers = parse_mesh_peers_env(&get_env);
     let mesh_headless_srv = parse_optional_env_string("TORN_MESH_HEADLESS_SRV", &get_env);
 
+    let cluster_size = parse_optional_env_string("TORN_CLUSTER_SIZE", &get_env)
+        .map(|v| v.parse::<usize>().ok().filter(|n| *n > 0).ok_or(BootstrapError::InvalidClusterSize))
+        .transpose()?;
+    if mesh_headless_srv.is_some() && cluster_size.is_none() {
+        return Err(BootstrapError::InvalidClusterSize);
+    }
+
     match mode {
         BootstrapMode::DevEphemeral => {
             let admin_token = hex::encode(csprng_32()?);
@@ -242,6 +253,7 @@ pub fn load_bootstrap_secrets_with_args_from(
                 wal_dir,
                 mesh_peers,
                 mesh_headless_srv,
+                cluster_size,
                 padder_floor_us,
                 disable_padder,
                 max_concurrent_requests,
@@ -280,6 +292,7 @@ pub fn load_bootstrap_secrets_with_args_from(
                 wal_dir,
                 mesh_peers,
                 mesh_headless_srv,
+                cluster_size,
                 padder_floor_us,
                 disable_padder,
                 max_concurrent_requests,

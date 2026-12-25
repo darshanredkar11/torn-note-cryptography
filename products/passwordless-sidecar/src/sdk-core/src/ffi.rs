@@ -1,6 +1,7 @@
 use core::slice;
 use core::sync::atomic::{compiler_fence, Ordering};
 
+use torn_note_adapter::codec::b64url_encode;
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 use torn_note_nullifier_registry::surgical_decoy::AddressBlindLeafContext;
@@ -8,7 +9,7 @@ use zeroize::Zeroize;
 
 use crate::{
     advance_epoch_with_hw_gate, build_rfc8693_token_exchange_body_with_hw,
-    derive_fido2_channel_binding, enroll_device, enroll_device_with_hw_gate,
+    derive_fido2_channel_binding, sign_pq_login_proof, enroll_device, enroll_device_with_hw_gate,
     hardware_epoch_signing_key_from_seed, mint_single_pass_vp, DeviceState, HashProfile,
 };
 
@@ -160,6 +161,7 @@ struct EnrollWithHwFfiInput {
 struct EnrollWithHwFfiResponse {
     state: DeviceState,
     holder_pk_hex: String,
+    holder_pq_pk_hex: String,
     hw_signing_key_hex: String,
     hw_verifying_key_hex: String,
 }
@@ -252,9 +254,11 @@ pub unsafe extern "C" fn torn_note_sdk_enroll_device_with_hw_gate(
         };
         seed.zeroize();
         let holder_pk_hex = hex::encode(state.holder_signing_key().verifying_key().to_bytes());
+        let holder_pq_pk_hex = hex::encode(state.holder_pq_signing_key().public_key_bytes());
         let out = EnrollWithHwFfiResponse {
             state,
             holder_pk_hex,
+            holder_pq_pk_hex,
             hw_signing_key_hex,
             hw_verifying_key_hex,
         };
@@ -351,6 +355,9 @@ struct MintFfiRequest {
     route_scope: String,
     nonce: String,
     channel_binding_hex: String,
+    /// Certificate returned at enrollment. When present, the response carries `pq_proof_hex`.
+    #[serde(default)]
+    pq_enrollment_cert_hex: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -362,6 +369,8 @@ struct MintFfiResponse {
     leaf_context: AddressBlindLeafContext,
     pqc_profile: String,
     hw_epoch_token_hex: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pq_proof_hex: Option<String>,
 }
 
 /// C-ABI / UniFFI minting boundary taking JSON `MintFfiRequest` and returning updated `DeviceState` + COSE VP hex.
@@ -403,7 +412,20 @@ pub unsafe extern "C" fn torn_note_sdk_mint_single_pass_vp(
             cb,
         ) {
             Ok(minted) => {
+                let pq_proof_hex = match req.pq_enrollment_cert_hex.as_deref() {
+                    None => None,
+                    Some(cert_hex) => {
+                        let Ok(cert) = hex::decode(cert_hex.trim()) else {
+                            return err_buf(9, "invalid pq_enrollment_cert_hex");
+                        };
+                        match sign_pq_login_proof(&req.state, &minted, &cert, &req.aud, &req.nonce, &cb) {
+                            Ok(proof) => Some(hex::encode(proof)),
+                            Err(e) => return err_buf(9, &e.to_string()),
+                        }
+                    }
+                };
                 let out = MintFfiResponse {
+                    pq_proof_hex,
                     updated_state: req.state,
                     authorization_vp_hex: hex::encode(minted.authorization_vp_cose),
                     tx_digest_hex: hex::encode(minted.tx_digest),
@@ -432,6 +454,8 @@ struct BuildBodyFfiRequest {
     leaf_context: Option<AddressBlindLeafContext>,
     #[serde(default)]
     hw_epoch_token_hex: Option<String>,
+    #[serde(default)]
+    pq_proof_hex: Option<String>,
 }
 
 /// C-ABI / UniFFI RFC 8693 POST body formatter.
@@ -465,7 +489,7 @@ pub unsafe extern "C" fn torn_note_sdk_build_rfc8693_token_exchange_body(
             },
             _ => None,
         };
-        ok_buf(build_rfc8693_token_exchange_body_with_hw(
+        let mut body = build_rfc8693_token_exchange_body_with_hw(
             &vp,
             &req.aud,
             &req.nonce,
@@ -473,7 +497,15 @@ pub unsafe extern "C" fn torn_note_sdk_build_rfc8693_token_exchange_body(
             &req.pqc_profile,
             req.leaf_context.as_ref(),
             hw_tok.as_deref(),
-        ))
+        );
+        if let Some(proof_hex) = req.pq_proof_hex.as_deref().filter(|h| !h.trim().is_empty()) {
+            let Ok(proof) = hex::decode(proof_hex.trim()) else {
+                return err_buf(7, "invalid pq_proof_hex");
+            };
+            body.extend_from_slice(b"&pq_proof=");
+            body.extend_from_slice(b64url_encode(&proof).as_bytes());
+        }
+        ok_buf(body)
     })
 }
 

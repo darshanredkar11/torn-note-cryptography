@@ -122,3 +122,22 @@ All tenant-scoped endpoints enforce bounded concurrency (`TORN_MAX_CONCURRENT_RE
 | `GET /admin/v1/siem` | Requires `Authorization: Bearer <TORN_ADMIN_TOKEN>` (`401` otherwise); JSON array of `SiemEvent` records |
 | `GET / POST /v1/envoy/ext-authz` | Fail-closed Envoy gateway check (`200 OK` strictly when Bearer introspects `active: true`, `401 Unauthorized` otherwise) |
 | `POST /mesh/v1/{reconcile,decoy-sync,nullifier-sync}` | Internal cluster sync endpoints authenticated via constant-time `X-TornNote-Mesh-Auth` keyed BLAKE3 MAC |
+
+## Post-Quantum Login Proof (`pq_proof`)
+
+Required by `torn-note-server` on `POST /v1/oauth/token`, as a base64url form field or, for `application/cose` bodies, the `X-TornNote-PQ-Proof` header. All signatures are ML-DSA-65 (FIPS 204). Fixed layout, 8,674 bytes:
+
+| Bytes | Field |
+|---|---|
+| 32 | `C_0` |
+| 32 | Ed25519 key attesting this device's epoch counter |
+| 8 | Expiry, Unix ms, big-endian |
+| 1952 | Device ML-DSA-65 public key |
+| 3309 | Issuer signature over the fields above, context `TORN-PQ/enrollment-cert/v1` |
+| 3309 | Device signature, context `TORN-PQ/login/v1` |
+
+The device signs `BLAKE3(vp_cose)`, `aud`, `nonce`, `channel_binding` and `hw_epoch_token`, each prefixed with its length as a big-endian `u32`. The first five fields are `pq_enrollment_cert_hex` from `/admin/v1/enroll`. An absent or invalid proof is answered like any refused login: `200` with a shadow token.
+
+## Cluster Spend Agreement (`POST /mesh/v1/note-claim`)
+
+Takes the same body as `/mesh/v1/nullifier-sync` and returns `{ "granted": bool, "instance_id": string }`. A node grants a note once, durably, and only when hydrated. A login needs `cluster size / 2` (rounded down) grants from other nodes.

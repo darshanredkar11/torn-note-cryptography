@@ -269,6 +269,9 @@ fn handle_oauth_token_post(
             let hw_epoch_token = header_get(&req.headers, "x-tornnote-hw-epoch-token")
                 .and_then(|h| hex::decode(h.trim()).ok());
 
+            let pq_proof = header_get(&req.headers, "x-tornnote-pq-proof")
+                .and_then(|h| b64url_decode(h.trim()).ok());
+
             TokenExchangeInput {
                 grant_type: GRANT_TYPE_TOKEN_EXCHANGE.to_string(),
                 subject_token_type: SUBJECT_TOKEN_TYPE_COSE_VP.to_string(),
@@ -283,6 +286,7 @@ fn handle_oauth_token_post(
                 now_ms,
                 leaf_context,
                 hw_epoch_token,
+                pq_proof,
             }
         }
         "application/x-www-form-urlencoded" => {
@@ -354,6 +358,8 @@ fn handle_oauth_token_post(
                 .get("hw_epoch_token")
                 .and_then(|h| hex::decode(h.trim()).ok());
 
+            let pq_proof = params.get("pq_proof").and_then(|p| b64url_decode(p).ok());
+
             TokenExchangeInput {
                 grant_type,
                 subject_token_type,
@@ -368,6 +374,7 @@ fn handle_oauth_token_post(
                 now_ms,
                 leaf_context,
                 hw_epoch_token,
+                pq_proof,
             }
         }
         _ => {

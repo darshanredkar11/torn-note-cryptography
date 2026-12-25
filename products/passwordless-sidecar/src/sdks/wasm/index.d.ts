@@ -27,6 +27,7 @@ export interface MintedPresentation {
   readonly leaf_context: LeafAddressContext;
   readonly pqc_profile: string;
   readonly hw_epoch_token_hex: string;
+  readonly pq_proof_hex?: string;
 }
 
 export interface TornNoteWasmExports {
@@ -72,6 +73,7 @@ export declare class TornNoteWasmBridge {
     routeScope: string;
     nonce: string;
     channelBindingHex: string;
+    pqEnrollmentCertHex?: string;
   }): { state: DeviceState; presentation: MintedPresentation };
 }
 
@@ -88,6 +90,7 @@ export function buildRfc8693TokenExchangeBody(params: {
   pqcProfile: "plonky3-blake3" | "plonky3-shake256";
   leafContext?: LeafAddressContext;
   hwEpochTokenHex?: string;
+  pqProofHex?: string;
 }): URLSearchParams;
 
 export function exchangeTokenOverPostBody(params: {
@@ -100,6 +103,7 @@ export function exchangeTokenOverPostBody(params: {
   pqcProfile: "plonky3-blake3" | "plonky3-shake256";
   leafContext?: LeafAddressContext;
   hwEpochTokenHex?: string;
+  pqProofHex?: string;
 }): Promise<{
   access_token: string;
   issued_token_type: string;

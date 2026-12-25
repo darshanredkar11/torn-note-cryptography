@@ -42,6 +42,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked --workspace --all-targets -- --test-threads=1
         working-directory: rust
+      - run: cargo build --locked --release --bins --lib -p torn-note-server -p torn-note-sdk-core -p torn-note-agent-guard
+        working-directory: rust
+      - run: python3 scripts/e2e_blackbox_suite.py
+      - run: python3 scripts/cluster_security_suite.py
   showcase:
     runs-on: ubuntu-latest
     defaults:

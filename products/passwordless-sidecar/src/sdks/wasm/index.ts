@@ -27,6 +27,8 @@ export interface MintedPresentation {
   readonly leaf_context: LeafAddressContext;
   readonly pqc_profile: string;
   readonly hw_epoch_token_hex: string;
+  /** Present when `pqEnrollmentCertHex` was given to `mintSinglePassVp`. */
+  readonly pq_proof_hex?: string;
 }
 
 export interface TornNoteWasmExports {
@@ -197,6 +199,8 @@ export class TornNoteWasmBridge {
     routeScope: string;
     nonce: string;
     channelBindingHex: string;
+    /** `pq_enrollment_cert_hex` returned by `/admin/v1/enroll`. */
+    pqEnrollmentCertHex?: string;
   }): { state: DeviceState; presentation: MintedPresentation } {
     const payload = UTF8_ENCODER.encode(
       JSON.stringify({
@@ -208,6 +212,7 @@ export class TornNoteWasmBridge {
         route_scope: params.routeScope,
         nonce: params.nonce,
         channel_binding_hex: params.channelBindingHex,
+        pq_enrollment_cert_hex: params.pqEnrollmentCertHex,
       }),
     );
     const inPtr = this.allocBytes(payload);
@@ -223,6 +228,7 @@ export class TornNoteWasmBridge {
         leaf_context: LeafAddressContext;
         pqc_profile: string;
         hw_epoch_token_hex: string;
+        pq_proof_hex?: string;
       };
       const vpBytes = new Uint8Array(parsed.authorization_vp_hex.length / 2);
       for (let i = 0; i < vpBytes.length; i++) {
@@ -237,6 +243,7 @@ export class TornNoteWasmBridge {
           leaf_context: parsed.leaf_context,
           pqc_profile: parsed.pqc_profile,
           hw_epoch_token_hex: parsed.hw_epoch_token_hex,
+          pq_proof_hex: parsed.pq_proof_hex,
         },
       };
     } finally {
@@ -279,6 +286,7 @@ export function buildRfc8693TokenExchangeBody(params: {
   pqcProfile: "plonky3-blake3" | "plonky3-shake256";
   leafContext?: LeafAddressContext;
   hwEpochTokenHex?: string;
+  pqProofHex?: string;
 }): URLSearchParams {
   if (!params.aud || !params.nonce) {
     throw new Error("aud and nonce are required");
@@ -300,6 +308,10 @@ export function buildRfc8693TokenExchangeBody(params: {
   if (params.hwEpochTokenHex) {
     form.set("hw_epoch_token", params.hwEpochTokenHex);
   }
+  if (params.pqProofHex) {
+    const pairs = params.pqProofHex.match(/../g) ?? [];
+    form.set("pq_proof", toBase64Url(Uint8Array.from(pairs, (b) => Number.parseInt(b, 16))));
+  }
   return form;
 }
 
@@ -316,6 +328,7 @@ export async function exchangeTokenOverPostBody(params: {
   pqcProfile: "plonky3-blake3" | "plonky3-shake256";
   leafContext?: LeafAddressContext;
   hwEpochTokenHex?: string;
+  pqProofHex?: string;
 }): Promise<{
   access_token: string;
   issued_token_type: string;

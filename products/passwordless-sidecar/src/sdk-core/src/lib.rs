@@ -6,6 +6,7 @@ use thiserror::Error;
 use torn_note_adapter::codec::{
     b64url_encode, derive_oidc_login_action_digest, encode_form_urlencoded,
 };
+use torn_note_adapter::pq::{build_pq_login_proof, PqLoginContext, PqSigningKey, PQ_CERT_BYTES};
 use torn_note_nullifier_registry::epoch::HardwareCounterEpochGate;
 use torn_note_nullifier_registry::surgical_decoy::{AddressBlindLeafContext, LeafAddress};
 use torn_note_vc_envelope::cose_vcdm::{issue_channel_bound_vp, SpendProofV2, VcError};
@@ -201,6 +202,15 @@ impl DeviceState {
     pub fn epoch_secret_bytes(&self) -> [u8; 32] {
         let kb = u32_to_kb8(&self.epoch_secret_raw);
         kb8_to_bytes32(&kb)
+    }
+
+    /// Device ML-DSA-65 key. Derived from the Ed25519 *seed*, which stays hidden behind a hash even
+    /// from an attacker who can recover the Ed25519 scalar from its public key.
+    pub fn holder_pq_signing_key(&self) -> PqSigningKey {
+        let mut seed = blake3::derive_key("TORN-SDK/holder-mldsa65/v1", &self.holder_sk_bytes);
+        let key = PqSigningKey::from_seed(seed);
+        seed.zeroize();
+        key
     }
 
     pub fn holder_signing_key(&self) -> SigningKey {
@@ -480,6 +490,35 @@ pub fn mint_single_pass_vp(
         pqc_profile: state.hash_profile.as_pqc_profile_str().to_string(),
         hw_epoch_token: state.hw_epoch_token.clone(),
     })
+}
+
+/// Sign a minted presentation with the device's ML-DSA-65 key. `pq_enrollment_cert` is the
+/// certificate returned by the server at enrollment; send the result as the `pq_proof` form field.
+pub fn sign_pq_login_proof(
+    state: &DeviceState,
+    minted: &MintedPresentation,
+    pq_enrollment_cert: &[u8],
+    aud: &str,
+    nonce: &str,
+    channel_binding: &[u8; 32],
+) -> Result<Vec<u8>, SdkError> {
+    if pq_enrollment_cert.len() != PQ_CERT_BYTES {
+        return Err(SdkError::InvalidParam(format!(
+            "pq_enrollment_cert must be {PQ_CERT_BYTES} bytes, got {}",
+            pq_enrollment_cert.len()
+        )));
+    }
+    Ok(build_pq_login_proof(
+        &state.holder_pq_signing_key(),
+        pq_enrollment_cert,
+        PqLoginContext {
+            vp_cose: &minted.authorization_vp_cose,
+            aud,
+            nonce,
+            channel_binding,
+            hw_epoch_token: &minted.hw_epoch_token,
+        },
+    ))
 }
 
 /// Format an RFC 8693 `application/x-www-form-urlencoded` POST body carrying `AuthorizationVp`

@@ -27,6 +27,9 @@ fn sk(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
+/// The limits below describe optimised builds; unoptimised ones are many times slower.
+const SPEED_ALLOWANCE: u128 = if cfg!(debug_assertions) { 40 } else { 1 };
+
 #[test]
 fn hash_native_default_profile_is_compact_under_2kb_fast_and_enforces_decoy_and_aitm() {
     let now_ms = 1_800_000_000_000u64;
@@ -132,7 +135,7 @@ fn hash_native_default_profile_is_compact_under_2kb_fast_and_enforces_decoy_and_
         prove_hash_native_spend(&batch, 1, 1, &aud_dig, &non_dig, &cb).unwrap();
     let prove_elapsed = t_prove0.elapsed();
     assert!(
-        prove_elapsed.as_millis() < 20,
+        prove_elapsed.as_millis() < 20 * SPEED_ALLOWANCE,
         "HashNative prove took too long: {prove_elapsed:?}"
     );
     assert_eq!(
@@ -224,7 +227,7 @@ fn hash_native_default_profile_is_compact_under_2kb_fast_and_enforces_decoy_and_
     assert_eq!(cap_summary.nullifier, eta1);
     assert_eq!(cap_summary.note_index, 1);
     assert!(
-        cap_verify_elapsed.as_millis() < 25,
+        cap_verify_elapsed.as_millis() < 25 * SPEED_ALLOWANCE,
         "HashNative capability verify took too long: {cap_verify_elapsed:?}"
     );
 
@@ -413,7 +416,7 @@ fn hash_native_default_profile_is_compact_under_2kb_fast_and_enforces_decoy_and_
     let verify_elapsed = t_ver0.elapsed();
     assert_eq!(receipt1.eta, epochless_note_spend_key(&batch.c0, 3));
     assert!(
-        verify_elapsed.as_millis() < 25,
+        verify_elapsed.as_millis() < 25 * SPEED_ALLOWANCE,
         "HashNative verify took too long: {verify_elapsed:?}"
     );
 

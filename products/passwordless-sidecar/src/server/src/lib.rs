@@ -17,9 +17,10 @@ pub use http_server::{
 };
 pub use keyring::{IssuerKeySlot, KeyRing, TrapKeySlot};
 pub use mesh_transport::{
-    build_srv_query, compute_mesh_auth_mac, discover_mesh_peers, dispatch_mesh_pushes,
+    build_srv_query, claim_note_with_peers, compute_mesh_auth_mac, discover_mesh_peers,
+    dispatch_mesh_pushes,
     parse_srv_response, post_mesh_json, query_dns_srv, verify_mesh_auth_mac,
-    MeshDecoySyncRequest, MeshEpochDelta, MeshNullifierSyncRequest, MeshReconcileRequest,
+    MeshDecoySyncRequest, MeshEpochDelta, MeshNoteClaimResponse, MeshNullifierSyncRequest, MeshReconcileRequest,
     MeshReconcileResponse, OutboundMeshPush, SrvRecord, HEADER_MESH_AUTH, MESH_HTTP_TIMEOUT,
 };
 pub use observability::{render_prometheus_metrics, SiemEvent, SiemExporter, TenantMetricSample};

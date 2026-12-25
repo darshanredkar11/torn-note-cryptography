@@ -135,6 +135,7 @@ class SdkCoreBridge:
         route_scope: str,
         nonce: str,
         channel_binding_hex: str,
+        pq_enrollment_cert_hex: str | None = None,
     ) -> dict:
         out = self._call_json(
             self.lib.torn_note_sdk_mint_single_pass_vp,
@@ -147,6 +148,7 @@ class SdkCoreBridge:
                 "route_scope": route_scope,
                 "nonce": nonce,
                 "channel_binding_hex": channel_binding_hex,
+                "pq_enrollment_cert_hex": pq_enrollment_cert_hex,
             },
         )
         return json.loads(out.decode("utf-8"))
@@ -160,6 +162,7 @@ class SdkCoreBridge:
         pqc_profile: str,
         leaf_context: dict | None,
         hw_epoch_token_hex: str | None,
+        pq_proof_hex: str | None = None,
     ) -> bytes:
         return self._call_json(
             self.lib.torn_note_sdk_build_rfc8693_token_exchange_body,
@@ -171,6 +174,7 @@ class SdkCoreBridge:
                 "pqc_profile": pqc_profile,
                 "leaf_context": leaf_context,
                 "hw_epoch_token_hex": hw_epoch_token_exchange(hw_epoch_token_hex),
+                "pq_proof_hex": pq_proof_hex,
             },
         )
 
@@ -430,6 +434,8 @@ def main() -> int:
                 {
                     "c0_hex": c0_hex,
                     "holder_pk_hex": holder_pk_hex,
+                    "holder_pq_pk_hex": enrolled["holder_pq_pk_hex"],
+                    "hw_gate_pk_hex": hw_verifying_key_hex,
                     "t_max": 365,
                     "max_k": 16,
                     "batch_id": "e2e-blackbox-batch-1",
@@ -449,6 +455,7 @@ def main() -> int:
             del_vc_hex = enr_data["delegation_vc_hex"]
             batch_vc_hex = enr_data["batch_manifest_vc_hex"]
             batch_id = enr_data["batch_id"]
+            pq_cert_hex = enr_data["pq_enrollment_cert_hex"]
 
             # Forward-secret epoch advance 1 -> 2
             t0 = time.perf_counter()
@@ -490,6 +497,7 @@ def main() -> int:
                     route_scope="/v1/oauth/token",
                     nonce=nonce,
                     channel_binding_hex=cb_hex,
+                    pq_enrollment_cert_hex=pq_cert_hex,
                 )
                 ms_m = (time.perf_counter() - t0) * 1000.0
                 state = minted["updated_state"]
@@ -513,6 +521,7 @@ def main() -> int:
                 pqc_profile="plonky3-blake3",
                 leaf_context=vp0["leaf_context"],
                 hw_epoch_token_hex=vp0["hw_epoch_token_hex"],
+                pq_proof_hex=vp0["pq_proof_hex"],
             )
             st_tok0, _, tok0_raw, ms_tok0 = http_request(
                 "POST",
@@ -588,6 +597,7 @@ def main() -> int:
                     route_scope="/v1/oauth/token",
                     nonce=fresh_nonce,
                     channel_binding_hex=cb_hex,
+                    pq_enrollment_cert_hex=pq_cert_hex,
                 )
                 assert reused["leaf_context"]["leaf_idx"] == vp0["leaf_context"]["leaf_idx"]
                 assert reused["nullifier_hex"] != vp0["nullifier_hex"]
@@ -602,6 +612,7 @@ def main() -> int:
                         pqc_profile="plonky3-blake3",
                         leaf_context=reused["leaf_context"],
                         hw_epoch_token_hex=reused["hw_epoch_token_hex"],
+                        pq_proof_hex=reused["pq_proof_hex"],
                     ),
                     headers={"Content-Type": "application/x-www-form-urlencoded"},
                 )
@@ -685,6 +696,7 @@ def main() -> int:
                     pqc_profile="plonky3-blake3",
                     leaf_context=None,
                     hw_epoch_token_hex=vp1["hw_epoch_token_hex"],
+                    pq_proof_hex=vp1["pq_proof_hex"],
                 )
                 + b"&epoch_t=2"
             )
@@ -722,6 +734,7 @@ def main() -> int:
                     pqc_profile="plonky3-blake3",
                     leaf_context=None,
                     hw_epoch_token_hex=vp2["hw_epoch_token_hex"],
+                    pq_proof_hex=vp2["pq_proof_hex"],
                 )
                 + b"&epoch_t=2"
             )
@@ -776,6 +789,7 @@ def main() -> int:
                 route_scope="/v1/oauth/token",
                 nonce=probe_nonce,
                 channel_binding_hex=cb_hex,
+                pq_enrollment_cert_hex=pq_cert_hex,
             )
             state = probe_mint["updated_state"]
             probe_body = (
@@ -787,6 +801,7 @@ def main() -> int:
                     pqc_profile="plonky3-blake3",
                     leaf_context=None,
                     hw_epoch_token_hex=probe_mint["hw_epoch_token_hex"],
+                    pq_proof_hex=probe_mint["pq_proof_hex"],
                 )
                 + b"&epoch_t=2"
             )
@@ -839,6 +854,7 @@ def main() -> int:
                 route_scope="/v1/oauth/token",
                 nonce=vic_nonce,
                 channel_binding_hex=cb_hex,
+                pq_enrollment_cert_hex=pq_cert_hex,
             )
             state = vic_mint["updated_state"]
             vic_body = (
@@ -850,6 +866,7 @@ def main() -> int:
                     pqc_profile="plonky3-blake3",
                     leaf_context=None,
                     hw_epoch_token_hex=vic_mint["hw_epoch_token_hex"],
+                    pq_proof_hex=vic_mint["pq_proof_hex"],
                 )
                 + b"&epoch_t=2"
             )

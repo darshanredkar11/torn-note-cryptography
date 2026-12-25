@@ -11,7 +11,7 @@ use torn_note_trust_log::witness::Witness;
 
 use crate::epoch::{EpochGate, EpochWindow};
 use crate::shard::{
-    route_shard, AnchoredSpendBatch, NullifierRecord, NullifierShard, RegistryError, SpendReceipt,
+    route_shard, AnchoredSpendBatch, EPOCHLESS_KEY_TAG, NullifierRecord, NullifierShard, RegistryError, SpendReceipt,
 };
 
 pub struct NullifierRegistry {
@@ -337,13 +337,16 @@ pub fn note_spend_key(c0: &[u8; 32], epoch_t: u64, note_j: u64) -> [u8; 32] {
 /// Registry key of Hash-Native note `(C_0, note_j)`.
 ///
 /// Hash-Native Merkle leaves do not commit to an epoch: `epoch_t` is only claimed by the
-/// presenter, so it must not be able to select a different key for the same leaf.
+/// presenter, so it must not be able to select a different key for the same leaf. The key ends in
+/// `EPOCHLESS_KEY_TAG`, which exempts it from epoch eviction on every node and after WAL replay.
 pub fn epochless_note_spend_key(c0: &[u8; 32], note_j: u64) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(EPOCHLESS_NOTE_SPEND_KEY_DOMAIN);
     h.update(c0);
     h.update(note_j.to_be_bytes());
-    h.finalize().into()
+    let mut key: [u8; 32] = h.finalize().into();
+    key[32 - EPOCHLESS_KEY_TAG.len()..].copy_from_slice(&EPOCHLESS_KEY_TAG);
+    key
 }
 
 /// Lock-sharded concurrent registry isolating each deterministic shard under its own `Mutex`

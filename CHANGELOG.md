@@ -8,8 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security
 - **Single-use notes were reusable.** The registry recorded the proof nullifier, which absorbs the challenge nonce, so one note could be spent again under every fresh challenge, past the `max_k` limit. The registry now records a note spend key: `(C_0, epoch_t, note_j)` for STARK notes and `(C_0, note_j)` for Hash-Native notes, whose leaves do not prove an epoch. Applies to OAuth token exchange, Hash-Native capabilities and the MCP agent guard.
+- **Simultaneous spends.** A clustered login now stands only if a majority of nodes confirm the note was unspent (`POST /mesh/v1/note-claim`). Without a majority, logins are refused.
+- **Hash-Native notes** stay spent after their epoch bucket is evicted.
+- **Post-quantum login.** `torn-note-server` requires an ML-DSA-65 proof (`pq_proof`) on every token exchange, on top of the Ed25519 chain. Enrollment takes `holder_pq_pk_hex` and `hw_gate_pk_hex` and returns `pq_enrollment_cert_hex`. The `ml-dsa` crate has not been independently audited.
+- **Several devices per server.** Epoch tokens are checked against each device's certified key. Previously all devices had to share the one in `TORN_HW_GATE_PK_HEX`.
+- **Timing.** Login and anonymous introspection responses are released at fixed intervals, calibrated at startup, outside the tenant lock.
+- **Fake-token oracle.** Anonymous introspection answered real tokens with a bare `active: false`, unlike fake ones. Both now get the same kinds of answer.
+- `TORN_CLUSTER_SIZE` is required with `TORN_MESH_HEADLESS_SRV`. Running nodes refresh peers and catch up every 10 s.
 - Mesh reconciliation now converges when two partitioned nodes accepted the same note, instead of failing hydration.
-- **Upgrade note:** spends recorded by earlier versions use the old key. Deploy to all mesh nodes together, and re-enroll devices so notes spent before the upgrade cannot be spent once more.
+- **Upgrade note:** spends recorded by earlier versions use the old key. Nodes and SDKs from earlier versions cannot take part in logins with this one. Deploy all mesh nodes together, use an odd number of nodes (three or more), and re-enroll devices with new seeds so notes spent before the upgrade cannot be spent once more.
 
 ### Planned
 - Hardware HSM/KMS signer integration for NIST `ML-DSA-65` and multi-organization WAN witness quorum benchmarks.

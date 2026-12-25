@@ -54,7 +54,7 @@ fn conflicting_spends_merge_and_stay_spent() {
         let kps = (0..4u8).map(|i| HybridKeypair::from_seed([i + 1; 32])).collect();
         NullifierRegistry::open_with_wal_dir(&dir, "note-key", kps).unwrap()
     };
-    let key = epochless_note_spend_key(&C0, 1);
+    let key = note_spend_key(&C0, 1, 1);
     let etas = |r: &NullifierRegistry, ep| -> Vec<_> {
         r.export_epoch_records(ep).into_iter().map(|x| x.eta).collect()
     };
@@ -80,6 +80,36 @@ fn conflicting_spends_merge_and_stay_spent() {
         assert_eq!(reg.advance_epoch(4, 2), 0);
         assert!(reg.is_nullifier_spent(&key), "evicted while epoch 2 is still accepted");
         assert_eq!(reg.advance_epoch(5, 2), 1);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Hash-Native leaves carry no epoch, so moving the window on must never make one spendable again.
+#[test]
+fn epochless_notes_survive_epoch_eviction_and_restart() {
+    let dir = std::env::temp_dir().join(format!("note-epochless-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let open = || {
+        let kps = (0..4u8).map(|i| HybridKeypair::from_seed([i + 1; 32])).collect();
+        NullifierRegistry::open_with_wal_dir(&dir, "note-key", kps).unwrap()
+    };
+    let (hash_native, ratcheted) = (epochless_note_spend_key(&C0, 1), note_spend_key(&C0, 1, 1));
+    let mut reg = open();
+    for key in [hash_native, ratcheted] {
+        reg.spend_note_once(key, [1; 32], "b", Some((1, &WINDOW, None))).unwrap();
+    }
+    for active in [10u64, 20] {
+        reg.advance_epoch(active, 2);
+        assert!(!reg.is_nullifier_spent(&ratcheted));
+        drop(reg);
+        reg = open();
+        let live = EpochWindow { active_epoch: active, delta: 2 };
+        assert!(matches!(
+            reg.spend_note_once(hash_native, [2; 32], "b", Some((active, &live, None))),
+            Err(RegistryError::DoubleSpendConflict { .. })
+        ));
+        // Still visible to peers inside the synced window.
+        assert_eq!(reg.export_epoch_records(live.min_accepted()).len(), 1);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

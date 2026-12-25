@@ -341,6 +341,12 @@ impl KleinBottleStateMachine {
         self.engine.unseal_token_claims(token_cbor)
     }
 
+    /// Note root `C_0` that a presentation claims, before any verification. Full verification reads
+    /// `C_0` from the same credential, so a check against this value covers the verified one.
+    pub fn claimed_note_root(vp_bytes: &[u8]) -> [u8; 32] {
+        Self::extract_claimed_claims_best_effort(vp_bytes).0
+    }
+
     fn extract_claimed_claims_best_effort(vp_bytes: &[u8]) -> ([u8; 32], [u8; 32]) {
         let mut fallback_c0_h = blake3::Hasher::new();
         fallback_c0_h.update(b"TORN-KLEIN/fallback-c0\0");

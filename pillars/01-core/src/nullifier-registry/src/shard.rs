@@ -73,6 +73,10 @@ pub enum SpendStatus {
     Consumed,
 }
 
+/// Suffix of spend keys for notes that no epoch expires (see `epochless_note_spend_key`).
+/// Bounded by the number of enrolled Hash-Native notes, these records are kept for good.
+pub const EPOCHLESS_KEY_TAG: [u8; 4] = *b"HN\0\x01";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpendReceipt {
     pub registry_id: String,
@@ -464,7 +468,13 @@ impl NullifierShard {
             let retained: std::collections::HashSet<[u8; 32]> =
                 self.epoch_buckets.values().flatten().copied().collect();
             for eta in expired {
-                if !retained.contains(&eta) {
+                if retained.contains(&eta) {
+                    continue;
+                }
+                if eta.ends_with(&EPOCHLESS_KEY_TAG) {
+                    // No epoch ever makes this note expire, so carry it into the oldest live bucket.
+                    self.epoch_buckets.entry(new_floor).or_default().push(eta);
+                } else {
                     if self.records.remove(&eta).is_some() {
                         evicted += 1;
                     }

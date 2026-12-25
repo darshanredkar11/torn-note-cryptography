@@ -1126,6 +1126,7 @@ fn gap_001_rejects_keyless_core_spend_and_unbound_holder() {
                 now_ms: now_ms + 10,
                 leaf_context: None,
                 hw_epoch_token: None,
+                pq_proof: None,
             })
             .unwrap();
         let intro = fix

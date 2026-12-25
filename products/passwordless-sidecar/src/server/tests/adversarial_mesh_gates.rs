@@ -1827,6 +1827,7 @@ fn gap_010_wal_recovery_preserves_epoch_buckets_eviction_and_psi() {
         match k {
             "TORN_WAL_DIR" => Some(srv_wal_dir.to_string_lossy().into_owned()),
             "TORN_MESH_PEERS" => Some("127.0.0.1:9001, 127.0.0.1:9002".to_string()),
+            "TORN_CLUSTER_SIZE" => Some("3".to_string()),
             "TORN_MESH_HEADLESS_SRV" => Some("_mesh._tcp.torn-note.default.svc.cluster.local".to_string()),
             "TORN_MESH_SECRET" => Some("shared-mesh-secret-gap010".to_string()),
             _ => None,

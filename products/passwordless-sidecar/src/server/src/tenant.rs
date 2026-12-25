@@ -6,6 +6,7 @@ use torn_note_adapter::codec::b64url_decode;
 use torn_note_adapter::http::{
     error_response, handle_http_request_with_fallback, jwks_response, HttpRequest, HttpResponse,
 };
+use torn_note_adapter::pq::{PqSigningKey, PqVerifyingKey};
 use torn_note_adapter::service::{TokenExchangeResponse, TornNoteAdapter};
 use torn_note_mesh::psi::{compute_psi, reconcile_epoch, EpochSyncTarget, SyncOutcome};
 use torn_note_nullifier_registry::shard::{RegistryError, SpendReceipt};
@@ -29,6 +30,7 @@ pub struct TenantContext {
     pub transitions_shadow: u64,
     pub epoch_evictions_total: u64,
     pub root_signing_key: Option<SigningKey>,
+    pub pq_root_signing_key: Option<PqSigningKey>,
 }
 
 impl TenantContext {
@@ -62,11 +64,21 @@ impl TenantContext {
             transitions_shadow: 0,
             epoch_evictions_total: 0,
             root_signing_key: None,
+            pq_root_signing_key: None,
         }
     }
 
     pub fn with_root_signing_key(mut self, root_sk: SigningKey) -> Self {
         self.root_signing_key = Some(root_sk);
+        self
+    }
+
+    /// Issue ML-DSA-65 enrollment certificates with `root` and require them on every login.
+    pub fn with_pq_root_signing_key(mut self, root: PqSigningKey) -> Self {
+        let issuer = PqVerifyingKey::from_bytes(&root.public_key_bytes())
+            .expect("own ML-DSA-65 public key decodes");
+        self.adapter = self.adapter.with_pq_issuer(issuer);
+        self.pq_root_signing_key = Some(root);
         self
     }
 

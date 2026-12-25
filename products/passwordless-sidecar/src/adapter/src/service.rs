@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use ed25519_dalek::VerifyingKey;
 use thiserror::Error;
 use torn_note_nullifier_registry::epoch::{EpochGate, EpochWindow, HardwareCounterEpochGate};
 use torn_note_nullifier_registry::gossip::RevocationDeltaFilter;
@@ -26,6 +27,7 @@ pub fn current_unix_ms() -> u64 {
 }
 
 use crate::codec::{b64url_decode, b64url_encode, derive_oidc_login_action_digest, parse_channel_binding_32};
+use crate::pq::{verify_pq_login_proof, PqLoginContext, PqVerifyingKey};
 use crate::jwks::{build_isolated_jwks, LegacyJwksDocument, PqcJwksDocument};
 
 pub const GRANT_TYPE_TOKEN_EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
@@ -88,6 +90,8 @@ pub struct TokenExchangeInput {
     pub now_ms: u64,
     pub leaf_context: Option<AddressBlindLeafContext>,
     pub hw_epoch_token: Option<Vec<u8>>,
+    /// ML-DSA-65 login proof (`pq::build_pq_login_proof`), required once `pq_issuer` is set.
+    pub pq_proof: Option<Vec<u8>>,
 }
 
 /// Structurally identical RFC 8693 OAuth 2.0 Token Exchange payload returned for BOTH `sigma = +1`
@@ -165,6 +169,7 @@ pub struct TornNoteAdapter {
     pub klein: KleinBottleStateMachine,
     pub config: TornNoteAdapterConfig,
     pub hw_epoch_gate: Option<HardwareCounterEpochGate>,
+    pq_issuer: Option<PqVerifyingKey>,
     pub registry: NullifierRegistry,
     pub trust_log: TrustLog,
     pub witnesses: Vec<Witness>,
@@ -201,6 +206,7 @@ impl TornNoteAdapter {
             klein,
             config,
             hw_epoch_gate: None,
+            pq_issuer: None,
             registry,
             trust_log,
             witnesses,
@@ -238,6 +244,17 @@ impl TornNoteAdapter {
         self
     }
 
+    /// Require an ML-DSA-65 login proof certified by `issuer` on every token exchange. Each device's
+    /// epoch tokens are then checked against the hardware key in its own certificate.
+    pub fn with_pq_issuer(mut self, issuer: PqVerifyingKey) -> Self {
+        self.pq_issuer = Some(issuer);
+        self
+    }
+
+    pub fn requires_pq_login(&self) -> bool {
+        self.pq_issuer.is_some()
+    }
+
     pub fn set_hw_epoch_gate(&mut self, gate: HardwareCounterEpochGate) {
         self.hw_epoch_gate = Some(gate);
     }
@@ -269,7 +286,7 @@ impl TornNoteAdapter {
         &self.pqc_jwks
     }
 
-    fn verify_rp_secret(&self, candidate: Option<&str>) -> bool {
+    pub fn verify_rp_secret(&self, candidate: Option<&str>) -> bool {
         let Some(cand) = candidate else {
             return false;
         };
@@ -478,7 +495,28 @@ impl TornNoteAdapter {
             &req.channel_binding,
             req.now_ms,
         );
-        let effective_expected_nonce = if nonce_is_fresh {
+        // A missing or invalid proof takes the same shadow path as a stale nonce, before any spend.
+        let pq_cert = self.pq_issuer.as_ref().and_then(|issuer| {
+            verify_pq_login_proof(
+                req.pq_proof.as_deref()?,
+                issuer,
+                &KleinBottleStateMachine::claimed_note_root(&req.subject_token_cose),
+                PqLoginContext {
+                    vp_cose: &req.subject_token_cose,
+                    aud: &req.audience,
+                    nonce: &req.nonce,
+                    channel_binding: &req.channel_binding,
+                    hw_epoch_token: req.hw_epoch_token.as_deref().unwrap_or_default(),
+                },
+                req.now_ms,
+            )
+        });
+        let pq_ok = self.pq_issuer.is_none() || pq_cert.is_some();
+        let device_gate = pq_cert
+            .and_then(|cert| VerifyingKey::from_bytes(&cert.hw_gate_pk).ok())
+            .map(|vk| HardwareCounterEpochGate::new(vk, self.config.epoch_window.active_epoch));
+
+        let effective_expected_nonce = if nonce_is_fresh && pq_ok {
             req.nonce.as_str()
         } else {
             CONSUMED_OR_UNKNOWN_NONCE_SENTINEL
@@ -508,9 +546,9 @@ impl TornNoteAdapter {
             }
         }
 
-        let gate_arg: Option<(&dyn EpochGate, Option<&[u8]>)> = self
-            .hw_epoch_gate
+        let gate_arg: Option<(&dyn EpochGate, Option<&[u8]>)> = device_gate
             .as_ref()
+            .or(self.hw_epoch_gate.as_ref())
             .map(|g| (g as &dyn EpochGate, req.hw_epoch_token.as_deref()));
 
         let ctx = KleinExpectedContext {
@@ -575,6 +613,35 @@ impl TornNoteAdapter {
         })
     }
 
+    /// A `sigma = -1` response indistinguishable on the wire from a successful exchange.
+    ///
+    /// `seed` picks the decoy persona. It is hashed under a server secret, so every real token gets
+    /// a stable persona of its own, as fakes do, and a caller cannot reproduce it to compare.
+    pub fn shadow_token_exchange(
+        &mut self,
+        seed: &[u8],
+        now_ms: u64,
+    ) -> Result<TokenExchangeResponse, AdapterError> {
+        let persona_key = blake3::derive_key("TORN-ADAPTER/shadow-persona/v1", &self.config.challenge_secret);
+        let persona = *blake3::keyed_hash(&persona_key, seed).as_bytes();
+        self.exchange_token(TokenExchangeInput {
+            grant_type: GRANT_TYPE_TOKEN_EXCHANGE.to_string(),
+            subject_token_type: SUBJECT_TOKEN_TYPE_COSE_VP.to_string(),
+            subject_token_cose: persona.to_vec(),
+            audience: String::new(),
+            nonce: String::new(),
+            channel_binding: [0; 32],
+            base_action_digest: None,
+            epoch_t: None,
+            pqc_profile: "plonky3-blake3".to_string(),
+            scope: "openid profile".to_string(),
+            now_ms,
+            leaf_context: None,
+            hw_epoch_token: None,
+            pq_proof: None,
+        })
+    }
+
     /// `POST /v1/oauth/introspect` (RFC 7662 Introspection + stateless `-1` shadow labyrinth).
     pub fn introspect_token(&mut self, req: IntrospectInput) -> Result<IntrospectResponse, AdapterError> {
         self.introspect_token_with_key_fallback(&[], req)
@@ -589,7 +656,7 @@ impl TornNoteAdapter {
         req: IntrospectInput,
     ) -> Result<IntrospectResponse, AdapterError> {
         let is_authenticated_rp = self.verify_rp_secret(req.rp_secret.as_deref());
-        let token_cbor = b64url_decode(req.token.trim()).unwrap_or_else(|_| req.token.as_bytes().to_vec());
+        let mut token_cbor = b64url_decode(req.token.trim()).unwrap_or_else(|_| req.token.as_bytes().to_vec());
 
         // Prune expired local session cache entries on every introspection check.
         self.real_sessions
@@ -597,6 +664,7 @@ impl TornNoteAdapter {
 
         // Find matching active or overlapping previous Klein verifier.
         let mut matched_prev_idx: Option<usize> = None;
+        let mut probing_real_token = false;
         let mut inspected = self.klein.inspect_session_claims_internal(&token_cbor);
         if inspected.is_err() {
             for (idx, prev) in previous_kleins.iter().enumerate() {
@@ -641,17 +709,25 @@ impl TornNoteAdapter {
                         });
                     }
                 }
-                return Ok(IntrospectResponse {
-                    active: false,
-                    sub: None,
-                    aud: None,
-                    scope: None,
-                    pqc_profile: None,
-                    epoch_t: None,
-                    next_token: None,
-                    next_challenge: None,
-                    labyrinth_context: None,
-                });
+                if is_authenticated_rp {
+                    return Ok(IntrospectResponse {
+                        active: false,
+                        sub: None,
+                        aud: None,
+                        scope: None,
+                        pqc_profile: None,
+                        epoch_t: None,
+                        next_token: None,
+                        next_challenge: None,
+                        labyrinth_context: None,
+                    });
+                }
+                // Answer an anonymous caller exactly as for a fake token. A bare `active: false`
+                // here would reveal that the token is real.
+                let decoy = self.shadow_token_exchange(&token_cbor, req.now_ms)?;
+                token_cbor = b64url_decode(&decoy.access_token).unwrap_or_default();
+                matched_prev_idx = None;
+                probing_real_token = true;
             }
         }
 
@@ -663,7 +739,7 @@ impl TornNoteAdapter {
         let step = active_klein.advance_shadow_session(
             &token_cbor,
             &req.probe_payload,
-            Some(KleinNeckSink {
+            (!probing_real_token).then_some(KleinNeckSink {
                 trust_log: &mut self.trust_log,
                 witnesses: &mut wrefs,
                 revocation_filter: &mut self.revocation_filter,

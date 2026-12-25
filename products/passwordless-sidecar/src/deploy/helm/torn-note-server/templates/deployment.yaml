@@ -43,6 +43,8 @@ spec:
               value: {{ .Values.server.padderFloorUs | quote }}
             - name: TORN_MAX_CONCURRENT_REQUESTS
               value: {{ .Values.server.maxConcurrentRequests | quote }}
+            - name: TORN_CLUSTER_SIZE
+              value: {{ .Values.replicaCount | quote }}
             - name: TORN_MESH_HEADLESS_SRV
               value: "_http._tcp.{{ include "torn-note-server.fullname" . }}-headless.{{ .Release.Namespace }}.svc.cluster.local"
             - name: TORN_ADMIN_TOKEN

@@ -3,19 +3,25 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
+use torn_note_adapter::pq::PqSigningKey;
 use torn_note_adapter::service::{TornNoteAdapter, TornNoteAdapterConfig};
 use torn_note_mesh::discovery::PeerDescriptor;
 use torn_note_nullifier_registry::epoch::{EpochWindow, HardwareCounterEpochGate};
 use torn_note_nullifier_registry::registry::NullifierRegistry;
-use torn_note_trust_log::pqc::{HybridKeypair, SignatureSuite};
+use torn_note_trust_log::pqc::HybridKeypair;
 use torn_note_trust_log::service::TrustLog;
 use torn_note_trust_log::witness::{Witness, WitnessPolicy};
 use torn_note_vc_envelope::cose_vcdm::RevocationView;
-use torn_note_vc_envelope::klein_manifold::KleinBottleStateMachine;
+use torn_note_vc_envelope::klein_manifold::{ConstantTimeTwistPadder, KleinBottleStateMachine};
 use torn_note_server::{
-    default_padder_from_secrets, derive_subkey, discover_mesh_peers, hydrate_server_from_mesh,
+    derive_subkey, discover_mesh_peers, hydrate_server_from_mesh,
     load_bootstrap_secrets, serve_proxy, TenantContext, TornNoteServer,
 };
+
+/// Allowance inside the response floor for asking peers to claim a note.
+const CLAIM_ROUND_TRIP: Duration = Duration::from_millis(10);
+/// How often a ready node refreshes its peer list and catches up on anything it missed.
+const MESH_REFRESH: Duration = Duration::from_secs(10);
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -93,12 +99,10 @@ fn main() {
         b"TORN-SERVER/reporter/v1",
     ));
 
-    let pq_pk = root_kp.pq.public_key();
-    let mut pq_pk_bytes = Vec::with_capacity(64);
-    pq_pk_bytes.extend_from_slice(&pq_pk.pk_seed);
-    pq_pk_bytes.extend_from_slice(&pq_pk.root);
-
-    let padder = default_padder_from_secrets(&secrets);
+    // Timing is equalised per response by the server (see `with_response_floor`), after the tenant
+    // lock is released, so it also covers the majority claim and never blocks other logins.
+    let padder = ConstantTimeTwistPadder::disabled();
+    let pq_root = PqSigningKey::from_seed(derive_subkey(&secrets.master_seed, b"TORN-SERVER/pq-root/v1"));
     let config = TornNoteAdapterConfig {
         trusted_root_pk: root_ed_pk,
         trusted_log_pk: log_ed_pk,
@@ -112,10 +116,9 @@ fn main() {
         rp_introspect_secret: secrets.rp_secret,
         challenge_secret: secrets.challenge_secret,
         legacy_ed25519_pk: root_ed_pk,
-        mldsa65_pk_bytes: pq_pk_bytes,
+        mldsa65_pk_bytes: pq_root.public_key_bytes(),
         mldsa44_pk_bytes: Vec::new(),
     };
-    assert_eq!(SignatureSuite::HybridPq as u8, SignatureSuite::HybridPq as u8);
 
     let hw_gate_vk =
         VerifyingKey::from_bytes(&secrets.hw_gate_pk).expect("valid TORN_HW_GATE_PK_HEX");
@@ -145,12 +148,27 @@ fn main() {
         padder,
         bootstrap_ready,
     )
-    .with_root_signing_key(root_kp.ed25519);
+    .with_root_signing_key(root_kp.ed25519)
+    .with_pq_root_signing_key(pq_root);
 
-    let server = TornNoteServer::new(local_peer, secrets.admin_token, "default")
+    let response_floor = if secrets.disable_padder {
+        Duration::ZERO
+    } else {
+        // Twice the slowest calibration run leaves room for the ML-DSA checks and scheduling noise.
+        let verify = Duration::from_nanos(
+            KleinBottleStateMachine::calibrated_padder().target_floor_ns.saturating_mul(2),
+        );
+        let claim_round_trip = if has_mesh_discovery { CLAIM_ROUND_TRIP } else { Duration::ZERO };
+        verify.max(Duration::from_micros(secrets.padder_floor_us)) + claim_round_trip
+    };
+    let mut server = TornNoteServer::new(local_peer, secrets.admin_token, "default")
         .with_mesh_auth_key(secrets.mesh_auth_key)
         .with_mesh_peers(discovered_peers)
-        .with_max_concurrent_requests(secrets.max_concurrent_requests);
+        .with_max_concurrent_requests(secrets.max_concurrent_requests)
+        .with_response_floor(response_floor);
+    if let Some(nodes) = secrets.cluster_size {
+        server = server.with_cluster_size(nodes);
+    }
     server.insert_tenant(tenant);
 
     let listener = TcpListener::bind(&bind_addr).expect("bind torn-note-server");
@@ -166,10 +184,12 @@ fn main() {
             if !refreshed.is_empty() {
                 hydrate_srv.set_mesh_peers(refreshed);
             }
-            if hydrate_server_from_mesh(&hydrate_srv, "default").is_ok() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(250));
+            let _ = hydrate_server_from_mesh(&hydrate_srv, "default");
+            std::thread::sleep(if hydrate_srv.is_cluster_ready() {
+                MESH_REFRESH
+            } else {
+                Duration::from_millis(250)
+            });
         });
     }
 

@@ -95,6 +95,7 @@ class TornNoteSdk:
         pqc_profile: str = "plonky3-blake3",
         leaf_context: Optional[Dict[str, Any]] = None,
         hw_epoch_token_hex: Optional[str] = None,
+        pq_proof_hex: Optional[str] = None,
     ) -> bytes:
         if not vp_cose_hex or not aud or not nonce or not channel_binding_hex:
             raise ValueError("vp_cose_hex, aud, nonce, and channel_binding_hex must be non-empty")
@@ -107,6 +108,7 @@ class TornNoteSdk:
                 "pqc_profile": pqc_profile,
                 "leaf_context": leaf_context,
                 "hw_epoch_token_hex": hw_epoch_token_hex,
+                "pq_proof_hex": pq_proof_hex,
             }
         ).encode("utf-8")
         arr = (ctypes.c_uint8 * len(payload)).from_buffer_copy(payload)

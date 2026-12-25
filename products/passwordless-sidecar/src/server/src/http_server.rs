@@ -12,6 +12,7 @@ use torn_note_adapter::http::{
     error_response, json_response, read_http_request_with_timeout, write_http_response,
     HttpRequest, HttpResponse, DEFAULT_HTTP_IO_TIMEOUT, MAX_ADAPTER_BODY_BYTES,
 };
+use torn_note_adapter::pq::PqEnrollmentCert;
 use torn_note_mesh::discovery::{PeerDescriptor, XorRoutingTable};
 use torn_note_mesh::psi::EpochSyncTarget;
 use torn_note_nullifier_registry::shard::RegistryError;
@@ -26,9 +27,9 @@ use torn_note_vc_envelope::models::{
 
 use crate::bootstrap::DEFAULT_MAX_CONCURRENT_REQUESTS;
 use crate::mesh_transport::{
-    dispatch_mesh_pushes, normalize_peer_host_port, post_mesh_json, verify_mesh_auth_mac,
+    claim_note_with_peers, dispatch_mesh_pushes, normalize_peer_host_port, post_mesh_json, verify_mesh_auth_mac,
     MeshDecoySyncRequest, MeshEpochDelta, MeshNullifierSyncRequest, MeshReconcileRequest,
-    MeshReconcileResponse, OutboundMeshPush, HEADER_MESH_AUTH, MESH_HTTP_TIMEOUT,
+    MeshNoteClaimResponse, MeshReconcileResponse, OutboundMeshPush, HEADER_MESH_AUTH, MESH_HTTP_TIMEOUT,
 };
 use crate::observability::{render_prometheus_metrics, SiemEvent, SiemExporter, TenantMetricSample};
 use crate::tenant::TenantContext;
@@ -58,6 +59,10 @@ pub struct AdminEnrollRequest {
     pub tenant_id: Option<String>,
     pub c0_hex: String,
     pub holder_pk_hex: String,
+    /// ML-DSA-65 public key of the device. Required when the server enforces post-quantum login.
+    pub holder_pq_pk_hex: Option<String>,
+    /// Ed25519 public key that attests this device's epoch counter. Required with `holder_pq_pk_hex`.
+    pub hw_gate_pk_hex: Option<String>,
     pub t_max: Option<u32>,
     pub max_k: Option<u32>,
     pub batch_id: Option<String>,
@@ -70,6 +75,8 @@ pub struct AdminEnrollResponse {
     pub delegation_vc_hex: String,
     pub batch_manifest_vc_hex: String,
     pub root_pk_hex: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pq_enrollment_cert_hex: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -142,6 +149,9 @@ pub struct TornNoteServer {
     in_flight: Arc<AtomicUsize>,
     max_concurrent_requests: usize,
     io_timeout: Duration,
+    instance_id: String,
+    cluster_size: Option<usize>,
+    response_floor: Option<Duration>,
 }
 
 impl TornNoteServer {
@@ -172,6 +182,9 @@ impl TornNoteServer {
             in_flight: Arc::new(AtomicUsize::new(0)),
             max_concurrent_requests: DEFAULT_MAX_CONCURRENT_REQUESTS,
             io_timeout: DEFAULT_HTTP_IO_TIMEOUT,
+            instance_id: hex::encode(crate::bootstrap::csprng_32().expect("OS CSPRNG")),
+            cluster_size: None,
+            response_floor: None,
         }
     }
 
@@ -199,6 +212,112 @@ impl TornNoteServer {
 
     pub fn set_mesh_auth_key(&mut self, mesh_auth_key: [u8; 32]) {
         self.mesh_auth_key = mesh_auth_key;
+    }
+
+    /// Total number of nodes in the cluster, this one included. Defaults to the peer list plus this
+    /// node; set it explicitly when peers are discovered, since a partial peer list would make the
+    /// spend majority too small.
+    pub fn with_cluster_size(mut self, nodes: usize) -> Self {
+        self.cluster_size = Some(nodes);
+        self
+    }
+
+    /// Answer login requests only at multiples of `floor` after they arrive, so that real, fake and
+    /// refused logins take the same time as long as the work fits inside `floor`.
+    pub fn with_response_floor(mut self, floor: Duration) -> Self {
+        self.response_floor = (!floor.is_zero()).then_some(floor);
+        self
+    }
+
+    /// Peers that must grant a spend for it to hold a cluster-wide majority with this node.
+    fn peer_grants_needed(&self, peers: &[String]) -> usize {
+        let self_ep = normalize_peer_host_port(&self.local_peer.endpoint);
+        let listed = peers
+            .iter()
+            .filter(|p| normalize_peer_host_port(p) != self_ep)
+            .count();
+        // An explicit size may be listed in full, this node included under a name it cannot recognise.
+        self.cluster_size.map_or(listed + 1, |n| n.max(listed)) / 2
+    }
+
+    /// Replicate a request's side effects. A login only stands if a majority of the cluster agrees
+    /// that this node was first to spend the note; otherwise the caller gets a shadow token.
+    fn settle_pushes(
+        &self,
+        req: &HttpRequest,
+        resp: HttpResponse,
+        pushes: Vec<OutboundMeshPush>,
+        now_ms: u64,
+    ) -> HttpResponse {
+        let peers = self.mesh_peers_snapshot();
+        let (claims, notices): (Vec<_>, Vec<_>) = pushes
+            .into_iter()
+            .partition(|p| matches!(p, OutboundMeshPush::NullifierSync(_)));
+        dispatch_mesh_pushes(
+            &peers,
+            Some(&self.local_peer.endpoint),
+            &self.mesh_auth_key,
+            &notices,
+        );
+        let needed = self.peer_grants_needed(&peers);
+        for claim in claims {
+            let OutboundMeshPush::NullifierSync(claim) = claim else {
+                continue;
+            };
+            if needed > 0
+                && !claim_note_with_peers(&peers, &self.instance_id, &self.mesh_auth_key, &claim, needed)
+            {
+                return self.shadow_login_response(req, &claim.tenant_id, now_ms);
+            }
+        }
+        resp
+    }
+
+    fn shadow_login_response(&self, req: &HttpRequest, tenant_id: &str, now_ms: u64) -> HttpResponse {
+        let shadow = self.get_tenant(tenant_id).and_then(|handle| {
+            let mut tenant = handle.lock().unwrap_or_else(|e| e.into_inner());
+            tenant.transitions_real = tenant.transitions_real.saturating_sub(1);
+            tenant.transitions_shadow += 1;
+            tenant.adapter.shadow_token_exchange(&req.body, now_ms).ok()
+        });
+        match shadow {
+            Some(body) => json_response(200, "OK", &body),
+            None => error_response(
+                500,
+                "Internal Server Error",
+                "server_error",
+                "login could not be completed".to_string(),
+            ),
+        }
+    }
+
+    /// Endpoints whose answer must not reveal, by its timing, whether a login or token was real.
+    /// Introspection by an authenticated app is exempt: it is told the answer anyway.
+    fn hides_outcome(&self, req: &HttpRequest) -> bool {
+        match req.path.as_str() {
+            "/v1/oauth/token" => true,
+            p if p == "/v1/oauth/introspect" || p.starts_with("/v1/envoy/ext-authz") => {
+                let secret = header_get(&req.headers, "x-tornnote-rp-auth").or_else(|| {
+                    header_get(&req.headers, "authorization")
+                        .and_then(|h| h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer ")))
+                });
+                let tid = header_get(&req.headers, "x-tenant-id").unwrap_or(&self.default_tenant);
+                !self.get_tenant(tid).is_some_and(|t| {
+                    let tenant = t.lock().unwrap_or_else(|e| e.into_inner());
+                    tenant.adapter.verify_rp_secret(secret)
+                })
+            }
+            _ => false,
+        }
+    }
+
+    fn pace(&self, req: &HttpRequest, started: Instant) {
+        let Some(floor) = self.response_floor.filter(|_| self.hides_outcome(req)) else {
+            return;
+        };
+        let steps = started.elapsed().as_nanos() / floor.as_nanos() + 1;
+        let target = floor.saturating_mul(u32::try_from(steps).unwrap_or(u32::MAX));
+        std::thread::sleep(target.saturating_sub(started.elapsed()));
     }
 
     pub fn with_max_concurrent_requests(mut self, max_concurrent: usize) -> Self {
@@ -734,19 +853,42 @@ impl TornNoteServer {
         }
     }
 
+    /// Record a peer's spend if, and only if, this node has never seen the note spent.
+    fn handle_mesh_note_claim(&self, req: &HttpRequest) -> HttpResponse {
+        let parsed: MeshNullifierSyncRequest = match serde_json::from_slice(&req.body) {
+            Ok(v) => v,
+            Err(e) => return error_response(400, "Bad Request", "invalid_request", e.to_string()),
+        };
+        let granted = self.get_tenant(&parsed.tenant_id).is_some_and(|handle| {
+            let mut tenant = handle.lock().unwrap_or_else(|e| e.into_inner());
+            // A node that has not caught up may have missed an earlier spend, so it cannot vouch.
+            let first = matches!(
+                tenant
+                    .adapter
+                    .registry
+                    .import_epoch_record(parsed.note_epoch, parsed.receipt),
+                Ok(true)
+            );
+            let (ready, psi) = (tenant.mesh_ready, tenant.current_psi());
+            drop(tenant);
+            self.update_tenant_psi_snapshot(&parsed.tenant_id, psi);
+            first && ready
+        });
+        json_response(
+            200,
+            "OK",
+            &MeshNoteClaimResponse {
+                granted,
+                instance_id: self.instance_id.clone(),
+            },
+        )
+    }
+
     pub fn handle_http_request(&self, req: &HttpRequest, now_ms: u64) -> HttpResponse {
+        let started = Instant::now();
         let (resp, pushes) = self.handle_http_request_deferred_mesh(req, now_ms);
-        if !pushes.is_empty() {
-            let peers = self.mesh_peers_snapshot();
-            if !peers.is_empty() {
-                dispatch_mesh_pushes(
-                    &peers,
-                    Some(&self.local_peer.endpoint),
-                    &self.mesh_auth_key,
-                    &pushes,
-                );
-            }
-        }
+        let resp = self.settle_pushes(req, resp, pushes, now_ms);
+        self.pace(req, started);
         resp
     }
 
@@ -783,6 +925,7 @@ impl TornNoteServer {
                 ("POST", "/mesh/v1/reconcile") => self.handle_mesh_reconcile(req),
                 ("POST", "/mesh/v1/decoy-sync") => self.handle_mesh_decoy_sync(req),
                 ("POST", "/mesh/v1/nullifier-sync") => self.handle_mesh_nullifier_sync(req),
+                ("POST", "/mesh/v1/note-claim") => self.handle_mesh_note_claim(req),
                 _ => error_response(
                     404,
                     "Not Found",
@@ -1065,6 +1208,36 @@ impl TornNoteServer {
                         Vec::new(),
                     );
                 };
+                let valid_until = now_ms.saturating_add(86_400_000);
+                let pq_enrollment_cert_hex = match &tenant.pq_root_signing_key {
+                    None => None,
+                    Some(issuer) => {
+                        let cert = parsed
+                            .holder_pq_pk_hex
+                            .as_deref()
+                            .and_then(|h| hex::decode(h.trim()).ok())
+                            .zip(parsed.hw_gate_pk_hex.as_deref().and_then(|h| decode_hex_32(h).ok()))
+                            .ok_or("holder_pq_pk_hex and hw_gate_pk_hex are required")
+                            .and_then(|(holder_pq_pk, hw_gate_pk)| {
+                                PqEnrollmentCert {
+                                    c0,
+                                    hw_gate_pk,
+                                    valid_until_ms: valid_until,
+                                    holder_pq_pk,
+                                }
+                                .issue(issuer)
+                            });
+                        match cert {
+                            Ok(bytes) => Some(hex::encode(bytes)),
+                            Err(msg) => {
+                                return (
+                                    error_response(400, "Bad Request", "invalid_device_keys", msg.to_string()),
+                                    Vec::new(),
+                                )
+                            }
+                        }
+                    }
+                };
                 let max_k = parsed.max_k.unwrap_or(16).max(1);
                 let _t_max = parsed.t_max.unwrap_or(365).max(1);
                 let batch_id = parsed
@@ -1081,7 +1254,6 @@ impl TornNoteServer {
                 let del_sk = SigningKey::from_bytes(del_h.finalize().as_bytes());
 
                 let origin = tenant.adapter.config.trusted_log_origin.clone();
-                let valid_until = now_ms.saturating_add(86_400_000);
                 let cert = DelegationCert::sign(
                     &root_sk,
                     &del_id,
@@ -1224,6 +1396,7 @@ impl TornNoteServer {
                     delegation_vc_hex: hex::encode(del_vc),
                     batch_manifest_vc_hex: hex::encode(batch_vc),
                     root_pk_hex: hex::encode(root_sk.verifying_key().to_bytes()),
+                    pq_enrollment_cert_hex,
                 };
                 (json_response(200, "OK", &res), Vec::new())
             }
@@ -1348,19 +1521,7 @@ pub fn serve_proxy_with_clock(
                 match read_http_request_with_timeout(&mut stream, io_timeout) {
                     Ok(req) => {
                         let now_ms = clk();
-                        let (resp, pushes) = srv.handle_http_request_deferred_mesh(&req, now_ms);
-                        if !pushes.is_empty() {
-                            let peers = srv.mesh_peers_snapshot();
-                            if !peers.is_empty() {
-                                dispatch_mesh_pushes(
-                                    &peers,
-                                    Some(&srv.local_peer.endpoint),
-                                    &srv.mesh_auth_key,
-                                    &pushes,
-                                );
-                            }
-                        }
-                        resp
+                        srv.handle_http_request(&req, now_ms)
                     }
                     Err((status, reason, msg)) => {
                         error_response(status, reason, "invalid_request", msg)
