@@ -8,6 +8,7 @@ There are three, and they don't have equal power. The easier something is to ste
 | Approve | Yes, with a note | No | No |
 | Change security settings | Yes | No | No |
 | Add a new passkey | Yes | No | Yes |
+| Report a device stolen | Yes | No | Yes |
 | Can be phished | No | Yes | Yes |
 | Uses | Unlimited | Each code once | Each code once |
 
@@ -29,7 +30,7 @@ A fake site can ask you for a code and use it within seconds. That's why a code 
 
 Ten codes, each with 80 random bits. The server keeps only hashes, so it can't show them again. Making new codes cancels the old ones.
 
-A recovery code opens a screen that does one thing: add a passkey. Once you've added it, you're signed in normally.
+A recovery code opens a screen that does two things: report a stolen device, and add a passkey. Once you've added one, you're signed in normally.
 
 If someone finds your recovery codes, they can get into your account. Treat them like a house key.
 

@@ -18,7 +18,8 @@ Every request except `GET` must carry an `Origin` header matching `PUBLIC_URL`, 
 | `session_expired` | 401 | Past its 15 minutes. Renew with a note or sign in |
 | `passkey_required` | 403 | Signed in with a code, which can't do this |
 | `fresh_passkey_required` | 403 | Call `/reauth`, then repeat the request |
-| `note_refused` | 403 | Spent, expired, from another device, or tied to something else |
+| `note_refused` | 403 | From another book, out of time, or tied to something else |
+| `note_used` | 403 | The server's half is gone |
 | `too_many_attempts` | 429 | Wait 15 minutes |
 | `wrong_origin` | 403 | The request came from another site |
 
@@ -40,7 +41,8 @@ Anything using a passkey takes two calls. The first returns `flow` and `options`
 | `GET /me` | Session | Account, passkeys, devices, backups |
 | `GET /activity` | Session | Last 100 events |
 | `DELETE /passkeys/{id}` | Fresh passkey | Remove a passkey |
-| `DELETE /devices/{id}` | Fresh passkey | Stop trusting a device and end its sessions |
+| `DELETE /devices/{id}` | Fresh passkey | Destroy the server's halves for a device and end its sessions |
+| `POST /devices/{id}/stolen` | Fresh passkey or recovery session | The same, but the device keeps getting ordinary answers |
 | `POST /logout` `{everywhere}` | | Sign out here, or everywhere |
 | `POST /account/remove` `{}` | Fresh passkey | Delete the account |
 
@@ -53,15 +55,19 @@ Anything using a passkey takes two calls. The first returns `flow` and `options`
 | `POST /totp/remove` `{}` | Fresh passkey | Turn codes off |
 | `POST /recovery-codes` `{}` | Fresh passkey | Replace all ten codes |
 | `POST /backup/totp` `{username, code}` | | View-only session |
-| `POST /backup/recovery` `{username, code}` | | Session that can only add a passkey |
+| `POST /backup/recovery` `{username, code}` | | Session that can only add a passkey or report a device |
 
 ## Notes
 
 | Call | Needs | Does |
 |---|---|---|
-| `POST /notes/enroll` | Fresh passkey | Certify a device's keys and return its credentials |
-| `POST /notes/challenge` `{purpose, binding_hex}` | Session, even an expired one | Returns `nonce`. `purpose` is `renew` or `approve` |
-| `POST /session/renew` `{note}` | Passkey session, even an expired one | Another 15 minutes and a new cookie |
+| `POST /notes/enroll` `{pk_seed, shape, half_a}` | Fresh passkey | Send the public keys of every Half A. Returns `{half_b, root}` |
+| `POST /notes/challenge` `{purpose, book}` | Session, even an expired one | Returns `nonce`, `epoch` and `session_binding_hex`. `purpose` is `renew` or `approve` |
+| `POST /session/renew` `{book, nonce, note_hex}` | Passkey session, even an expired one | Another 15 minutes and a new cookie |
+
+`shape` must be `{"epochs": 30, "notes_per_epoch": 32}`. `half_a` and `half_b` are 960 public keys of 32 bytes in one hex string. `book` is the `root`, in hex.
+
+A device must check that `root` matches what it computes from both lists. The code in `site/src/engine.ts` does.
 
 ## Approvals
 
@@ -73,9 +79,13 @@ Anything using a passkey takes two calls. The first returns `flow` and `options`
 
 `amount_minor` is in the smallest unit, so `1250` means 12.50.
 
-The note's `binding_hex` is the SHA-256 of these parts, joined:
+`note` has the same three fields as in a renewal. A note signs these four values:
 
-1. the text `torn-note-app/v1/approve` and a zero byte
-2. SHA-256 of the passkey's `authenticatorData`
-3. SHA-256 of the passkey's `clientDataJSON`
-4. SHA-256 of these lines joined with `\n`: `torn-note-app/v1/action`, `id`, `payee`, `amount_minor`, `memo`
+| | Renewal | Approval |
+|---|---|---|
+| `audience` | `app:renew` | `app:approve` |
+| `nonce` | From the challenge | From the challenge |
+| `channel_binding` | `session_binding_hex` | SHA-256 of `torn-note-app/v2/passkey`, a zero byte, SHA-256 of the passkey's `authenticatorData`, and SHA-256 of its `clientDataJSON` |
+| `action` | 32 zero bytes | SHA-256 of these lines joined with `\n`: `torn-note-app/v1/action`, `id`, `payee`, `amount_minor`, `memo` |
+
+A device that was reported stolen gets the same status codes and the same fields as before. Your own integration can't tell from the answers either; look at `GET /approvals` from the owner's session, where its attempts are `blocked`.

@@ -18,8 +18,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
-torn-note-adapter = { path = "../passwordless-sidecar/src/adapter" }
-torn-note-server = { path = "../passwordless-sidecar/src/server" }
+torn-note-klein-edge = { path = "../../pillars/02-klein-bottle/src/klein-edge" }
+torn-note-split-note = { path = "../../pillars/01-core/src/split-note" }
 totp-rs = { version = "6", features = ["otpauth"] }
 tower-http = { version = "0.6", features = ["compression-gzip", "fs"] }
 url = "2"

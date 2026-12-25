@@ -63,7 +63,7 @@ The blueprint uses an instance without a disk, so accounts are erased whenever i
 
 ## Back up
 
-Back up the whole data folder and `APP_SECRET`, separately. The folder holds public keys, hashes, encrypted authenticator secrets and the list of spent notes.
+Back up the whole data folder and `APP_SECRET`, separately. The folder holds public keys, hashes, encrypted authenticator secrets and the server's halves of notes, also encrypted.
 
 ```sh
 docker stop torn-note
@@ -71,11 +71,21 @@ docker run --rm -v torn-note:/data -v "$PWD":/out busybox tar czf /out/torn-note
 docker start torn-note
 ```
 
-Restoring an old backup also restores its list of spent notes. Notes spent since then could be used again, so have everyone sign out everywhere after a restore.
+**A backup brings destroyed halves back.** That includes the halves of a device reported stolen after the backup was made, so report it again after a restore. Better, have everyone sign out everywhere. Halves in a backup stop being useful once their day has passed, except through the secret for later days, so delete backups older than 30 days.
 
 ## Update
 
-Build the new image, stop the old container, and start the new one with the same volume and settings. Run only one copy at a time: it keeps sign-ins in progress in memory. To spread note checking over several machines, see [Several servers](cluster.html).
+Build the new image, stop the old container, and start the new one with the same volume and settings. Run only one copy at a time: it keeps sign-ins in progress in memory. ## How much it can take
+
+Measured on a small two-core machine:
+
+| | |
+|---|---|
+| Checking one note | 0.4 ms of processor time |
+| Opening a book for a device | 190 ms |
+| Stored per device | About 5 KB, however long it's used |
+
+The first limit you'd meet is the disk, which has to confirm every spent note before the server answers.
 
 ## Check that it's up
 

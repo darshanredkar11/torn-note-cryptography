@@ -82,7 +82,7 @@ function App() {
             <Install />
           </>
         ) : me.method === "recovery" ? (
-          <Recover onDone={signedIn} onQuit={refresh} />
+          <Recover me={me} refresh={refresh} onDone={signedIn} onQuit={refresh} />
         ) : onboarding ? (
           <Onboarding me={me} refresh={refresh} onExit={() => setOnboarding(false)} />
         ) : (
@@ -93,13 +93,51 @@ function App() {
   );
 }
 
+interface RecoverProps {
+  me: client.Me;
+  refresh: () => Promise<void>;
+  onDone: () => Promise<void>;
+  onQuit: () => Promise<void>;
+}
+
 /** A recovery code leads here and nowhere else. */
-function Recover({ onDone, onQuit }: { onDone: () => Promise<void>; onQuit: () => Promise<void> }) {
+function Recover({ me, refresh, onDone, onQuit }: RecoverProps) {
   const action = useAction();
+  const [ask, setAsk] = useState<Question>();
   return (
     <div class="panel">
       <h1>Add a new passkey</h1>
       <p>Your recovery code worked and is now used up. Make a passkey on this device to get back into your account.</p>
+      {me.devices.length > 0 && (
+        <section class="lost">
+          <h2>Was a device stolen?</h2>
+          <p>Report it first. The server then destroys its half of every note on that device.</p>
+          <ul class="list">
+            {me.devices.map((d) => (
+              <li key={d.id}>
+                <div>
+                  <strong>{d.name}</strong>
+                  <span>{d.last_used_at ? `Last used ${when(d.last_used_at)}` : `Trusted ${when(d.created_at)}`}</span>
+                </div>
+                <Button
+                  kind="danger"
+                  onClick={() =>
+                    setAsk(
+                      stolen(d, async () => {
+                        await client.reportStolen(d.id);
+                        await refresh();
+                      }),
+                    )
+                  }
+                >
+                  Report stolen
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {ask && <Confirm question={ask} onClose={() => setAsk(undefined)} />}
       <Problem action={action} />
       <Button
         action={action}
@@ -189,7 +227,7 @@ function Home({ me, refresh }: { me: client.Me; refresh: () => Promise<void> }) 
       <h1>Hello, {me.username}</h1>
       {device && note && (
         <NoteCard {...note}>
-          Next in this device's book, {device.notes_left} left until {day(device.expires_at)}
+          Your half of the next note. {device.notes_left} left today, more tomorrow.
         </NoteCard>
       )}
       {todo.length > 0 ? (
@@ -218,7 +256,7 @@ function Home({ me, refresh }: { me: client.Me; refresh: () => Promise<void> }) 
   );
 }
 
-const STATUS = { waiting: "Waiting", approved: "Approved", refused: "Refused", expired: "Ran out of time" };
+const STATUS = { waiting: "Waiting", approved: "Approved", refused: "Refused", expired: "Ran out of time", blocked: "Blocked, stolen device" };
 
 function Approvals({ me }: { me: client.Me }) {
   const [list, setList] = useState<client.Approval[]>();
@@ -272,6 +310,14 @@ function Approvals({ me }: { me: client.Me }) {
     </>
   );
 }
+
+const stolen = (device: client.Device, run: () => Promise<unknown>): Question => ({
+  title: "Report this device stolen?",
+  body: `The server destroys its half of every note on "${device.name}". This can't be undone, and whoever has the device isn't told. If they could know its screen lock, remove its passkey too.`,
+  yes: "Report stolen",
+  danger: true,
+  run,
+});
 
 function Security({ me, refresh }: { me: client.Me; refresh: () => Promise<void> }) {
   const [ask, setAsk] = useState<Question>();
@@ -336,26 +382,33 @@ function Security({ me, refresh }: { me: client.Me; refresh: () => Promise<void>
                   {d.current && " (this one)"}
                 </strong>
                 <span>
-                  {d.notes_left} notes left until {day(d.expires_at)}
+                  {d.notes_left} notes left today, trusted until {day(d.expires_at)}
                 </span>
               </div>
               {full && (
-                <Button
-                  kind="quiet"
-                  onClick={() =>
-                    setAsk({
-                      title: "Stop trusting this device?",
-                      body: d.current
-                        ? "This device will stay signed in for up to 15 minutes. Its notes stop working now."
-                        : `"${d.name}" will be signed out and its notes stop working.`,
-                      yes: "Stop trusting",
-                      danger: true,
-                      run: then(() => client.removeDevice(d.id)),
-                    })
-                  }
-                >
-                  Remove
-                </Button>
+                <div class="row">
+                  {!d.current && (
+                    <Button kind="danger" onClick={() => setAsk(stolen(d, then(() => client.reportStolen(d.id))))}>
+                      Report stolen
+                    </Button>
+                  )}
+                  <Button
+                    kind="quiet"
+                    onClick={() =>
+                      setAsk({
+                        title: "Stop trusting this device?",
+                        body: d.current
+                          ? "This device will stay signed in for up to 15 minutes. Its notes stop working now."
+                          : `"${d.name}" will be signed out and its notes stop working.`,
+                        yes: "Stop trusting",
+                        danger: true,
+                        run: then(() => client.removeDevice(d.id)),
+                      })
+                    }
+                  >
+                    Remove
+                  </Button>
+                </div>
               )}
             </li>
           ))}
@@ -454,6 +507,8 @@ const EVENTS: Record<string, string> = {
   passkey_removed: "Passkey removed",
   device_trusted: "Device trusted",
   device_removed: "Device no longer trusted",
+  device_stolen: "Device reported stolen",
+  stolen_blocked: "Blocked an approval from a stolen device",
   recovery_codes_made: "New recovery codes made",
   recovery_code_used: "Recovery code used",
   totp_on: "Authenticator codes turned on",

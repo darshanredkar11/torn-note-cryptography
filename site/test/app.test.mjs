@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -75,7 +75,7 @@ async function phone({ dark = false } = {}) {
   const page = await context.newPage();
   page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
   page.on("console", (m) => {
-    if (m.type() === "error" && !/status of 4\d\d/.test(m.text())) problems.push(`console: ${m.text()}`);
+    if (m.type() === "error" && !/status of 4\d\d|net::ERR_FAILED/.test(m.text())) problems.push(`console: ${m.text()}`);
   });
   const cdp = await context.newCDPSession(page);
   await cdp.send("WebAuthn.enable");
@@ -146,7 +146,15 @@ async function signUp(p, name) {
   await p.press("Create passkey");
   await p.heading("Trust this device");
   await p.press("Make my notes");
-  await p.text("Your next note");
+  await p.text("Your half of the next note");
+}
+
+/** Real synced passkeys keep no usage counter. Simulated ones do, so move this one ahead of its twin. */
+let ahead = 100;
+async function catchUp(p) {
+  const all = await p.credentials();
+  await p.forgetPasskeys();
+  for (const c of all) await p.addCredential({ ...c, signCount: (ahead += 100) });
 }
 
 async function finishSetup(p) {
@@ -193,7 +201,7 @@ try {
     await ada.press("Create passkey");
     await ada.heading("Trust this device");
     await ada.press("Make my notes");
-    await ada.text("Your next note");
+    await ada.text("Your half of the next note");
     await ada.shot("03-notes");
     await ada.press("Continue");
     await ada.press("Show my codes");
@@ -278,8 +286,9 @@ try {
       ["POST", "notes/enroll"],
       ["DELETE", `passkeys/${sql("SELECT id FROM passkeys")[0].id}`],
       ["DELETE", `devices/${sql("SELECT c0 FROM books WHERE revoked = 0")[0].c0}`],
+      ["POST", `devices/${sql("SELECT c0 FROM books WHERE revoked = 0")[0].c0}/stolen`],
     ]) {
-      const body = path === "notes/enroll" ? { c0_hex: "", holder_pk_hex: "", holder_pq_pk_hex: "", hw_gate_pk_hex: "" } : {};
+      const body = path === "notes/enroll" ? { pk_seed: "0".repeat(64), shape: { epochs: 30, notes_per_epoch: 32 }, half_a: "" } : {};
       assert.equal((await thief.api(method, path, method === "POST" ? body : undefined)).error, "fresh_passkey_required", path);
     }
     sql("UPDATE sessions SET expires_at = ?", Date.now() - 1000);
@@ -310,12 +319,19 @@ try {
     sql("UPDATE sessions SET expires_at = ?", Date.now() - 1000);
     await ada.page.goto(APP);
     await ada.heading("Hello, ada.lovelace");
-    const { note } = sent();
-    assert.equal((await ada.api("POST", "session/renew", { note })).error, "note_refused");
-    const flipped = note.replace(/nonce=(.{20})./, (_, a) => `nonce=${a}A`);
-    assert.equal((await ada.api("POST", "session/renew", { note: flipped })).error, "note_refused");
-    for (const junk of ["", "audience=app%3Arenew", "x".repeat(5000)])
-      assert.equal((await ada.api("POST", "session/renew", { note: junk })).error, "note_refused");
+    const note = sent();
+    const flip = (text) => text.replace(/.$/, (c) => (c === "0" ? "1" : "0"));
+    for (const bad of [
+      note,
+      { ...note, nonce: flip(note.nonce) },
+      { ...note, note_hex: flip(note.note_hex) },
+      { ...note, note_hex: "" },
+      { ...note, note_hex: "zz" },
+      { ...note, note_hex: "00".repeat(5000) },
+      { ...note, book: "0".repeat(64) },
+      { ...note, nonce: "" },
+    ])
+      assert.equal((await ada.api("POST", "session/renew", bad)).error, "note_refused");
     assert.equal((await ada.api("GET", "me")).status, 200, "refusals must not end the session");
   });
 
@@ -350,7 +366,7 @@ try {
   await check("approvals: a passkey without a note is not enough", async () => {
     await ada.page.goto(`${APP}#home`);
     await ada.page.reload();
-    await intercept(ada, "approvals/finish", (body) => ({ ...body, note: "" }));
+    await intercept(ada, "approvals/finish", (body) => ({ ...body, note: { ...body.note, note_hex: "" } }));
     await reviewPayment(ada, "NoNote", "5");
     await ada.press("Approve with passkey");
     await ada.text("This device's note was not accepted.");
@@ -389,7 +405,7 @@ try {
     await tablet.page.goto(APP);
     await tablet.press("Sign in with a passkey");
     await tablet.heading("Hello, ada.lovelace");
-    await tablet.text("Next in this device's book");
+    await tablet.text("Your half of the next note");
     assert.equal((await tablet.api("GET", "me")).devices.length, 2);
     // Ada removes the tablet. It is signed out at once and its notes stop working.
     await ada.page.goto(`${APP}#security`);
@@ -479,6 +495,213 @@ try {
     await bob.press("Approve with passkey");
     await bob.text("Approved: 1.00 to After restart");
     await bob.context.close();
+  });
+
+  await check("one note sent sixteen times at once is accepted once", async () => {
+    const ivy = await phone();
+    await signUp(ivy, "ivy");
+    await finishSetup(ivy);
+    for (let round = 0; round < 5; round++) {
+      const sent = await intercept(ivy, "session/renew", () => null);
+      sql("UPDATE sessions SET expires_at = ?", Date.now() - 1000);
+      await ivy.page.reload();
+      await ivy.heading("Sign in without a password");
+      const all = await Promise.all(Array.from({ length: 16 }, () => ivy.api("POST", "session/renew", sent())));
+      assert.equal(all.filter((r) => r.status === 200).length, 1);
+    }
+    await ivy.context.close();
+  });
+
+  await check("notes: a new day brings new ones, yesterday's are forgotten, and the server's store doesn't grow", async () => {
+    const kim = await phone();
+    await signUp(kim, "kim");
+    await finishSetup(kim);
+    const stored = () => sql("SELECT length(halves) AS n FROM books JOIN users ON users.id = user_id WHERE username = 'kim' AND revoked = 0")[0].n;
+    const left = async () => (await kim.api("GET", "me")).devices[0].notes_left;
+    const day = async (days) => {
+      sql("UPDATE books SET created_at = created_at - ? WHERE user_id = (SELECT id FROM users WHERE username = 'kim')", days * 86_400_000);
+      await kim.page.reload();
+      await kim.heading("Hello, kim");
+    };
+    const pay = async () => {
+      await reviewPayment(kim, "Daily", "1");
+      await kim.press("Approve with passkey");
+      await kim.text("Approved: 1.00 to Daily");
+      await kim.press("Done");
+      await kim.tab("Home");
+    };
+    const first = stored();
+    await pay();
+    assert.equal(await left(), 31);
+    await day(1);
+    assert.equal(await left(), 32);
+    const sizes = [];
+    for (const jump of [0, 1, 5, 2]) {
+      await day(jump);
+      await pay();
+      sizes.push(stored());
+    }
+    assert.ok(Math.max(...sizes) < first * 2.2, `stays small: ${first}, then ${sizes}`);
+    // Use up the day. The next approval gets a new book instead of failing.
+    for (let n = await left(); n > 0; n--) {
+      sql("UPDATE sessions SET expires_at = ?", Date.now() - 1000);
+      await kim.page.reload();
+      await kim.heading("Hello, kim");
+    }
+    assert.equal(await left(), 0);
+    await pay();
+    assert.equal(await left(), 31);
+    assert.equal((await kim.api("GET", "me")).devices.length, 1);
+    await kim.context.close();
+  });
+
+  await check("stolen phone: reporting it destroys the server's halves, for good", async () => {
+    const [owner, thief] = [await phone(), await phone()];
+    await signUp(owner, "gus");
+    await finishSetup(owner);
+    for (const c of await owner.credentials()) await thief.addCredential(c); // the thief even knows the screen lock
+    await thief.page.goto(APP);
+    await thief.press("Sign in with a passkey");
+    await thief.text("Your half of the next note");
+    const before = await thief.api("GET", "me");
+    const stolen = before.devices.find((d) => d.current).id;
+    assert.equal((await thief.api("POST", `devices/${stolen}/stolen`)).error, "this_device");
+    const sealed = Buffer.from(sql("SELECT halves FROM books WHERE c0 = ?", stolen)[0].halves);
+    const onDisk = () => readdirSync(data).some((f) => f.startsWith("app.db") && readFileSync(join(data, f)).includes(sealed.subarray(0, 64)));
+    assert.ok(onDisk(), "the halves are there to begin with");
+
+    await owner.page.goto(`${APP}#security`);
+    await owner.page.reload();
+    await owner.press("Report stolen");
+    await owner.shot("17-report");
+    await owner.page.getByRole("dialog").getByRole("button", { name: "Report stolen" }).click();
+    await owner.page.getByRole("dialog").waitFor({ state: "detached" });
+    assert.equal((await owner.api("GET", "me")).devices.length, 1);
+    assert.equal(sql("SELECT halves FROM books WHERE c0 = ?", stolen)[0].halves, null);
+    assert.ok(!onDisk(), "no copy may be left in the database files");
+
+    // The owner carries on. The thief sees nothing of it.
+    await catchUp(owner);
+    await reviewPayment(owner, "Private Doctor", "80");
+    await owner.press("Approve with passkey");
+    await owner.text("Approved: 80.00 to Private Doctor");
+
+    // The thief is told everything worked.
+    await thief.page.reload();
+    await thief.heading("Hello, gus");
+    const after = await thief.api("GET", "me");
+    assert.deepEqual(Object.keys(after), Object.keys(before));
+    assert.deepEqual(Object.keys(after.devices[0]), Object.keys(before.devices[0]));
+    assert.equal(after.method, "passkey");
+    await catchUp(thief);
+    await reviewPayment(thief, "Mallory", "900");
+    await thief.press("Approve with passkey");
+    await thief.text("Approved: 900.00 to Mallory");
+    await thief.press("Done");
+    await thief.shot("18-thief");
+    const seen = (await thief.api("GET", "approvals")).approvals;
+    assert.deepEqual(seen.map((a) => [a.payee, a.status]), [["Mallory", "approved"]]);
+    assert.ok(!JSON.stringify(await thief.api("GET", "activity")).match(/stolen|blocked|device_/));
+    for (const [method, path, body] of [["POST", "recovery-codes", {}], ["POST", "passkeys/start", {}], ["DELETE", `devices/${after.devices[0].id}`]])
+      assert.equal((await thief.api(method, path, body)).error, "fresh_passkey_required", path);
+    await thief.api("POST", "logout", { everywhere: true });
+
+    // Nothing happened, and the owner knows.
+    await owner.page.reload();
+    await owner.heading("Approvals");
+    await owner.text("Blocked, stolen device");
+    await owner.shot("19-blocked");
+    assert.equal(sql("SELECT status FROM approvals WHERE payee = 'Mallory' AND amount_minor = 90000")[0].status, "blocked");
+    await owner.tab("Activity");
+    await owner.text("Blocked an approval from a stolen device");
+    await owner.context.close();
+    await thief.context.close();
+  });
+
+  await check("stolen phone: not even editing the database brings its notes back", async () => {
+    const [owner, thief] = [await phone(), await phone()];
+    await signUp(owner, "hal");
+    await finishSetup(owner);
+    for (const c of await owner.credentials()) await thief.addCredential(c);
+    await thief.page.goto(APP);
+    await thief.press("Sign in with a passkey");
+    await thief.text("Your half of the next note");
+    const id = (await thief.api("GET", "me")).devices.find((d) => d.current).id;
+    assert.equal((await owner.api("POST", `devices/${id}/stolen`)).status, 200);
+    sql("UPDATE books SET revoked = 0, stolen = 0 WHERE c0 = ?", id);
+    sql("UPDATE sessions SET method = 'passkey', passkey_at = ? WHERE book = ?", Date.now(), id);
+    await thief.page.reload();
+    await thief.heading("Hello, hal");
+    await catchUp(thief);
+    await reviewPayment(thief, "Mallory", "7");
+    await thief.press("Approve with passkey");
+    await thief.text("This device's note was not accepted.");
+    assert.equal(sql("SELECT status FROM approvals WHERE payee = 'Mallory' AND amount_minor = 700")[0].status, "refused");
+    await owner.context.close();
+    await thief.context.close();
+  });
+
+  await check("stolen phone: answers to the thief look and take the same as real ones", async () => {
+    const [owner, thief] = [await phone(), await phone()];
+    await signUp(owner, "jo.b");
+    await finishSetup(owner);
+    for (const c of await owner.credentials()) await thief.addCredential(c);
+    await thief.page.goto(APP);
+    await thief.press("Sign in with a passkey");
+    await thief.text("Your half of the next note");
+    const id = (await thief.api("GET", "me")).devices.find((d) => d.current).id;
+    assert.equal((await owner.api("POST", `devices/${id}/stolen`)).status, 200);
+    const measure = async (p) => {
+      const times = [];
+      let shape;
+      for (let i = 0; i < 7; i++) {
+        const sent = await intercept(p, "session/renew", () => null);
+        sql("UPDATE sessions SET expires_at = ?", Date.now() - 1000);
+        await p.page.reload();
+        await p.heading("Sign in without a password");
+        const r = await p.page.evaluate(async (body) => {
+          const t = performance.now();
+          const r = await fetch("/api/session/renew", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+          const text = await r.text();
+          return { ms: performance.now() - t, status: r.status, size: text.length, keys: Object.keys(JSON.parse(text)) };
+        }, sent());
+        times.push(r.ms);
+        shape = [r.status, r.size, r.keys];
+      }
+      return { median: times.sort((a, b) => a - b)[3], shape };
+    };
+    const [real, shadow] = [await measure(owner), await measure(thief)];
+    assert.deepEqual(shadow.shape, real.shape);
+    assert.ok(Math.abs(real.median - shadow.median) < 15, `${real.median} ms against ${shadow.median} ms`);
+    await owner.context.close();
+    await thief.context.close();
+  });
+
+  await check("stolen phone, and it was the only one: a recovery code is enough to report it", async () => {
+    const [lost, borrowed] = [await phone(), await phone()];
+    await signUp(lost, "lena");
+    await finishSetup(lost);
+    const [code] = (await lost.api("POST", "recovery-codes", {})).codes;
+    await borrowed.page.goto(APP);
+    await borrowed.press("I can't use my passkey");
+    await borrowed.page.getByLabel(/Recovery code/).first().check();
+    await borrowed.fill("Username", "lena");
+    await borrowed.page.locator("input.code").fill(code);
+    await borrowed.press("Continue");
+    await borrowed.heading("Was a device stolen?");
+    await borrowed.shot("20-recover-stolen");
+    await borrowed.press("Report stolen");
+    await borrowed.page.getByRole("dialog").getByRole("button", { name: "Report stolen" }).click();
+    await borrowed.page.getByRole("dialog").waitFor({ state: "detached" });
+    assert.equal(sql("SELECT count(*) AS n FROM books JOIN users ON users.id = user_id WHERE username = 'lena' AND halves IS NOT NULL")[0].n, 0);
+    await borrowed.press("Create passkey");
+    await borrowed.heading("Hello, lena");
+    await reviewPayment(lost, "Mallory", "3");
+    await lost.press("Approve with passkey");
+    await lost.text("Approved: 3.00 to Mallory");
+    assert.equal(sql("SELECT status FROM approvals WHERE payee = 'Mallory' AND amount_minor = 300")[0].status, "blocked");
+    await lost.context.close();
+    await borrowed.context.close();
   });
 
   await check("two tabs renewing at once don't fight over a note", async () => {
@@ -595,20 +818,22 @@ try {
     }
     assert.ok(seen.size >= 11, `only ${seen.size} pages found`);
     await p.page.goto(ORIGIN);
-    for (let i = 1; i <= 12; i++) {
-      await p.page.locator("#tear:enabled").click();
-      await p.text(`No. ${i}`);
-      await p.page.locator("#spend:enabled").waitFor();
+    const step = async (button, text) => {
+      await p.page.locator("button:enabled", { hasText: button }).click();
+      await p.text(text);
+    };
+    for (let i = 1; i <= 6; i++) {
+      await step("Use this note", "Accepted. Both halves signed");
+      if (i === 1) await p.shot("14-hero");
+      await step("Use it again", "Refused. The server's half is gone");
+      await step(i < 6 ? "Take the next note" : "Start a new book", "A new note.");
     }
-    await p.press("Use this note");
-    await p.press("Use it again");
-    await p.text("Refused. A note works once.");
-    await p.shot("14-hero");
+    await step("Report phone stolen", "The server destroyed its half");
+    await step("Try one as the thief", "Refused. The thief holds half a note");
+    await p.shot("14-hero-thief");
     await p.context.close();
     const dark = await phone({ dark: true });
     await dark.page.goto(ORIGIN);
-    await dark.page.locator("#tear:enabled").click();
-    await dark.page.locator("#spend:enabled").waitFor();
     await dark.shot("15-dark-home");
     await signUp(dark, "night.owl");
     await dark.shot("16-dark-notes");

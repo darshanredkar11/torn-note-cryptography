@@ -1,6 +1,6 @@
 # Several servers
 
-This page is about `torn-note-server`, the part that checks notes. The app contains one copy and needs nothing here. Read on if you run the note server [behind your own login](integrate.html) and want it to survive a machine failing.
+This page is about `torn-note-server`, the part that checks notes. The app doesn't use it: its notes are torn in two, and one server holds the other halves. Read on if you run the note server [behind your own login](integrate.html) and want it to survive a machine failing.
 
 ## How servers agree
 

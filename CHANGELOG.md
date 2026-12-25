@@ -7,12 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Split notes** (`pillars/01-core/src/split-note`): Half A on the device and Half B on the server, each a single-use FORS key. The server destroys its half on use, and all of them when a device is reported stolen. Proved in `SplitNote.lean`, and checked against the original Merkle rules in Node.
+- **Report stolen** in the app, also with a recovery code. The stolen device keeps getting ordinary answers (Klein Edge); the owner sees its attempts blocked.
 - **Passwordless app** (`products/passwordless-app`, `site/`): sign-up and sign-in with passkeys, guided setup, authenticator codes, recovery codes, trusted devices, sample approvals, activity history. Ships as one container, with a Render blueprint. Tested in Chrome by `site/test/app.test.mjs`.
 - **New website and docs** in `site/`, replacing `showcase/`. It installs as an app (PWA), opens offline, and runs as a demo where there is no server.
 - `launch_server` lets other programs embed `torn-note-server`. `TORN_ENROLLMENT_TTL_HOURS` replaces the fixed 24-hour enrollment.
 
 ### Fixed
 - The browser SDK works: it now exports the memory functions its wrapper needs, and releases buffers correctly. It builds for `wasm32-unknown-unknown`.
+- **Bounded storage:** the nullifier log on disk now shrinks when the window moves, as the papers describe. Hash-Native spends are kept exactly until their batch ends. This changes their registry keys, so start with an empty `TORN_WAL_DIR` if you use them.
 
 ### Security
 - **Single-use notes were reusable.** The registry recorded the proof nullifier, which absorbs the challenge nonce, so one note could be spent again under every fresh challenge, past the `max_k` limit. The registry now records a note spend key: `(C_0, epoch_t, note_j)` for STARK notes and `(C_0, note_j)` for Hash-Native notes, whose leaves do not prove an epoch. Applies to OAuth token exchange, Hash-Native capabilities and the MCP agent guard.

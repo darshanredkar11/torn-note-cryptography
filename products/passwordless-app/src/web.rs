@@ -70,13 +70,19 @@ pub fn router(app: Arc<App>, cfg: &Config) -> Router {
         .route("/notes/enroll", action!(api::notes_enroll))
         .route("/notes/challenge", action!(api::notes_challenge))
         .route("/devices/{id}", remove!(api::device_remove))
+        .route(
+            "/devices/{id}/stolen",
+            post(|State(app): State<Arc<App>>, client: Client, Path(id): Path<String>| {
+                run(app, move |a| api::device_stolen(a, &client, &id))
+            }),
+        )
         .route("/approvals", get(|State(app): State<Arc<App>>, client: Client| run(app, move |a| api::approvals(a, &client))))
         .route("/approvals/start", action!(api::approval_start))
         .route("/approvals/finish", action!(api::approval_finish))
         .route("/account/remove", action!(api::account_remove))
         .fallback(|| async { ApiError::new(404, "not_found", "There is nothing at this address.") })
-        // A note is about 600 KB.
-        .layer(DefaultBodyLimit::max(1024 * 1024))
+        // The largest request is a new book, about 62 KB.
+        .layer(DefaultBodyLimit::max(128 * 1024))
         .layer(middleware::from_fn_with_state(site.clone(), same_origin));
 
     Router::new()

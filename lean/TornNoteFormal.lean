@@ -14,3 +14,4 @@ import TornNoteFormal.KleinBottle
 import TornNoteFormal.PasswordlessAdapter
 import TornNoteFormal.SurgicalRevocation
 import TornNoteFormal.EntangledMesh
+import TornNoteFormal.SplitNote

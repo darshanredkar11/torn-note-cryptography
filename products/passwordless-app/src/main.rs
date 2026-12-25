@@ -3,6 +3,7 @@ mod config;
 mod db;
 mod limits;
 mod notes;
+mod seal;
 mod totp;
 mod web;
 
@@ -36,6 +37,13 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(address).await.unwrap_or_else(|e| {
         eprintln!("torn-note-app cannot listen on port {}: {e}", cfg.port);
         std::process::exit(1);
+    });
+    let sweeping = app.clone();
+    std::thread::spawn(move || loop {
+        if let Err(e) = api::sweep(&sweeping) {
+            eprintln!("could not clear old notes: {}", e.message);
+        }
+        std::thread::sleep(std::time::Duration::from_secs(3600));
     });
     eprintln!("torn-note-app is ready at {}", cfg.origin);
     let service = web::router(app, &cfg).into_make_service_with_connect_info::<SocketAddr>();

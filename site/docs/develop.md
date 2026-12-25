@@ -8,7 +8,8 @@
 | `products/passwordless-app/` | The app's server: accounts, passkeys, codes and approvals |
 | `products/passwordless-sidecar/` | The note server and the SDKs |
 | `products/agent-access/` | Single-use approvals for AI agent tool calls |
-| `pillars/` | The cryptography: proofs, credentials, spent-note records and server syncing |
+| `pillars/01-core/src/split-note/` | Notes torn in two, for the device and the server |
+| `pillars/` | The rest of the cryptography: proofs, credentials, spent-note records and server syncing |
 | `lean/` | Formal proofs about a model of the protocol, not about the Rust code itself |
 | `rust/` | Workspace file for all the Rust code |
 
@@ -35,7 +36,7 @@ cd rust && cargo test --workspace -- --test-threads=1
 cd site && npm run typecheck && npm test
 ```
 
-`npm test` starts the real server and drives the app in Chrome with a virtual passkey. It covers setup, recovery and approvals, then attacks each of them. Set `CHROME` if Chrome isn't in a standard place.
+`npm test` starts the real server and drives the app in Chrome with a virtual passkey. It covers setup, recovery and approvals, then attacks each of them, including as a thief with a stolen phone. Set `CHROME` if Chrome isn't in a standard place.
 
 The note server has its own live suites:
 
@@ -52,4 +53,4 @@ Each page is a Markdown file in `site/docs`. The list of pages and their order i
 
 ## The demo
 
-Without a server, for example on GitHub Pages, the app runs as a demo. The account is kept in that browser only, and passkey prompts are pretend. The notes are still real proofs made in your browser. That stand-in is `site/src/app/preview.ts`.
+Without a server, for example on GitHub Pages, the app runs as a demo. The account is kept in that browser only, and passkey prompts are pretend. Both halves of the notes are real, and both live in your browser. That stand-in is `site/src/app/preview.ts`.

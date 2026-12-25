@@ -1,16 +1,15 @@
 /**
- * Keeps this device's book of notes in IndexedDB, encrypted with a key the browser will use but
+ * Keeps this device's halves of its notes in IndexedDB, encrypted with a key the browser will use but
  * never reveal. That stops the book from being copied out of the browser's files. It does not stop
  * hostile code running inside this page, which is why the site loads no third-party scripts.
  */
 
-import type { Credentials, EngineState } from "../engine";
+import type { DeviceBook } from "../engine";
 
 export interface Book {
   id: string;
   owner: string;
-  state: EngineState;
-  credentials: Credentials;
+  state: DeviceBook;
 }
 
 const NAME = "torn-note";
@@ -59,7 +58,9 @@ export async function read(): Promise<Book | undefined> {
   if (!saved) return undefined;
   try {
     const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: saved.iv }, await key(), saved.sealed);
-    return JSON.parse(new TextDecoder().decode(plain));
+    const book: Book = JSON.parse(new TextDecoder().decode(plain));
+    if (!book.state.root) throw new Error("made before notes had two halves");
+    return book;
   } catch {
     await erase();
     return undefined;

@@ -1,48 +1,62 @@
 # How it works
 
-Most sign-in systems hand your device something that works again and again: a password, a cookie, a token. Whoever copies it can act as you until it expires.
+Most sign-in systems hand your device something that works again and again: a password, a cookie, a token. Whoever copies it can act as you until someone notices.
 
-Torn Note hands out things that work once.
+Torn Note starts from the other end. Assume the attacker has already got in, and make what they stole worthless.
 
-## A book of notes
+## A note torn in two
 
-When you trust a device, it picks a random secret and derives a book of 256 numbered notes from it. The server receives a commitment to the book: a fingerprint that fixes its contents without revealing the secret.
+Tear a banknote in half and give the halves to two people. Neither can spend it alone, and it's easy to check that two halves belong together.
 
-To use a note, the device sends a proof. The proof shows that this is a genuine, numbered note from that book. It doesn't reveal the secret, so nobody who sees the proof can make another.
+When you trust a device, it and the server open a book of notes together. For every note, the device makes **Half A** and the server makes **Half B**. Each half is a signing key that is used once. Neither side ever sees the other's.
 
-The server records the note's number as spent. A second attempt with the same number is refused, even if everything else about it is new.
+Both then compute one fingerprint covering every pair of halves in the book. From then on, no other halves will do.
 
-## What a note is tied to
+## Spending one
 
-Before making a proof, the device asks the server for a challenge. The proof covers:
+1. Your device signs with its half of the next note.
+2. The server checks that half, signs with its own, and **destroys its half**.
 
-- the **challenge**, which lasts five minutes and works once
-- the **purpose**, either extending a session or approving something
-- the **session** or the **exact action** it's for
+That is what makes a note single-use. The server keeps no list of used notes: a note works only while its other half exists.
 
-A note made for one purpose is refused for another.
+What gets signed names four things, so changing any of them makes the note useless:
+
+- the **purpose**: extending a session, or approving something
+- a **challenge** from the server, good for five minutes
+- **who is asking**: the exact passkey answer, or the exact session
+- the **exact action**, down to the amount
+
+## Approving something takes three keys
+
+1. The server stores the action and sends its details to your screen.
+2. You confirm with your **passkey**.
+3. Your device signs the details *it displayed* with **Half A**.
+4. The server signs the details *it stored* with **Half B**. If anything differs, the approval is refused.
+
+Any one or two of the three are worth nothing.
+
+## If your device is stolen
+
+Report it from any browser, using a passkey on another device or a recovery code. The server destroys its half of every note on the stolen device, along with the secret that would make its later ones. This isn't a setting that could be switched back. There is nothing left to switch.
+
+The thief isn't told. Their screen keeps getting ordinary answers, shows nothing new about you, and says their approvals went through. None did. You see each attempt marked as blocked.
+
+Until you report it, someone who has your device and can unlock it can do what you can. So report quickly.
 
 ## Staying signed in
 
-A session lasts 15 minutes. Shortly before it ends, your device spends a note and the server replaces your session cookie with a new one. You don't see this happen.
+A session lasts 15 minutes. Shortly before it ends, your device spends a note and the server replaces your session cookie. You don't see this happen.
 
-A stolen cookie works for the rest of its 15 minutes at most. Extending it needs a note from your device's book. The longest a session can run without your passkey is 30 days.
+A stolen cookie works for the rest of its 15 minutes at most, because it has no half to spend. The longest a session can run without your passkey is 30 days.
 
-## Approving something
+## New notes every day
 
-1. The server stores the action and sends its details to your screen.
-2. You confirm with your passkey.
-3. Your device hashes together the passkey's answer and the details *it displayed*, and ties one note to the result.
-4. The server does the same with the details *it stored*. If anything differs, the approval is refused.
+A book has 32 notes for each of 30 days. At the start of a day both sides turn their secret into the next one, in a way that can't be reversed, and erase the old one. Yesterday's unused notes are forgotten a day later.
 
-So the person, the device and the action all have to match.
+So nobody can go back to an earlier day, not even with everything the server or the device holds now, and the server stores about 5 KB per device however long you use it.
 
-## The proof
+If you use all 32 in a day, the next approval asks for your passkey and opens a new book. The app also opens one when you sign in and the book is nearly over.
 
-The proof is a STARK, a kind of zero-knowledge proof built only from hash functions. It is about 430 KB. Your browser makes it with the same Rust code the server uses to check it, compiled to WebAssembly.
+## The signatures
 
-Each note also carries two signatures from the device: Ed25519, and ML-DSA-65, a standard designed to resist quantum computers. Both must be valid. See [what that does and doesn't protect](security.html#quantum-computers).
-
-## When a book runs out
-
-Books last 30 days or 256 notes. The app makes a new one the next time you sign in with your passkey once fewer than 32 notes or three days are left.
+Both halves sign with a scheme built only from hash functions (FORS, over SHA-256). Each key signs once and is gone. A note is about 5.5 KB. Your browser makes it with the same Rust code the server uses to check it, compiled to WebAssembly.

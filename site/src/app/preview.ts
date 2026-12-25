@@ -1,24 +1,25 @@
 /**
  * Stands in for the server when the site is on a static host, so the app can be tried anywhere.
- * The account is kept in this browser only. Passkey prompts are pretend; notes are real proofs.
+ * The account is kept in this browser only, and so are both halves of its notes. Passkey prompts are
+ * pretend; the halves really sign, and really are destroyed.
  */
 
-import { toHex } from "../engine";
+import { type Offer, randomHex as random, type ServerBook, serverAccept, serverSpend, toHex } from "../engine";
 import { ApiError, type Approval, type ActivityEntry, type Device, type Me, type Passkey } from "./client";
 import type { Assertion } from "./passkeys";
 
-const BOOK_NOTES = 256;
-const random = (n: number) => toHex(crypto.getRandomValues(new Uint8Array(n)));
+const DAY = 24 * 3600 * 1000;
 
 interface Saved {
   account?: { username: string; passkeys: Passkey[]; devices: Device[]; totp: boolean; codes: string[] };
   method?: Me["method"];
   approvals: Approval[];
   activity: ActivityEntry[];
-  spent: string[];
+  /** The server's half of this device's book. */
+  halves?: ServerBook;
 }
 
-const KEY = "torn-note-demo";
+const KEY = "torn-note-demo-2";
 const stored = () => {
   try {
     return localStorage.getItem(KEY);
@@ -26,18 +27,17 @@ const stored = () => {
     return null; // Storage is blocked, so the demo lasts until the page closes.
   }
 };
-const load = (): Saved => JSON.parse(stored() ?? '{"approvals":[],"activity":[],"spent":[]}');
+const load = (): Saved => JSON.parse(stored() ?? '{"approvals":[],"activity":[]}');
 const save = () => {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ account, method, approvals, activity: activity.slice(0, 100), spent: [...spent] }));
+    localStorage.setItem(KEY, JSON.stringify({ account, method, approvals, activity: activity.slice(0, 100), halves }));
   } catch {}
 };
 
 /** Whether this copy of the site has run without a server before, so it can also start offline. */
 export const usedBefore = () => stored() !== null;
 
-let { account, method, approvals, activity } = load();
-const spent = new Set(load().spent);
+let { account, method, approvals, activity, halves } = load();
 let pendingName = "";
 
 const log = (kind: string, detail = "") => activity.unshift({ at: Date.now(), kind, detail });
@@ -48,14 +48,35 @@ export const onPasskeyPrompt = (show: typeof prompt) => (prompt = show);
 export async function passkey(kind: "create" | "get"): Promise<Assertion> {
   if (!(await prompt?.(kind))) throw new Error("The passkey request was closed. Try again when you're ready.");
   const bytes = crypto.getRandomValues(new Uint8Array(37)).buffer;
+  lastPasskey = bytes;
   return { credential: {}, authenticatorData: bytes, clientDataJSON: bytes };
 }
 
-async function spend(note: string) {
-  const id = toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(note))));
+const ZEROS = "0".repeat(64);
+let lastPasskey: ArrayBuffer | undefined;
+
+/** SHA-256 of some text, followed by the pretend passkey answer hashed the way the server does it. */
+async function hash(text: string, passkey?: ArrayBuffer): Promise<string> {
+  const sha = (data: BufferSource) => crypto.subtle.digest("SHA-256", data);
+  const once = passkey && (await sha(passkey));
+  return toHex(await sha(await new Blob([text, ...(once ? [once, once] : [])]).arrayBuffer()));
+}
+
+interface Torn {
+  nonce: string;
+  note_hex: string;
+}
+
+const epoch = (device: Device) => 1 + Math.floor((Date.now() - device.created_at) / DAY);
+
+/** Only the approval's own checks are pretend here; the two halves are not. */
+async function spend(purpose: string, { nonce, note_hex }: Torn, anchors: { channel_binding: string; action: string }) {
   const device = account!.devices.find((d) => d.current);
-  if (!device || spent.has(id)) throw new ApiError("note_refused", "This device's note was not accepted.");
-  spent.add(id);
+  const refused = new ApiError("note_refused", "This device's note was not accepted.");
+  if (!device || !halves) throw refused;
+  const result = await serverSpend(halves, epoch(device), note_hex, { audience: `app:${purpose}`, nonce, ...anchors });
+  if (!result.accepted) throw refused;
+  halves = result.book;
   device.notes_left -= 1;
   device.last_used_at = Date.now();
 }
@@ -73,9 +94,10 @@ const routes: Record<string, (body: any) => unknown> = {
     return { flow: "", options: {} };
   },
   "POST register/finish": () => {
-    account = { username: pendingName, passkeys: [newKey(THIS)], devices: [], totp: false, codes: [] };
+    // A second device, so there is one to report stolen.
+    const other = { ...newKey("Phone left on a train (sample)"), current: false, notes_left: 32, expires_at: Date.now() + 30 * DAY };
+    account = { username: pendingName, passkeys: [newKey(THIS)], devices: [other], totp: false, codes: [] };
     [approvals, activity] = [[], []];
-    spent.clear();
     method = "passkey";
     log("account_created", THIS);
   },
@@ -117,28 +139,34 @@ const routes: Record<string, (body: any) => unknown> = {
     log("recovery_codes_made");
     return { codes: account!.codes };
   },
-  "POST notes/enroll": ({ c0_hex }) => {
+  "POST notes/enroll": async (offer: Offer) => {
+    const { book, answer } = await serverAccept(offer);
+    halves = book;
     account!.devices = account!.devices.filter((d) => !d.current);
-    account!.devices.push({
-      ...newKey(THIS),
-      id: c0_hex,
-      current: true,
-      notes_left: BOOK_NOTES,
-      expires_at: Date.now() + 30 * 24 * 3600 * 1000,
-    });
+    account!.devices.push({ ...newKey(THIS), id: answer.root, current: true, notes_left: 32, expires_at: Date.now() + 30 * DAY });
     log("device_trusted", THIS);
-    return { batch_id: "preview", delegation_vc_hex: "", batch_manifest_vc_hex: "" };
+    return answer;
   },
-  "POST notes/challenge": ({ binding_hex }) => ({ nonce: random(24), binding_hex: binding_hex ?? random(32) }),
-  "POST session/renew": ({ note }) => spend(note),
+  "POST notes/challenge": () => {
+    const device = account!.devices.find((d) => d.current);
+    if (!device) throw new ApiError("note_refused", "This device's note was not accepted.");
+    return { nonce: random(24), epoch: epoch(device), session_binding_hex: ZEROS };
+  },
+  "POST session/renew": (note: Torn) => spend("renew", note, { channel_binding: ZEROS, action: ZEROS }),
   "POST approvals/start": ({ payee, amount_minor, memo }) => {
     const approval: Approval = { id: random(12), payee, amount_minor, memo, status: "waiting", created_at: Date.now() };
     approvals.unshift(approval);
     return { ...approval, flow: approval.id, options: {} };
   },
   "POST approvals/finish": async ({ flow, note }) => {
-    await spend(note);
-    approvals.find((a) => a.id === flow)!.status = "approved";
+    const approval = approvals.find((a) => a.id === flow)!;
+    const { id, payee, amount_minor, memo } = approval;
+    const [channel_binding, action] = await Promise.all([
+      hash("torn-note-app/v2/passkey\0", lastPasskey!),
+      hash(["torn-note-app/v1/action", id, payee, amount_minor, memo].join("\n")),
+    ]);
+    await spend("approve", note, { channel_binding, action });
+    approval.status = "approved";
     log("approved", THIS);
   },
   "GET approvals": () => ({ approvals }),
@@ -149,11 +177,11 @@ const routes: Record<string, (body: any) => unknown> = {
     return { ...rest, method, fresh: true, expires_at: Date.now() + 15 * 60_000, recovery_left: codes.length };
   },
   "POST logout": () => {
-    if (account) account.devices = [];
-    method = undefined;
+    if (account) account.devices = account.devices.filter((d) => !d.current);
+    halves = method = undefined;
   },
   "POST account/remove": () => {
-    account = method = undefined;
+    account = halves = method = undefined;
   },
 };
 
@@ -165,6 +193,13 @@ export async function request(verb: string, path: string, body?: unknown): Promi
       throw new ApiError("last_passkey", "This is your only passkey. Add another before removing it.");
     log(list === "passkeys" ? "passkey_removed" : "device_removed", THIS);
     (account![list] as Passkey[]) = account![list].filter((x) => x.id !== remove[2]);
+    save();
+    return { ok: true };
+  }
+  const stolen = path.match(/^devices\/(.+)\/stolen$/);
+  if (stolen) {
+    account!.devices = account!.devices.filter((d) => d.id !== stolen[1]);
+    log("device_stolen", "Phone left on a train (sample)");
     save();
     return { ok: true };
   }

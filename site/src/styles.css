@@ -291,54 +291,81 @@ input[type="checkbox"] {
 .hero p {
   font-size: 1.2rem;
 }
-.desk .note {
-  gap: 1.4rem;
-  min-height: 11rem;
+/* Two halves of one note. Pushed together, the torn edges meet. */
+.torn {
+  --tooth: 0.7rem;
+  --gap-now: 0.9rem;
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
 }
-.desk .rosette {
-  width: 8.5rem;
-  height: 8.5rem;
+.half {
+  display: flex;
+  flex-direction: column;
+  padding-block: 1.25rem;
+  background: var(--sheet);
+  transition: transform 0.35s cubic-bezier(0.3, 1.4, 0.5, 1), opacity 0.3s;
 }
-#torn {
-  margin: 0.9rem 0 0 1.5rem;
+.half:first-child {
+  align-items: flex-end;
+  padding-left: 1rem;
+  text-align: right;
+  clip-path: polygon(0 0, 100% 0.0%, calc(100% - var(--tooth)) 5.56%, 100% 11.11%, calc(100% - var(--tooth)) 16.67%, 100% 22.22%, calc(100% - var(--tooth)) 27.78%, 100% 33.33%, calc(100% - var(--tooth)) 38.89%, 100% 44.44%, calc(100% - var(--tooth)) 50.0%, 100% 55.56%, calc(100% - var(--tooth)) 61.11%, 100% 66.67%, calc(100% - var(--tooth)) 72.22%, 100% 77.78%, calc(100% - var(--tooth)) 83.33%, 100% 88.89%, calc(100% - var(--tooth)) 94.44%, 100% 100.0%, 0 100%);
+  transform: translateX(calc(var(--gap-now) / -2 + var(--tooth) / 2));
 }
-#torn .note-text span {
-  font-stretch: 85%;
-  font-variant-numeric: tabular-nums;
+.half:last-child {
+  align-items: flex-start;
+  padding-right: 1rem;
+  clip-path: polygon(100% 0, var(--tooth) 0.0%, 0 5.56%, var(--tooth) 11.11%, 0 16.67%, var(--tooth) 22.22%, 0 27.78%, var(--tooth) 33.33%, 0 38.89%, var(--tooth) 44.44%, 0 50.0%, var(--tooth) 55.56%, 0 61.11%, var(--tooth) 66.67%, 0 72.22%, var(--tooth) 77.78%, 0 83.33%, var(--tooth) 88.89%, 0 94.44%, var(--tooth) 100.0%, 100% 100%);
+  transform: translateX(calc(var(--gap-now) / 2 - var(--tooth) / 2));
 }
-#torn.tearing {
-  animation: tear 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
-  transform-origin: 0 0;
+.half .rosette {
+  width: 5.5rem;
+  height: 11rem;
+  margin-bottom: 0.75rem;
 }
-@keyframes tear {
-  from {
-    transform: translate(-1.5rem, -11.9rem) rotate(0);
-  }
-  35% {
-    transform: translate(-0.8rem, -10.5rem) rotate(3.5deg);
-  }
+.half strong,
+.half span {
+  margin-inline: 1.75rem;
 }
-#torn[data-used]::after {
+.half strong {
+  font-stretch: 112%;
+}
+[data-look="approved"] {
+  --gap-now: 0rem;
+}
+[data-look="refused"] .half:last-child,
+[data-look="destroyed"] .half:last-child {
+  opacity: 0.35;
+}
+[data-look="refused"] .half:last-child .rosette,
+[data-look="destroyed"] .half:last-child .rosette {
+  visibility: hidden;
+}
+.torn::after {
   position: absolute;
-  right: 1rem;
-  bottom: 0.9rem;
-  padding: 0.1rem 0.6rem;
+  top: 38%;
+  left: 50%;
+  padding: 0.1rem 0.7rem;
   border: 3px solid currentColor;
-  color: var(--green);
-  content: "Accepted";
-  font-size: 1.2rem;
+  background: var(--sheet);
+  font-size: 1.35rem;
   font-weight: 800;
   font-stretch: 118%;
-  transform: rotate(-6deg);
+  transform: translate(-50%, -50%) rotate(-6deg);
 }
-#torn[data-used="refused"]::after {
+[data-look="approved"]::after {
+  color: var(--green);
+  content: "Accepted";
+}
+[data-look="refused"]::after {
   color: var(--red);
   content: "Refused";
 }
 .desk .row {
   margin: 1.1rem 0 0.75rem;
 }
-#book-status {
+#note-status {
   min-height: 3.2em;
   font-size: 1rem;
 }
@@ -382,6 +409,10 @@ input[type="checkbox"] {
 .panel .button {
   width: 100%;
   margin-bottom: 0.75rem;
+}
+.panel .list .button {
+  width: auto;
+  margin: 0;
 }
 .panel .row .button {
   flex: 1;
@@ -448,7 +479,8 @@ input[type="checkbox"] {
 .status.approved {
   color: var(--green);
 }
-.status.refused {
+.status.refused,
+.status.blocked {
   color: var(--red);
 }
 .notice {

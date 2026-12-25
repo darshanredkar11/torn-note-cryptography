@@ -8,7 +8,7 @@ COPY rust rust
 COPY pillars pillars
 COPY products products
 WORKDIR /src/rust
-RUN cargo build --locked --release --target wasm32-unknown-unknown --lib -p torn-note-sdk-core \
+RUN cargo build --locked --release --target wasm32-unknown-unknown --lib -p torn-note-split-note \
     && cargo build --locked --release -p torn-note-app \
     && mkdir /data
 
@@ -17,7 +17,7 @@ WORKDIR /src/site
 COPY site/package.json site/package-lock.json ./
 RUN npm ci
 COPY site ./
-COPY --from=engine /src/rust/target/wasm32-unknown-unknown/release/torn_note_sdk_core.wasm public/torn-note.wasm
+COPY --from=engine /src/rust/target/wasm32-unknown-unknown/release/torn_note_split_note.wasm public/torn-note.wasm
 RUN npm run build
 
 FROM gcr.io/distroless/cc-debian12:nonroot

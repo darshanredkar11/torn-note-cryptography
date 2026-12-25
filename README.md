@@ -11,14 +11,14 @@
 
 ## The App
 
-[`products/passwordless-app`](products/passwordless-app/) is a complete passwordless account system you can host yourself: passkeys (WebAuthn), authenticator codes (TOTP), recovery codes, guided setup, and approvals that each spend one single-use note from the device.
+[`products/passwordless-app`](products/passwordless-app/) is a complete passwordless account system you can host yourself: passkeys (WebAuthn), authenticator codes (TOTP), recovery codes, guided setup, and approvals that need both halves of a note: one on the device, one on the server. Report a device stolen and the server destroys its halves, so the thief holds nothing of use. The design is in [Split notes](pillars/01-core/docs/SPLIT_NOTES.md).
 
 ```sh
 docker build -f products/passwordless-app/Dockerfile -t torn-note-app .
 docker run --rm -p 8080:8080 torn-note-app   # then open http://localhost:8080/app.html
 ```
 
-The documentation is in [`site/docs`](site/docs/), and the app serves it at `/docs/start.html`. Try the [live site and demo](https://darshanredkar11.github.io/torn-note-cryptography/), which installs on your phone like an app. The demo has no server, so its passkey prompts are pretend; the note proofs are real. Start with [Get started](site/docs/start.md), [Run your own](site/docs/run.md) and [Security and limits](site/docs/security.md). **None of this has been independently audited.**
+The documentation is in [`site/docs`](site/docs/), and the app serves it at `/docs/start.html`. Try the [live site and demo](https://darshanredkar11.github.io/torn-note-cryptography/), which installs on your phone like an app. The demo has no server, so its passkey prompts are pretend; both halves of the notes are real. Start with [Get started](site/docs/start.md), [Run your own](site/docs/run.md) and [Security and limits](site/docs/security.md). **None of this has been independently audited.**
 
 ---
 

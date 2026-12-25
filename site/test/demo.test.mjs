@@ -45,7 +45,7 @@ try {
   await press("Continue");
   await heading("Trust this device");
   await press("Make my notes");
-  await page.getByText("Your next note").waitFor();
+  await page.getByText("Your half of the next note").waitFor();
   await press("Continue");
   await press("Show my codes");
   await heading("Save these now");
@@ -62,7 +62,12 @@ try {
   await heading("Hello, darshan");
   await page.reload();
   await heading("Hello, darshan");
-  await page.getByText("255 left").waitFor();
+  await page.getByText("31 left today").waitFor();
+  await page.getByRole("link", { name: "Security" }).click();
+  await press("Report stolen");
+  await page.getByRole("dialog").getByRole("button", { name: "Report stolen" }).click();
+  await page.getByText("Phone left on a train").waitFor({ state: "detached" });
+  await page.getByRole("link", { name: "Home" }).click();
   console.log("ok   demo setup works, and the account is still there after a reload");
 
   const cdp = await context.newCDPSession(page);
@@ -98,7 +103,7 @@ try {
   await press("Approve with passkey");
   await press("Continue");
   await page.getByText("Approved: 3.20").waitFor();
-  for (const [path, title] of [["", "Every approval"], ["docs/security.html", "Security and limits"]]) {
+  for (const [path, title] of [["", "Half a note is worth nothing"], ["docs/security.html", "Security and limits"]]) {
     await page.goto(base + path);
     await page.getByRole("heading", { level: 1, name: title }).waitFor();
   }

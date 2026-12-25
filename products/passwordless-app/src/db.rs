@@ -1,4 +1,4 @@
-//! SQLite storage. Secrets are stored hashed (sessions, recovery codes) or encrypted (TOTP).
+//! SQLite storage. Secrets are stored hashed (sessions, recovery codes) or encrypted (TOTP, note halves).
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -34,7 +34,10 @@ CREATE TABLE IF NOT EXISTS books (
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
     last_used_at INTEGER,
-    revoked INTEGER NOT NULL DEFAULT 0
+    revoked INTEGER NOT NULL DEFAULT 0,
+    -- This server's halves of the notes, encrypted. NULL once destroyed.
+    halves BLOB,
+    stolen INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash BLOB PRIMARY KEY,
@@ -79,7 +82,17 @@ impl Db {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        // Overwrite what is deleted, so a destroyed half is not left in a free page.
+        conn.pragma_update(None, "secure_delete", "ON")?;
         conn.execute_batch(SCHEMA)?;
+        if conn.prepare("SELECT halves FROM books").is_err() {
+            // Books from before notes were split have no server half, so none of them can go on.
+            conn.execute_batch(
+                "ALTER TABLE books ADD COLUMN halves BLOB;
+                 ALTER TABLE books ADD COLUMN stolen INTEGER NOT NULL DEFAULT 0;
+                 UPDATE books SET revoked = 1;",
+            )?;
+        }
         Ok(Self(Arc::new(Mutex::new(conn))))
     }
 
@@ -93,6 +106,13 @@ impl Db {
         let out = work(&tx)?;
         tx.commit()?;
         Ok(out)
+    }
+
+    /// Write everything into the main file and empty the write-ahead log, which keeps old copies of
+    /// changed pages until then.
+    pub fn forget_old_pages(&self) -> rusqlite::Result<()> {
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
     }
 
     /// First column of the first row, if there is one.
@@ -135,5 +155,31 @@ impl Db {
             [user],
         )?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn books_from_before_split_notes_are_retired() {
+        let path = std::env::temp_dir().join(format!("torn-note-old-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let old = SCHEMA.replace("    halves BLOB,\n    stolen INTEGER NOT NULL DEFAULT 0\n", "    unused INTEGER\n");
+        assert_ne!(old, SCHEMA);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(&old).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, username, created_at) VALUES ('u', 'ada', 1);
+             INSERT INTO books (c0, user_id, device, created_at, expires_at) VALUES ('b', 'u', 'd', 1, 2);",
+        )
+        .unwrap();
+        drop(conn);
+        for _ in 0..2 {
+            let db = Db::open(&path).unwrap();
+            assert_eq!(db.get::<i64>("SELECT revoked FROM books WHERE halves IS NULL AND stolen = 0", []).unwrap(), Some(1));
+        }
+        let _ = std::fs::remove_file(&path);
     }
 }

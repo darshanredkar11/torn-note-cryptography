@@ -98,8 +98,8 @@ const source = (path) => readFile(at(path), "utf8");
 await write(
   "index.html",
   page({
-    title: "Torn Note: every approval works once",
-    description: "Sign in without passwords. Your device spends a single-use note for everything you approve.",
+    title: "Torn Note: half a note is worth nothing",
+    description: "Sign in without passwords. Every approval is a note torn in two: one half on your phone, one on the server.",
     body: `<main>${await source("src/home.html")}</main>`,
     script: "hero.js",
   }),

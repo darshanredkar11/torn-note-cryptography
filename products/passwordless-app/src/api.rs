@@ -8,11 +8,18 @@
 //!
 //! A session lasts 15 minutes. A device holding a book of notes renews it by spending one, so a
 //! copied cookie stops working on its own.
+//!
+//! When a device is reported stolen, this server destroys its halves of that device's notes, and the
+//! device's session becomes a `shadow`: it keeps getting ordinary answers, but sees nothing new and
+//! can do nothing. Whoever holds it isn't told; the owner is.
+
+use std::time::Instant;
 
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use torn_note_split_note::{Offer, ServerBook, SplitError};
 use url::Url;
 use uuid::Uuid;
 use webauthn_rs::prelude::*;
@@ -20,8 +27,8 @@ use webauthn_rs::prelude::*;
 use crate::config::Config;
 use crate::db::Db;
 use crate::limits::{Flows, Limits, MINUTE};
-use crate::notes::{self, DeviceKeys, Notes, Purpose};
-use crate::{now_ms, random, totp};
+use crate::notes::{self, Notes, Purpose, SHAPE};
+use crate::{now_ms, random, seal, totp};
 
 const SESSION_MS: u64 = 15 * MINUTE;
 pub const SESSION_MAX_MS: u64 = 30 * 24 * 60 * MINUTE;
@@ -130,7 +137,7 @@ impl App {
             .map_err(|e| format!("PUBLIC_URL cannot be used for passkeys: {e:?}"))?;
         Ok(Self {
             db,
-            notes: Notes::start(cfg),
+            notes: Notes::new(cfg),
             webauthn,
             limits: Limits::default(),
             registering: Flows::default(),
@@ -194,12 +201,17 @@ struct Session {
 }
 
 impl Session {
+    /// Held by a device that was reported stolen.
+    fn shadow(&self) -> bool {
+        self.method == "shadow"
+    }
+
     fn fresh(&self) -> bool {
         self.method == "passkey" && now_ms() < self.passkey_at + FRESH_MS
     }
 
     fn require_passkey(self) -> Result<Self> {
-        if self.method == "passkey" {
+        if self.method == "passkey" || self.shadow() {
             Ok(self)
         } else {
             Err(ApiError::new(403, "passkey_required", "Sign in with a passkey to do this."))
@@ -285,7 +297,7 @@ fn open_session(app: &App, client: &Client, user_id: &str, method: &str) -> Resu
 fn mark_fresh(app: &App, session: &Session) -> Result<()> {
     let now = now_ms();
     app.db.run(
-        "UPDATE sessions SET method = 'passkey', passkey_at = ?2, expires_at = ?3, ends_at = ?4 WHERE token_hash = ?1",
+        "UPDATE sessions SET method = 'passkey', passkey_at = ?2, expires_at = ?3, ends_at = ?4 WHERE token_hash = ?1 AND method != 'shadow'",
         (&session.hash, now as i64, (now + SESSION_MS) as i64, (now + SESSION_MAX_MS) as i64),
     )?;
     Ok(())
@@ -487,7 +499,7 @@ pub fn reauth_start(app: &App, client: &Client, _: Empty) -> Result<Reply> {
 pub fn reauth_finish(app: &App, client: &Client, body: Asserted) -> Result<Reply> {
     let session = session(app, client)?;
     let (user_id, state) = app.rechecking.take(&body.flow, now_ms()).ok_or_else(passkey_failed)?;
-    if user_id != session.user_id {
+    if user_id != session.user_id || session.shadow() {
         return Err(passkey_failed());
     }
     let result = app
@@ -577,7 +589,7 @@ fn use_totp(app: &App, user_id: &str, code: &str, confirmed: bool) -> Result<boo
         .get("SELECT totp_secret FROM users WHERE id = ?1 AND totp_confirmed = ?2", (user_id, confirmed))?;
     let step = sealed
         .flatten()
-        .and_then(|s| totp::open(&app.totp_key, user_id, &s))
+        .and_then(|s| seal::open(&app.totp_key, user_id, &s))
         .and_then(|secret| totp::build(&secret, "account"))
         .and_then(|t| totp::matching_step(&t, code, now_ms()));
     let Some(step) = step else { return Ok(false) };
@@ -625,7 +637,7 @@ pub fn backup_recovery(app: &App, client: &Client, body: BackupCode) -> Result<R
 pub fn totp_start(app: &App, client: &Client, _: Empty) -> Result<Reply> {
     let session = session(app, client)?.require_fresh()?;
     let secret = random::<20>();
-    let sealed = totp::seal(&app.totp_key, &session.user_id, &secret);
+    let sealed = seal::seal(&app.totp_key, &session.user_id, &secret);
     let changed = app.db.run(
         "UPDATE users SET totp_secret = ?2, totp_last_step = 0 WHERE id = ?1 AND totp_confirmed = 0",
         (&session.user_id, sealed),
@@ -695,10 +707,18 @@ pub fn recovery_codes(app: &App, client: &Client, _: Empty) -> Result<Reply> {
 
 // Notes
 
-pub fn notes_enroll(app: &App, client: &Client, keys: DeviceKeys) -> Result<Reply> {
+/// Destroy this server's halves of a book, or of every book on an account. Nothing the device holds
+/// works after this, and no setting brings it back.
+fn destroy_halves(tx: &rusqlite::Transaction<'_>, user_id: &str, book: Option<&str>) -> Result<()> {
+    tx.execute(
+        "UPDATE books SET halves = NULL, revoked = 1 WHERE user_id = ?1 AND c0 = coalesce(?2, c0)",
+        (user_id, book),
+    )?;
+    Ok(())
+}
+
+pub fn notes_enroll(app: &App, client: &Client, offer: Offer) -> Result<Reply> {
     let session = session(app, client)?.require_fresh()?;
-    let c0 = keys.c0_hex.trim().to_lowercase();
-    let known = app.db.get::<i64>("SELECT 1 FROM books WHERE c0 = ?1", [&c0])?.is_some();
     let count: i64 = app
         .db
         .get(
@@ -706,114 +726,191 @@ pub fn notes_enroll(app: &App, client: &Client, keys: DeviceKeys) -> Result<Repl
             (&session.user_id, now_ms() as i64),
         )?
         .unwrap_or(0);
-    if known {
-        return Err(bad("invalid_device", "This device could not be set up. Try again."));
-    }
-    // A device replacing its own used-up book does not add to the count.
+    // A device replacing its own book does not add to the count.
     if count >= MAX_DEVICES && session.book.is_none() {
         return Err(bad("too_many_devices", "Remove a trusted device before adding another."));
     }
-    let batch_id = format!("book-{}", hex::encode(random::<12>()));
-    let credentials = app
+    let (book, answer) = app
         .notes
-        .enroll(&DeviceKeys { c0_hex: c0.clone(), ..keys }, &batch_id)
+        .open_book(&offer)
         .ok_or_else(|| bad("invalid_device", "This device could not be set up. Try again."))?;
+    let id = hex::encode(book.root());
+    let sealed = app.notes.seal(&id, &book);
     let now = now_ms();
-    let expires = now + notes::BOOK_TTL.as_millis() as u64;
     app.db.tx(|tx| {
         if let Some(old) = &session.book {
-            tx.execute("UPDATE books SET revoked = 1 WHERE c0 = ?1", [old])?;
+            destroy_halves(tx, &session.user_id, Some(old))?;
         }
         tx.execute(
-            "INSERT INTO books (c0, user_id, device, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            (&c0, &session.user_id, &client.device, now as i64, expires as i64),
+            "INSERT INTO books (c0, user_id, device, created_at, expires_at, halves) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            (&id, &session.user_id, &client.device, now as i64, (now + notes::BOOK_MS) as i64, sealed),
         )?;
-        tx.execute("UPDATE sessions SET book = ?2 WHERE token_hash = ?1", (&session.hash, &c0))?;
+        tx.execute("UPDATE sessions SET book = ?2 WHERE token_hash = ?1", (&session.hash, &id))?;
         Ok::<_, ApiError>(())
     })?;
     if session.book.is_none() {
         app.db.log(&session.user_id, "device_trusted", &client.device)?;
     }
-    Ok(json!({
-        "batch_id": batch_id,
-        "delegation_vc_hex": credentials["delegation_vc_hex"],
-        "batch_manifest_vc_hex": credentials["batch_manifest_vc_hex"],
-        "pq_enrollment_cert_hex": credentials["pq_enrollment_cert_hex"],
-        "notes": notes::BOOK_NOTES,
-        "expires_at": expires,
-    })
-    .into())
+    Ok(json!(answer).into())
 }
 
 #[derive(Deserialize)]
 pub struct NoteChallenge {
     purpose: Purpose,
-    /// Only for approvals. A renewal is bound to the caller's session by the server.
-    binding_hex: Option<String>,
+    /// The book the caller is about to tear a note from.
+    book: String,
 }
 
+/// The nonce to tear a note off for, and the day the book is in.
 pub fn notes_challenge(app: &App, client: &Client, body: NoteChallenge) -> Result<Reply> {
     let session = session_or_renewable(app, client)?;
-    let binding = match body.purpose {
-        Purpose::Renew => notes::renew_binding(&session.reference),
-        Purpose::Approve => body
-            .binding_hex
-            .and_then(|h| hex::decode(h).ok())
-            .and_then(|b| b.try_into().ok())
-            .ok_or_else(|| bad("invalid_binding", "The approval was incomplete. Start again."))?,
-    };
-    let nonce = app.notes.challenge(body.purpose, &binding).ok_or_else(ApiError::internal)?;
-    Ok(json!({ "nonce": nonce, "binding_hex": hex::encode(binding) }).into())
-}
-
-/// Spend a note and check that it came from a live book on this account, and from this session's
-/// own device once the session has one.
-fn spend(app: &App, session: &Session, note: &str, purpose: Purpose, binding: &[u8; 32]) -> Result<String> {
-    let refused = || ApiError::new(403, "note_refused", "This device's note was not accepted.");
-    let book = app.notes.spend(note, purpose, binding).ok_or_else(refused)?;
-    if session.book.as_ref().is_some_and(|own| *own != book) {
-        return Err(refused());
-    }
-    let changed = app.db.run(
-        "UPDATE books SET notes_used = notes_used + 1, last_used_at = ?3
-         WHERE c0 = ?1 AND user_id = ?2 AND revoked = 0 AND expires_at > ?3",
-        (&book, &session.user_id, now_ms() as i64),
-    )?;
-    if changed == 1 { Ok(book) } else { Err(refused()) }
+    let created: i64 = app
+        .db
+        .get("SELECT created_at FROM books WHERE c0 = ?1 AND user_id = ?2", (&body.book, &session.user_id))?
+        .ok_or_else(note_refused)?;
+    let now = now_ms();
+    Ok(json!({
+        "nonce": app.notes.challenge(body.purpose, &session.reference, now),
+        "epoch": notes::epoch_at(created as u64, now),
+        "session_binding_hex": hex::encode(notes::session_binding(&session.reference)),
+    })
+    .into())
 }
 
 #[derive(Deserialize)]
-pub struct Renewal {
-    note: String,
+pub struct TornNote {
+    book: String,
+    nonce: String,
+    note_hex: String,
+}
+
+fn note_refused() -> ApiError {
+    ApiError::new(403, "note_refused", "This device's note was not accepted.")
+}
+
+/// Spend a note from a live book on this account, and from this session's own device once the
+/// session has one. The half is destroyed in the same transaction that reads it.
+fn spend(app: &App, session: &Session, torn: &TornNote, purpose: Purpose, binding: [u8; 32], action: [u8; 32]) -> Result<()> {
+    let now = now_ms();
+    if session.shadow() {
+        app.db.run("UPDATE books SET notes_used = notes_used + 1, last_used_at = ?2 WHERE c0 = ?1", (&session.book, now as i64))?;
+        return Ok(());
+    }
+    if session.book.as_ref().is_some_and(|own| *own != torn.book)
+        || !app.notes.challenge_valid(purpose, &session.reference, &torn.nonce, now)
+    {
+        return Err(note_refused());
+    }
+    app.db.tx(|tx| {
+        let stored: Option<(Option<Vec<u8>>, i64)> = tx
+            .query_row(
+                "SELECT halves, created_at FROM books WHERE c0 = ?1 AND user_id = ?2 AND revoked = 0 AND expires_at > ?3",
+                (&torn.book, &session.user_id, now as i64),
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let (sealed, created) = stored.and_then(|(h, c)| Some((h?, c))).ok_or_else(note_refused)?;
+        let mut book = app.notes.unseal(&torn.book, &sealed).ok_or_else(ApiError::internal)?;
+        let epoch = notes::epoch_at(created as u64, now);
+        app.notes.spend(&mut book, epoch, &torn.note_hex, purpose, &torn.nonce, binding, action).map_err(|e| match e {
+            SplitError::HalfGone => ApiError::new(403, "note_used", "That note was already used. Try again with a new one."),
+            _ => note_refused(),
+        })?;
+        tx.execute(
+            "UPDATE books SET halves = ?2, last_used_at = ?3 WHERE c0 = ?1",
+            (&torn.book, app.notes.seal(&torn.book, &book), now as i64),
+        )?;
+        Ok(())
+    })
 }
 
 /// Swap an ending passkey session for a new 15 minutes, and replace its cookie.
-pub fn session_renew(app: &App, client: &Client, body: Renewal) -> Result<Reply> {
+pub fn session_renew(app: &App, client: &Client, torn: TornNote) -> Result<Reply> {
+    let started = Instant::now();
     let session = session_or_renewable(app, client)?.require_passkey()?;
-    let book = spend(app, &session, &body.note, Purpose::Renew, &notes::renew_binding(&session.reference))?;
+    let spent = spend(app, &session, &torn, Purpose::Renew, notes::session_binding(&session.reference), [0; 32]);
+    app.notes.level(started);
+    spent?;
     let token = hex::encode(random::<32>());
     let expires = now_ms() + SESSION_MS;
     app.db.run(
-        "UPDATE sessions SET token_hash = ?2, ref = ?3, expires_at = min(?4, ends_at), book = ?5 WHERE token_hash = ?1",
-        (&session.hash, token_hash(&token), hex::encode(random::<16>()), expires as i64, book),
+        "UPDATE sessions SET token_hash = ?2, ref = ?3, expires_at = min(?4, ends_at), book = coalesce(book, ?5) WHERE token_hash = ?1",
+        (&session.hash, token_hash(&token), hex::encode(random::<16>()), expires as i64, &torn.book),
     )?;
     Ok(Reply { body: json!({ "expires_at": expires }), session: Some(NewSession::Set(token)) })
 }
 
+fn device_named(app: &App, session: &Session, id: &str) -> Result<String> {
+    app.db
+        .get("SELECT device FROM books WHERE c0 = ?1 AND user_id = ?2 AND revoked = 0", (id, &session.user_id))?
+        .ok_or_else(|| ApiError::new(404, "not_found", "That device was already removed."))
+}
+
 pub fn device_remove(app: &App, client: &Client, id: &str) -> Result<Reply> {
     let session = session(app, client)?.require_fresh()?;
-    let device: String = app
-        .db
-        .get("SELECT device FROM books WHERE c0 = ?1 AND user_id = ?2 AND revoked = 0", (id, &session.user_id))?
-        .ok_or_else(|| ApiError::new(404, "not_found", "That device was already removed."))?;
+    let device = device_named(app, &session, id)?;
     app.db.tx(|tx| {
-        tx.execute("UPDATE books SET revoked = 1 WHERE c0 = ?1", [id])?;
+        destroy_halves(tx, &session.user_id, Some(id))?;
         tx.execute("DELETE FROM sessions WHERE book = ?1 AND token_hash != ?2", (id, &session.hash))?;
         tx.execute("UPDATE sessions SET book = NULL WHERE book = ?1", [id])?;
         Ok::<_, ApiError>(())
     })?;
     app.db.log(&session.user_id, "device_removed", &device)?;
     Ok(json!({ "ok": true }).into())
+}
+
+/// Report a device stolen. A recovery code is enough, because the stolen device may hold the only
+/// passkey, and all this can do is destroy.
+pub fn device_stolen(app: &App, client: &Client, id: &str) -> Result<Reply> {
+    let session = session(app, client)?;
+    let session = if session.method == "recovery" { session } else { session.require_fresh()? };
+    if session.book.as_deref() == Some(id) {
+        return Err(bad("this_device", "You're using this device. Report it from another one."));
+    }
+    let device = device_named(app, &session, id)?;
+    app.db.tx(|tx| {
+        destroy_halves(tx, &session.user_id, Some(id))?;
+        tx.execute("UPDATE books SET stolen = 1, notes_used = 0 WHERE c0 = ?1", [id])?;
+        tx.execute("UPDATE sessions SET method = 'shadow', passkey_at = 0 WHERE book = ?1", [id])?;
+        Ok::<_, ApiError>(())
+    })?;
+    app.db.forget_old_pages()?;
+    app.db.log(&session.user_id, "device_stolen", &device)?;
+    Ok(json!({ "ok": true }).into())
+}
+
+/// Move every book's window to today: destroy the halves of days gone by, and drop ended books. A
+/// device that never comes back would otherwise leave its halves here.
+pub fn sweep(app: &App) -> Result<()> {
+    let now = now_ms();
+    let ids: Vec<String> = app.db.all("SELECT c0 FROM books WHERE halves IS NOT NULL", [], |r| r.get(0))?;
+    for id in ids {
+        app.db.tx(|tx| {
+            let row: Option<(Vec<u8>, i64)> = tx
+                .query_row("SELECT halves, created_at FROM books WHERE c0 = ?1 AND halves IS NOT NULL", [&id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()?;
+            let Some((sealed, created)) = row else { return Ok(()) };
+            let Some(mut book) = app.notes.unseal(&id, &sealed) else { return Ok(()) };
+            if book.move_to(notes::epoch_at(created as u64, now)) {
+                tx.execute("UPDATE books SET halves = ?2 WHERE c0 = ?1", (&id, app.notes.seal(&id, &book)))?;
+            }
+            Ok::<_, ApiError>(())
+        })?;
+    }
+    app.db.run("DELETE FROM books WHERE expires_at <= ?1 OR (revoked = 1 AND stolen = 0)", [now as i64])?;
+    app.db.forget_old_pages()?;
+    Ok(())
+}
+
+/// Notes this device can still use today.
+fn notes_left(book: Option<ServerBook>, created_at: i64) -> u32 {
+    let epoch = notes::epoch_at(created_at as u64, now_ms());
+    book.map_or(0, |mut b| {
+        b.move_to(epoch);
+        b.halves_left(epoch)
+    })
 }
 
 // Approvals
@@ -847,6 +944,9 @@ pub fn approval_start(app: &App, client: &Client, body: NewApproval) -> Result<R
         (&id, &session.user_id, payee, body.amount_minor, memo, now_ms() as i64),
     )?;
     let digest = action_digest(&id, payee, body.amount_minor, memo);
+    if session.shadow() {
+        app.db.run("UPDATE approvals SET status = 'trap' WHERE id = ?1", [&id])?;
+    }
     let flow = app
         .approving
         .put(Approving { id: id.clone(), user_id: session.user_id, digest, state }, now_ms())
@@ -858,12 +958,13 @@ pub fn approval_start(app: &App, client: &Client, body: NewApproval) -> Result<R
 pub struct Approved {
     flow: String,
     credential: PublicKeyCredential,
-    note: String,
+    note: TornNote,
 }
 
-/// Needs both: a passkey check by the person, and one note from the device, bound to each other and
-/// to this exact action.
+/// Needs all three: the person's passkey, the device's half of a note, and this server's half, each
+/// over this exact action.
 pub fn approval_finish(app: &App, client: &Client, body: Approved) -> Result<Reply> {
+    let started = Instant::now();
     let session = session(app, client)?.require_passkey()?;
     let flow = app
         .approving
@@ -872,7 +973,7 @@ pub fn approval_finish(app: &App, client: &Client, body: Approved) -> Result<Rep
         .ok_or_else(|| bad("approval_expired", "This approval ran out of time. Start again."))?;
     let decide = |status: &str| {
         app.db.run(
-            "UPDATE approvals SET status = ?2, decided_at = ?3 WHERE id = ?1 AND status = 'waiting'",
+            "UPDATE approvals SET status = ?2, decided_at = ?3 WHERE id = ?1 AND status IN ('waiting', 'trap')",
             (&flow.id, status, now_ms() as i64),
         )
     };
@@ -883,21 +984,22 @@ pub fn approval_finish(app: &App, client: &Client, body: Approved) -> Result<Rep
         .and_then(|result| passkey_used(app, &session.user_id, &result))
         .and_then(|()| {
             let response = &body.credential.response;
-            let binding = notes::approve_binding(
-                response.authenticator_data.as_ref(),
-                response.client_data_json.as_ref(),
-                &flow.digest,
-            );
-            spend(app, &session, &body.note, Purpose::Approve, &binding)
+            let binding =
+                notes::passkey_binding(response.authenticator_data.as_ref(), response.client_data_json.as_ref());
+            spend(app, &session, &body.note, Purpose::Approve, binding, flow.digest)
         });
-    if let Err(e) = checked {
-        decide("refused")?;
-        app.db.log(&session.user_id, "approval_refused", &client.device)?;
-        return Err(e);
+    let (kind, status) = match (&checked, session.shadow()) {
+        (_, true) => ("stolen_blocked", "blocked"),
+        (Ok(()), false) => ("approved", "approved"),
+        (Err(_), false) => ("approval_refused", "refused"),
+    };
+    decide(status)?;
+    app.db.log(&session.user_id, kind, &client.device)?;
+    if status == "approved" {
+        mark_fresh(app, &session)?;
     }
-    decide("approved")?;
-    mark_fresh(app, &session)?;
-    app.db.log(&session.user_id, "approved", &client.device)?;
+    app.notes.level(started);
+    checked?;
     Ok(json!({ "ok": true, "id": flow.id }).into())
 }
 
@@ -905,13 +1007,20 @@ pub fn approvals(app: &App, client: &Client) -> Result<Reply> {
     let session = session(app, client)?;
     let expired = (now_ms() - APPROVAL_MS) as i64;
     app.db.run("UPDATE approvals SET status = 'expired' WHERE status = 'waiting' AND created_at < ?1", [expired])?;
+    // A stolen device sees only what it asked for itself, looking just as it would have. The owner sees
+    // that those were blocked.
+    let columns = if session.shadow() {
+        "CASE status WHEN 'blocked' THEN 'approved' ELSE 'waiting' END FROM approvals WHERE status IN ('trap', 'blocked') AND"
+    } else {
+        "status FROM approvals WHERE status != 'trap' AND"
+    };
     let list = app.db.all(
-        "SELECT id, payee, amount_minor, memo, status, created_at FROM approvals WHERE user_id = ?1 ORDER BY created_at DESC LIMIT 50",
+        &format!("SELECT id, payee, amount_minor, memo, created_at, {columns} user_id = ?1 ORDER BY created_at DESC LIMIT 50"),
         [&session.user_id],
         |r| {
             Ok(json!({
                 "id": r.get::<_, String>(0)?, "payee": r.get::<_, String>(1)?, "amount_minor": r.get::<_, i64>(2)?,
-                "memo": r.get::<_, String>(3)?, "status": r.get::<_, String>(4)?, "created_at": r.get::<_, i64>(5)?,
+                "memo": r.get::<_, String>(3)?, "status": r.get::<_, String>(5)?, "created_at": r.get::<_, i64>(4)?,
             }))
         },
     )?;
@@ -932,11 +1041,14 @@ pub fn me(app: &App, client: &Client) -> Result<Reply> {
     let session = session_or_renewable(app, client)?;
     // A device with notes can renew this session; the app needs to know which session to renew.
     if session.expires_at <= now_ms() {
-        return Err(if session.method == "passkey" {
+        return Err(if session.method == "passkey" || session.shadow() {
             ApiError::new(401, "session_expired", "Your session ended. Sign in again.")
         } else {
             signed_out()
         });
+    }
+    if session.shadow() {
+        return shadow_me(app, &session);
     }
     let user = &session.user_id;
     let passkeys = app.db.all(
@@ -945,14 +1057,15 @@ pub fn me(app: &App, client: &Client) -> Result<Reply> {
         |r| Ok(Listed { id: r.get(0)?, name: r.get(1)?, created_at: r.get(2)?, last_used_at: r.get(3)? }),
     )?;
     let devices = app.db.all(
-        "SELECT c0, device, notes_used, created_at, expires_at, last_used_at FROM books
+        "SELECT c0, device, halves, created_at, expires_at, last_used_at FROM books
          WHERE user_id = ?1 AND revoked = 0 AND expires_at > ?2 ORDER BY created_at",
         (user, now_ms() as i64),
         |r| {
             let id: String = r.get(0)?;
+            let book = r.get::<_, Option<Vec<u8>>>(2)?.and_then(|sealed| app.notes.unseal(&id, &sealed));
             Ok(json!({
                 "current": session.book.as_ref() == Some(&id), "id": id, "name": r.get::<_, String>(1)?,
-                "notes_left": notes::BOOK_NOTES as i64 - r.get::<_, i64>(2)?, "created_at": r.get::<_, i64>(3)?,
+                "notes_left": notes_left(book, r.get(3)?), "created_at": r.get::<_, i64>(3)?,
                 "expires_at": r.get::<_, i64>(4)?, "last_used_at": r.get::<_, Option<i64>>(5)?,
             }))
         },
@@ -973,8 +1086,39 @@ pub fn me(app: &App, client: &Client) -> Result<Reply> {
     .into())
 }
 
+/// What a stolen device is told about the account: its own name back, and nothing it could learn from.
+fn shadow_me(app: &App, session: &Session) -> Result<Reply> {
+    let devices = app.db.all(
+        "SELECT c0, device, notes_used, created_at, expires_at, last_used_at FROM books WHERE c0 = ?1",
+        [&session.book],
+        |r| {
+            Ok(json!({
+                "current": true, "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?,
+                "notes_left": (SHAPE.notes_per_epoch as i64 - r.get::<_, i64>(2)?).max(1), "created_at": r.get::<_, i64>(3)?,
+                "expires_at": r.get::<_, i64>(4)?, "last_used_at": r.get::<_, Option<i64>>(5)?,
+            }))
+        },
+    )?;
+    let first = devices.first().cloned().unwrap_or_default();
+    Ok(json!({
+        "username": session.username,
+        "method": "passkey",
+        "fresh": false,
+        "expires_at": session.expires_at,
+        "passkeys": [{ "id": &session.reference, "name": first["name"], "created_at": first["created_at"], "last_used_at": first["created_at"] }],
+        "devices": devices,
+        "totp": true,
+        "recovery_left": RECOVERY_CODES,
+    })
+    .into())
+}
+
 pub fn activity(app: &App, client: &Client) -> Result<Reply> {
     let session = session(app, client)?;
+    if session.shadow() {
+        let at = session.expires_at - SESSION_MS;
+        return Ok(json!({ "activity": [{ "at": at, "kind": "signed_in", "detail": client.device }] }).into());
+    }
     let list = app.db.all(
         "SELECT at, kind, detail FROM activity WHERE user_id = ?1 ORDER BY id DESC LIMIT 100",
         [&session.user_id],
@@ -992,14 +1136,23 @@ pub struct Logout {
 
 pub fn logout(app: &App, client: &Client, body: Logout) -> Result<Reply> {
     if let Ok(session) = session_or_renewable(app, client) {
-        if body.everywhere {
-            app.db.run("UPDATE books SET revoked = 1 WHERE user_id = ?1", [&session.user_id])?;
-            app.db.run("DELETE FROM sessions WHERE user_id = ?1", [&session.user_id])?;
+        if body.everywhere && !session.shadow() {
+            app.db.tx(|tx| {
+                destroy_halves(tx, &session.user_id, None)?;
+                tx.execute("DELETE FROM sessions WHERE user_id = ?1", [&session.user_id])?;
+                Ok::<_, ApiError>(())
+            })?;
+            app.db.forget_old_pages()?;
             app.db.log(&session.user_id, "signed_out_everywhere", &client.device)?;
         } else {
-            // The app erases this device's notes when it signs out, so stop trusting them too.
-            app.db.run("UPDATE books SET revoked = 1 WHERE c0 = ?1", [&session.book])?;
-            app.db.run("DELETE FROM sessions WHERE token_hash = ?1", [&session.hash])?;
+            app.db.tx(|tx| {
+                // The app erases this device's halves when it signs out, so destroy ours too.
+                if let Some(book) = &session.book {
+                    destroy_halves(tx, &session.user_id, Some(book))?;
+                }
+                tx.execute("DELETE FROM sessions WHERE token_hash = ?1", [&session.hash])?;
+                Ok::<_, ApiError>(())
+            })?;
         }
     }
     Ok(Reply { body: json!({ "ok": true }), session: Some(NewSession::Clear) })
@@ -1008,6 +1161,7 @@ pub fn logout(app: &App, client: &Client, body: Logout) -> Result<Reply> {
 pub fn account_remove(app: &App, client: &Client, _: Empty) -> Result<Reply> {
     let session = session(app, client)?.require_fresh()?;
     app.db.run("DELETE FROM users WHERE id = ?1", [&session.user_id])?;
+    app.db.forget_old_pages()?;
     Ok(Reply { body: json!({ "ok": true }), session: Some(NewSession::Clear) })
 }
 

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "wasm": "../products/passwordless-sidecar/src/sdks/wasm/build_wasm.sh && cp ../rust/target/wasm32-unknown-unknown/release/torn_note_sdk_core.wasm public/torn-note.wasm",
+    "wasm": "cargo build --locked --release --target wasm32-unknown-unknown --lib -p torn-note-split-note --manifest-path ../rust/Cargo.toml && cp ../rust/target/wasm32-unknown-unknown/release/torn_note_split_note.wasm public/torn-note.wasm",
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node test/demo.test.mjs && node test/app.test.mjs"

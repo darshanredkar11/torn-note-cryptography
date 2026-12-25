@@ -199,17 +199,17 @@ function DeviceStep({ me, onDone }: { me: client.Me; onDone: () => Promise<void>
       {note ? (
         <>
           <p>
-            This device now holds a book of 256 single-use notes. It spends one to keep you signed in, and one each time you
-            approve something. Nobody can use a note twice.
+            Every note is torn in two. This device holds one half and the server holds the other, and it takes both to approve
+            anything. You get 32 notes a day, and each works once.
           </p>
-          <NoteCard {...note}>Your next note</NoteCard>
+          <NoteCard {...note}>Your half of the next note</NoteCard>
           <Button action={action} onClick={() => action.run(onDone)}>
             Continue
           </Button>
         </>
       ) : (
         <>
-          <p>Your device will make its own book of single-use notes. The secret behind them stays here and is never sent.</p>
+          <p>This device and the server will each make one half of your notes. Your half never leaves this device.</p>
           <Problem action={action} />
           <Button action={action} busy="Making your notes" onClick={make}>
             Make my notes
@@ -327,7 +327,7 @@ function TryStep({ onDone }: { onDone: () => Promise<void> }) {
   return (
     <>
       <h1>Approve something</h1>
-      <p>Try a sample payment. No money moves. You'll check the details, confirm with your passkey, and your device will spend one note.</p>
+      <p>Try a sample payment. No money moves. You'll check the details and confirm with your passkey, and both halves of one note will sign.</p>
       <ApprovalForm onDone={onDone} payee="Corner Bakery" amount="12.50" />
     </>
   );
@@ -352,7 +352,7 @@ export function ApprovalForm({ onDone, payee = "", amount = "" }: { onDone: () =
       <div class="stamped">
         <NoteCard {...note}>Spent on this approval</NoteCard>
         <p role="status">
-          Approved: {money(draft.amount_minor)} to {draft.payee}. That note can't be used again.
+          Approved: {money(draft.amount_minor)} to {draft.payee}. The server destroyed its half, so that note is dead.
         </p>
         <Button action={action} onClick={() => action.run(onDone)}>
           Done

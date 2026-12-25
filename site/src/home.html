@@ -1,35 +1,34 @@
 <div class="wrap hero">
   <div>
-    <h1>Every approval works once.</h1>
+    <h1>Half a note is worth nothing.</h1>
     <p>
-      Torn Note is a sign-in system without passwords. You use your fingerprint or face. Behind it, your device keeps a book of
-      single-use notes and tears one off for each thing you approve. A used note is worth nothing to anyone who copies it.
+      Torn Note is a sign-in system without passwords. Every approval is a note torn in two. Your phone holds one half and the
+      server holds the other. It takes both, and it works once.
     </p>
+    <p>Phone stolen? Report it, and the server destroys its halves. The thief is left holding scrap.</p>
     <div class="row">
       <a class="button" href="app.html">Open the app</a>
       <a class="button quiet" href="docs/start.html">Read the docs</a>
     </div>
   </div>
   <div class="desk">
-    <div class="note" id="book">
-      <svg class="rosette" viewBox="-104 -104 208 208" aria-hidden="true"></svg>
-      <div class="note-text">
-        <strong id="book-count">12 left</strong>
-        <span>A book of notes, made in this browser</span>
+    <div class="torn" id="note" data-look="apart">
+      <div class="half">
+        <svg class="rosette" viewBox="-104 -104 104 208" aria-hidden="true"></svg>
+        <strong>Your phone</strong>
+        <span>One half</span>
       </div>
-    </div>
-    <div class="note" id="torn" hidden>
-      <svg class="rosette" viewBox="-104 -104 208 208" aria-hidden="true"></svg>
-      <div class="note-text">
-        <strong id="torn-number"></strong>
-        <span id="torn-serial"></span>
+      <div class="half">
+        <svg class="rosette" viewBox="0 -104 104 208" aria-hidden="true"></svg>
+        <strong>The server</strong>
+        <span id="server-half">Other half</span>
       </div>
     </div>
     <div class="row">
-      <button type="button" class="button" id="tear" disabled>Tear off a note</button>
-      <button type="button" class="button quiet" id="spend" disabled>Use this note</button>
+      <button type="button" class="button" id="use" disabled>Use this note</button>
+      <button type="button" class="button quiet" id="stolen" disabled>Report phone stolen</button>
     </div>
-    <p id="book-status" role="status">These are real proofs. Tear one off and try to use it twice.</p>
+    <p id="note-status" role="status">These are real halves. Use the note, then try to use it twice.</p>
   </div>
 </div>
 
@@ -43,13 +42,25 @@
       </li>
       <li>
         <h3>Staying signed in</h3>
-        <p>Sessions last 15 minutes. Your device quietly spends a note to extend one. A stolen cookie can't do that, so it dies within 15 minutes.</p>
+        <p>Sessions last 15 minutes. Your device quietly spends a note to extend one. A stolen cookie has no half to spend, so it dies within 15 minutes.</p>
       </li>
       <li>
         <h3>Approving something</h3>
-        <p>You see the details and use your passkey. Your device spends a note tied to that exact action. Change the amount and it's refused.</p>
+        <p>Three keys sign: your passkey, your phone's half and the server's half, all for that exact action. Change the amount and it's refused.</p>
       </li>
     </ul>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap shot">
+    <h2>When a phone is stolen</h2>
+    <ol class="prose">
+      <li>You report it from any browser, with a passkey on another device or a recovery code.</li>
+      <li>The server destroys its half of every note on that phone. There is nothing left to undo.</li>
+      <li>The thief isn't told. The phone keeps getting ordinary answers, while nothing it asks for happens.</li>
+      <li>You see what they tried, marked as blocked.</li>
+    </ol>
   </div>
 </section>
 
@@ -64,7 +75,7 @@
         <tbody>
           <tr><td>A passkey</td><td>Do everything</td></tr>
           <tr><td>An authenticator code</td><td>Look at your account, change nothing</td></tr>
-          <tr><td>A recovery code</td><td>Add a new passkey, once per code</td></tr>
+          <tr><td>A recovery code</td><td>Report a stolen device and add a new passkey, once per code</td></tr>
         </tbody>
       </table>
     </div>
@@ -91,9 +102,7 @@ docker run -p 8080:8080 -v torn-note:/data \
     <div>
       <p>Nobody independent has audited this code yet. Try it, build on it, but don't guard real money with it until someone has.</p>
       <p>
-        Notes carry two signatures: Ed25519, used widely today, and ML-DSA-65, designed to resist quantum computers. Passkeys
-        themselves aren't quantum-safe yet.
-      </p>
+        Notes are signed with hashes alone, which is designed to resist quantum computers. Passkeys themselves aren't quantum-safe yet.</p>
       <p><a href="docs/security.html">Read the security model and its limits</a></p>
     </div>
   </div>

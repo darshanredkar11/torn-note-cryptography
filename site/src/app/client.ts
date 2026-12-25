@@ -1,6 +1,6 @@
 /** Everything the screens can do, in terms of the server's API, passkeys and this device's notes. */
 
-import { enroll, fromHex, mint, toHex } from "../engine";
+import { type Acceptance, acceptBook, fromHex, offerBook, type Shape, tear, toHex } from "../engine";
 import { createPasskey, type ServerOptions, usePasskey } from "./passkeys";
 import * as preview from "./preview";
 import * as vault from "./vault";
@@ -31,7 +31,7 @@ export interface Approval {
   payee: string;
   amount_minor: number;
   memo: string;
-  status: "waiting" | "approved" | "refused" | "expired";
+  status: "waiting" | "approved" | "refused" | "expired" | "blocked";
   created_at: number;
 }
 export interface ActivityEntry {
@@ -118,6 +118,8 @@ export async function addPasskey() {
 
 export const removePasskey = (id: string) => confirmed(() => request("DELETE", `passkeys/${id}`));
 export const removeDevice = (id: string) => confirmed(() => request("DELETE", `devices/${id}`));
+/** The server destroys its halves of that device's notes, so the ones on it are worth nothing. */
+export const reportStolen = (id: string) => confirmed(() => post(`devices/${id}/stolen`));
 export const startTotp = () => confirmed(() => post<{ secret: string; uri: string; qr_svg: string }>("totp/start"));
 export const confirmTotp = (code: string) => confirmed(() => post("totp/confirm", { code }));
 export const removeTotp = () => confirmed(() => post("totp/remove"));
@@ -137,40 +139,57 @@ export async function signOut(everywhere = false) {
 
 // This device's notes
 
-/** Replace this device's book when fewer notes than this are left. */
-export const LOW_NOTES = 32;
+/** Thirty days of 32 notes. The server insists on this size. */
+const SHAPE: Shape = { epochs: 30, notes_per_epoch: 32 };
+/** Replace this device's book at sign-in when fewer notes than this are left for the day. */
+export const LOW_NOTES = 4;
 const RENEW_EARLY_MS = 3 * 24 * 3600 * 1000;
-const BOOK_NOTES = 256;
 
-/** Make a new book on this device and have the server certify it. */
+/** Make a new book: this device's halves here, the server's halves there. */
 export const trustDevice = (owner: string) =>
   confirmed(() =>
     vault.exclusive(async () => {
-      const { state, keys } = await enroll(BOOK_NOTES);
-      const credentials = await post<vault.Book["credentials"]>("notes/enroll", keys);
-      await vault.save({ id: keys.c0_hex, owner, state, credentials });
+      const { book, offer } = await offerBook(SHAPE);
+      const state = await acceptBook(book, await post<Acceptance>("notes/enroll", offer));
+      await vault.save({ id: state.root, owner, state });
     }),
   );
 
 type Purpose = "renew" | "approve";
-
-/** Tear off a note. The book is saved first, so a note can be lost but never made twice. */
-async function tearOff(purpose: Purpose, bindingHex?: string): Promise<string> {
-  const book = await vault.read();
-  if (!book) throw new ApiError("no_book", "This device has no notes yet.");
-  const challenge = await post<{ nonce: string; binding_hex: string }>("notes/challenge", { purpose, binding_hex: bindingHex });
-  const note = await mint({
-    state: book.state,
-    credentials: book.credentials,
-    audience: `app:${purpose}`,
-    nonce: challenge.nonce,
-    bindingHex: challenge.binding_hex,
-  });
-  await vault.save({ ...book, state: note.state });
-  return note.body;
+interface Challenge {
+  nonce: string;
+  epoch: number;
+  session_binding_hex: string;
 }
 
-const renew = () => vault.exclusive(async () => post("session/renew", { note: await tearOff("renew") }));
+const challenge = (purpose: Purpose, book: string) => post<Challenge>("notes/challenge", { purpose, book });
+
+/** Tear off a note. The book is saved first, so a note can be lost but no half ever signs twice. */
+async function tearOff(purpose: Purpose, passkeyHex?: string, actionHex = "0".repeat(64)) {
+  const book = await vault.read();
+  if (!book) throw new ApiError("no_book", "This device has no notes yet.");
+  const { nonce, epoch, session_binding_hex } = await challenge(purpose, book.id);
+  const torn = await tear(book.state, epoch, {
+    audience: `app:${purpose}`,
+    nonce,
+    channel_binding: passkeyHex ?? session_binding_hex,
+    action: actionHex,
+  });
+  await vault.save({ ...book, state: torn.book });
+  return { book: book.id, nonce, note_hex: torn.note_hex };
+}
+
+/** Get a new book if this one has no note left for today, so an approval never fails halfway. */
+async function haveNote() {
+  const book = await vault.read();
+  if (!book) throw new ApiError("no_book", "This device has no notes yet.");
+  const { epoch } = await challenge("approve", book.id);
+  const { state } = book;
+  const spentToday = epoch === state.epoch ? state.next_number > SHAPE.notes_per_epoch : epoch > SHAPE.epochs;
+  if (spentToday) await trustDevice(book.owner);
+}
+
+const renew = () => vault.exclusive(async () => post("session/renew", await tearOff("renew")));
 
 /** The signed-in account, or `undefined`. Quietly renews an ended session if this device can. */
 export async function me(): Promise<Me | undefined> {
@@ -232,22 +251,19 @@ export const startApproval = (payee: string, amountMinor: number, memo: string) 
 const sha256 = async (data: BufferSource) => new Uint8Array(await crypto.subtle.digest("SHA-256", data));
 
 /**
- * Approve exactly what is on screen: the passkey check, the details shown and one note are hashed
- * together, so none of them can be swapped for another.
+ * Approve exactly what is on screen. Three keys sign it: your passkey, this device's half of a note,
+ * and the server's half. The note names the passkey answer and the details shown, so none of them
+ * can be swapped for another.
  */
 export async function approve(shown: Draft) {
+  await haveNote();
   const { credential, authenticatorData, clientDataJSON } = await checkPasskey(shown.options);
   const text = new TextEncoder();
+  const parts = [text.encode("torn-note-app/v2/passkey\0"), await sha256(authenticatorData), await sha256(clientDataJSON)];
+  const passkey = await sha256(await new Blob(parts).arrayBuffer());
   const action = ["torn-note-app/v1/action", shown.id, shown.payee, shown.amount_minor, shown.memo].join("\n");
-  const parts = [
-    text.encode("torn-note-app/v1/approve\0"),
-    await sha256(authenticatorData),
-    await sha256(clientDataJSON),
-    await sha256(text.encode(action)),
-  ];
-  const binding = await sha256(await new Blob(parts).arrayBuffer());
   await vault.exclusive(async () => {
-    const note = await tearOff("approve", toHex(binding));
+    const note = await tearOff("approve", toHex(passkey), toHex(await sha256(text.encode(action))));
     await post("approvals/finish", { flow: shown.flow, credential, note });
   });
 }
@@ -256,6 +272,6 @@ export async function approve(shown: Draft) {
 export async function nextNote(): Promise<{ number: number; art: string } | undefined> {
   const book = await vault.read();
   if (!book) return undefined;
-  const number = book.state.note_cursor;
+  const number = (book.state.epoch - 1) * SHAPE.notes_per_epoch + book.state.next_number;
   return { number, art: toHex(await sha256(fromHex(book.id + number.toString(16).padStart(8, "0")))) };
 }
