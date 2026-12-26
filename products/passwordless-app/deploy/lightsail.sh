@@ -18,7 +18,8 @@ IMAGE=https://github.com/darshanredkar11/torn-note-cryptography/releases/downloa
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y docker.io curl openssl
+apt-get install -y curl openssl
+command -v docker >/dev/null || apt-get install -y docker.io
 install -d -m 700 /opt/torn-note
 
 # Every key the server uses comes from this secret. It is made here, once, and never leaves the server.

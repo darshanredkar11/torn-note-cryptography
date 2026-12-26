@@ -50,6 +50,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **App:** one account or IPv6 network can no longer fill the queue of open passkey prompts, and signing out reports a database error instead of success.
 - **Helm chart:** servers ran on temporary disks, or on one shared disk. It is now a StatefulSet with a disk for each server, on by default. Delete the old Deployment before upgrading.
 - **App: a stolen passkey no longer opens an account from a new device.** The new device must be let in by a trusted one, which signs the request and the number on the new screen with a note, or by a recovery code. Signing out keeps a device trusted; **Forget this device** ends that. One of a book's last notes now signs for the next book.
+- **Deploying:** `DEPLOY.md` installs the app on one small AWS server with one line. GitHub builds, tests and publishes the image.
 - `torn-note-server` refuses to start in production without `TORN_WAL_DIR`.
 - **Breaking:** update all servers and clients together. Mesh messages and login proofs have a new format. In the agent guard, `register-root` is replaced by `register-agent`, and calls need `agent_signature_b64url`. Wallet spend records written by the bound profile start with a tenant name: remove that prefix before upgrading, or notes already spent could be spent once more.
 

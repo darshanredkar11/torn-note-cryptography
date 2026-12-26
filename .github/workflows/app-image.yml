@@ -14,12 +14,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -f products/passwordless-app/Dockerfile -t torn-note-app .
-      - run: |
+      - name: Start it the way the installer does, and check that it answers
+        run: |
+          docker run -d --name smoke -p 8080:8080 --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+            -v smoke:/data -e PUBLIC_URL=https://id.example.com -e APP_SECRET="$(openssl rand -hex 32)" torn-note-app
+          curl --fail --silent --retry 10 --retry-all-errors --retry-delay 1 http://localhost:8080/healthz
+          curl --fail --silent http://localhost:8080/app.html > /dev/null
+      - name: Pack the app, and the site by itself for static hosts
+        run: |
           docker save torn-note-app | gzip > torn-note-app.tar.gz
           sha256sum torn-note-app.tar.gz > torn-note-app.tar.gz.sha256
+          docker cp smoke:/srv/site site-only
+          (cd site-only && zip -qr ../torn-note-demo.zip .)
+          docker rm -f smoke
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view app-latest >/dev/null 2>&1 || gh release create app-latest --prerelease \
-            --title "App, latest build" --notes "Installed by products/passwordless-app/deploy/lightsail.sh. Not independently audited."
-          gh release upload app-latest torn-note-app.tar.gz torn-note-app.tar.gz.sha256 --clobber
+            --title "App, latest build" \
+            --notes "To deploy, follow DEPLOY.md. torn-note-demo.zip is the demo for static hosts such as AWS Amplify. Not independently audited."
+          gh release upload app-latest torn-note-app.tar.gz torn-note-app.tar.gz.sha256 torn-note-demo.zip --clobber
+      - name: Run the installer on this machine, as a new server would
+        run: |
+          sudo sh products/passwordless-app/deploy/lightsail.sh localhost
+          curl --insecure --fail --silent --show-error --retry 20 --retry-all-errors --retry-delay 2 https://localhost/healthz
+          sudo sh products/passwordless-app/deploy/lightsail.sh
+          sudo grep -c '^PUBLIC_URL=https://localhost$' /opt/torn-note/env
+          curl --insecure --fail --silent --show-error --retry 20 --retry-all-errors --retry-delay 2 https://localhost/app.html > /dev/null
