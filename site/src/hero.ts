@@ -3,6 +3,7 @@
 import { acceptBook, type DeviceBook, offerBook, randomHex, type ServerBook, serverAccept, serverDestroy, serverSpend, tear } from "./engine";
 import { rosette } from "./note-art";
 import { registerWorker } from "./offline";
+import { startStory } from "./story";
 
 const NOTES = 6;
 const $ = <T extends Element>(selector: string) => document.querySelector<T>(selector)!;
@@ -121,4 +122,5 @@ main.addEventListener("click", () => press(next));
 steal.addEventListener("click", () => press(report));
 main.disabled = steal.disabled = false;
 
+startStory();
 registerWorker();

@@ -108,8 +108,47 @@ try {
     await page.getByRole("heading", { level: 1, name: title }).waitFor();
   }
   console.log("ok   offline: the demo, real proofs, home page and docs all still work");
+
+  const story = async (view) => {
+    await view.goto(base);
+    const scrollTo = async (chapter) => {
+      await view.locator("#story li").nth(chapter).evaluate((li) => {
+        const box = li.getBoundingClientRect();
+        const line = innerHeight * (innerWidth > 832 ? 0.5 : 0.77);
+        scrollBy(0, box.top + box.height * 0.65 - line);
+      });
+      await view.waitForFunction((c) => Number(document.querySelector("#story").dataset.at) > c + 0.55 && Number(document.querySelector("#story").dataset.at) < c + 0.8, chapter);
+      await view.waitForTimeout(500);
+    };
+    const visible = (text) =>
+      view.locator("#story svg text", { hasText: text }).evaluateAll((all) =>
+        all.some((t) => {
+          let opacity = 1;
+          for (let n = t; n.tagName !== "svg"; n = n.parentNode) opacity *= Number(n.getAttribute("opacity") ?? 1);
+          return opacity > 0.5;
+        }),
+      );
+    return { scrollTo, visible };
+  };
+  const calm = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" });
+  await calm.route("**/*", async (route) => {
+    const path = new URL(route.request().url()).pathname.replace(/^\/repo\//, "") || "index.html";
+    const body = await readFile(new URL(path, dist)).catch(() => undefined);
+    await route.fulfill(body ? { body, contentType: types[extname(path)] } : { status: 404 });
+  });
+  calm.on("pageerror", (e) => errors.push(e.message));
+  for (const view of [page, calm]) {
+    const { scrollTo, visible } = await story(view);
+    assert.equal(await view.locator("#story li").count(), 8);
+    await scrollTo(7);
+    assert.deepEqual([await visible("Blocked: 900.00"), await visible("Approved: 900.00"), await visible("password")], [true, true, false]);
+    await scrollTo(0);
+    assert.deepEqual([await visible("Blocked: 900.00"), await visible("password")], [false, true], "scrolling back plays it backwards");
+    assert.ok(await view.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  console.log("ok   the scroll story plays forwards and backwards, and without motion");
   assert.deepEqual(errors, []);
-  console.log("\nAll 4 demo checks passed");
+  console.log("\nAll 5 demo checks passed");
 } catch (error) {
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/demo-failed.png` });
   throw error;

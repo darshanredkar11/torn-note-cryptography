@@ -397,6 +397,132 @@ input[type="checkbox"] {
   min-width: 0;
 }
 
+/* The scroll story. Without JavaScript the chapters are a plain list and the picture is left out. */
+
+.story .stage {
+  display: none;
+}
+.story ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.story li {
+  margin-bottom: 1.5rem;
+}
+.story h3 {
+  font-size: clamp(1.4rem, 1.2rem + 1vw, 2rem);
+}
+.story.live .stage {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: block;
+  height: 58vh;
+  height: 58svh;
+  background: var(--paper);
+}
+.stage svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.story.live li {
+  display: grid;
+  align-items: center;
+  min-height: 68vh;
+  margin: 0;
+}
+.stage .sheet {
+  fill: var(--sheet);
+}
+.stage .edge {
+  stroke: var(--rule);
+  stroke-width: 1.5;
+}
+.stage .line {
+  fill: none;
+  stroke: var(--green);
+  stroke-width: 1.7;
+}
+.stage .box {
+  fill: color-mix(in srgb, var(--rule) 45%, var(--paper));
+  stroke: var(--ink);
+  stroke-width: 3;
+}
+.stage .slot,
+.stage .base {
+  stroke: var(--soft);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.stage .base {
+  stroke: var(--ink);
+  stroke-width: 6;
+}
+.stage text {
+  fill: var(--ink);
+  text-anchor: middle;
+}
+.stage .words {
+  font-size: 16px;
+  font-weight: 650;
+}
+.stage .stamped {
+  font-size: 25px;
+  font-weight: 800;
+  font-stretch: 112%;
+}
+.stage .stamp {
+  fill: var(--sheet);
+  stroke: currentColor;
+  stroke-width: 3.5;
+}
+.stage .good {
+  color: var(--green);
+}
+.stage text.good {
+  fill: var(--green);
+}
+.stage .bad {
+  color: var(--red);
+}
+.stage text.bad {
+  fill: var(--red);
+}
+.stage .print {
+  fill: none;
+  stroke: var(--green);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.stage .thief {
+  fill: var(--red);
+}
+.stage .mask {
+  fill: var(--paper);
+}
+.stage .eye {
+  fill: var(--red);
+}
+.stage .signal {
+  fill: var(--red);
+}
+@media (min-width: 52rem) {
+  .story.live {
+    display: grid;
+    grid-template-columns: 1.15fr 1fr;
+    gap: 4rem;
+  }
+  .story.live .stage {
+    top: 8vh;
+    height: 84vh;
+  }
+  .story.live li {
+    min-height: 95vh;
+  }
+}
+
 /* App */
 
 .app {

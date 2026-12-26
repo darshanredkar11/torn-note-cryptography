@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Split notes** (`pillars/01-core/src/split-note`): Half A on the device and Half B on the server, each a single-use FORS key. The server destroys its half on use, and all of them when a device is reported stolen. Proved in `SplitNote.lean`, and checked against the original Merkle rules in Node.
 - **Report stolen** in the app, also with a recovery code. The stolen device keeps getting ordinary answers (Klein Edge); the owner sees its attempts blocked.
 - **Passwordless app** (`products/passwordless-app`, `site/`): sign-up and sign-in with passkeys, guided setup, authenticator codes, recovery codes, trusted devices, sample approvals, activity history. Ships as one container, with a Render blueprint. Tested in Chrome by `site/test/app.test.mjs`.
+- **Scroll story** on the home page: the life of a torn note in eight chapters, drawn from the scroll position. No libraries, and still pictures for people who prefer less motion.
 - **New website and docs** in `site/`, replacing `showcase/`. It installs as an app (PWA), opens offline, and runs as a demo where there is no server.
 - `launch_server` lets other programs embed `torn-note-server`. `TORN_ENROLLMENT_TTL_HOURS` replaces the fixed 24-hour enrollment.
 
