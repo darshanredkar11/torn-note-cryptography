@@ -60,3 +60,5 @@ If you use all 32 in a day, the next approval asks for your passkey and opens a 
 ## The signatures
 
 Both halves sign with a scheme built only from hash functions (FORS, over SHA-256). Each key signs once and is gone. A note is about 5.5 KB. Your browser makes it with the same Rust code the server uses to check it, compiled to WebAssembly.
+
+Earlier versions used a Circom circuit. [Why we moved from Circom](circom.html) explains the change.

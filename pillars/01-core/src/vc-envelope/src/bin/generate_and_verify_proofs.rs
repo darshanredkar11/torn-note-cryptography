@@ -838,7 +838,7 @@ fn generate_stark_artifact(repo_root: &Path) -> Result<(StarkProofArtifact, Star
         version: "v1.0.0".to_string(),
         field: "KoalaBear (p = 2^31 - 2^24 + 1)".to_string(),
         hash: format!(
-            "Poseidon2-16 + BLAKE3 TwoAdicFriPcs (Plonky3 0.8.0, log_blowup={FRI_LOG_BLOWUP}, num_queries={FRI_NUM_QUERIES}, pow_bits={FRI_QUERY_POW_BITS}, {FRI_CONJECTURED_SECURITY_BITS}-bit conjectured FRI)"
+            "Poseidon2-16 + BLAKE3 HidingFriPcs (Plonky3 0.8.0, log_blowup={FRI_LOG_BLOWUP}, num_queries={FRI_NUM_QUERIES}, pow_bits={FRI_QUERY_POW_BITS}, {FRI_CONJECTURED_SECURITY_BITS}-bit conjectured, all error terms)"
         ),
         fri_log_blowup: FRI_LOG_BLOWUP,
         fri_num_queries: FRI_NUM_QUERIES,

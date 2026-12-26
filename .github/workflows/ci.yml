@@ -100,6 +100,13 @@ jobs:
         run: |
           npm ci --prefix site
           ./site/node_modules/.bin/tsc -p products/passwordless-sidecar/src/sdks/wasm/tsconfig.json --noEmit
+      - name: Run the module without and with randomness
+        run: |
+          ./site/node_modules/.bin/esbuild products/passwordless-sidecar/src/sdks/wasm/index.ts --format=esm --outfile=/tmp/wrapper.mjs
+          node --test products/passwordless-sidecar/src/sdks/wasm/entropy.test.mjs
+        env:
+          WASM: rust/target/wasm32-unknown-unknown/release/torn_note_sdk_core.wasm
+          WRAPPER: /tmp/wrapper.mjs
 
   helm_and_envoy:
     runs-on: ubuntu-latest

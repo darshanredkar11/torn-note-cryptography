@@ -2,7 +2,7 @@
 
 The **Post-Quantum Passwordless Adapter** ([`rust/adapter/`](../rust/adapter/)) wraps `KleinBottleStateMachine` and `verify_and_spend_vp_channel_bound` inside a drop-in **RFC 8693 OAuth 2.0 Token Exchange**, **RFC 7662 Opaque Token Introspection**, and **RFC 9964 (`AKP` / `ML-DSA`)** isolated key-discovery sidecar for Okta, Keycloak, Spring Boot, and Ping Identity.
 
-Legacy enterprise identity stacks break when handed `~190–432 KB` post-quantum `AuthorizationVp` COSE envelopes (`432,441 B` in `v1.0.0` `130`-bit FRI folded vectors) or RFC 9964 `kty: "AKP"` JWK sets, and fail-fast HTTP `401/403` endpoints leak rejection timing oracles to autonomous AI red-team bots. `torn-note-adapter` isolates heavy PQC verification at the sidecar perimeter and projects every login onto a compact `271 B` (`203 B` CBOR) sealed bearer token and constant `200 OK` Klein Bottle wire envelope.
+Legacy enterprise identity stacks break when handed `~190–467 KB` post-quantum `AuthorizationVp` COSE envelopes (`467,184 B` in the `v1.0.0` folded vectors) or RFC 9964 `kty: "AKP"` JWK sets, and fail-fast HTTP `401/403` endpoints leak rejection timing oracles to autonomous AI red-team bots. `torn-note-adapter` isolates heavy PQC verification at the sidecar perimeter and projects every login onto a compact `271 B` (`203 B` CBOR) sealed bearer token and constant `200 OK` Klein Bottle wire envelope.
 
 > **`v1.0.0` Security Hardening:** Challenges are now stateless `K_trap`-authenticated `300s`-expiring nonces (zero pre-auth challenge FIFO eviction DoS), bearer tokens seal claims statelessly inside the fixed `203 B` frame for cross-replica introspection (`300s` TTL), `real_sessions` is bounded (`MAX_CACHED_REAL_SESSIONS = 16,384`), malformed `channel_binding` returns `400 Bad Request`, live `RevocationDeltaFilter` + `TrustLog` revocations apply immediately, and `/v1/envoy/ext-authz` fails closed (`200 OK` only on `active == true`).
 
@@ -70,7 +70,7 @@ sequenceDiagram
   - Rejects non-`POST` methods with `405 Method Not Allowed`.
   - Rejects `subject_token` / `vp` / `cose_vp` in URL query strings (`400 ForbiddenQueryIngress`).
   - Rejects `Cookie`, `Authorization`, or `X-TornNote-Subject-Token` headers (`400 ForbiddenHeaderOrCookieIngress`).
-  - Enforces `MAX_ADAPTER_BODY_BYTES = 524,288` (`512 KiB`, returning `413 Payload Too Large` above cap).
+  - Enforces `MAX_ADAPTER_BODY_BYTES = 1,048,576` (`1 MiB`, returning `413 Payload Too Large` above cap).
   - Accepts `Content-Type: application/cose` (raw binary `AuthorizationVp` POST body + `X-TornNote-{Audience,Nonce,Channel-Binding}` headers) or `Content-Type: application/x-www-form-urlencoded` (`grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, `subject_token_type=urn:torn-note:params:oauth:token-type:cose-vp`).
 - **Zero `401/403` Oracle:** Both $\sigma = +1$ and $\sigma = -1$ paths return `200 OK` with identical JSON key layout and exact `271 B` (`< 300 B`) `access_token` + `555 B` (`416 B` raw CBOR) `next_challenge`.
 

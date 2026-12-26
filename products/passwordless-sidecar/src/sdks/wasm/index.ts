@@ -41,6 +41,7 @@ export interface TornNoteWasmExports {
     maxK: number,
     hashProfile: number,
   ): void;
+  torn_note_sdk_add_entropy(retPtr: number, ptr: number, len: number): void;
   torn_note_sdk_advance_epoch(retPtr: number, stateJsonPtr: number, stateJsonLen: number): void;
   torn_note_sdk_mint_single_pass_vp(retPtr: number, reqJsonPtr: number, reqJsonLen: number): void;
   torn_note_sdk_build_rfc8693_token_exchange_body(
@@ -86,6 +87,7 @@ export class TornNoteWasmBridge {
     if (
       !exp.memory ||
       typeof exp.torn_note_sdk_enroll_device !== "function" ||
+      typeof exp.torn_note_sdk_add_entropy !== "function" ||
       typeof exp.torn_note_sdk_advance_epoch !== "function" ||
       typeof exp.torn_note_sdk_mint_single_pass_vp !== "function" ||
       typeof exp.torn_note_sdk_build_rfc8693_token_exchange_body !== "function" ||
@@ -96,6 +98,24 @@ export class TornNoteWasmBridge {
       );
     }
     this.exports = exp as TornNoteWasmExports;
+    this.addEntropy();
+  }
+
+  /**
+   * WebAssembly has no random source, and proofs need one to hide the note's secrets. Without it
+   * the module refuses to prove.
+   */
+  private addEntropy(): void {
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(32));
+    const ptr = this.allocBytes(bytes);
+    const retPtr = this.allocBytes(new Uint8Array(TORN_BUFFER_BYTES));
+    try {
+      this.exports.torn_note_sdk_add_entropy(retPtr, ptr, bytes.length);
+      this.consumeTornBuffer(retPtr);
+    } finally {
+      this.freeBytes(retPtr, TORN_BUFFER_BYTES);
+      this.freeBytes(ptr, bytes.length);
+    }
   }
 
   private allocBytes(bytes: Uint8Array): number {

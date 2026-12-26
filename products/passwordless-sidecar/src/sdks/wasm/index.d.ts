@@ -40,6 +40,7 @@ export interface TornNoteWasmExports {
     maxK: number,
     hashProfile: number,
   ): void;
+  torn_note_sdk_add_entropy(retPtr: number, ptr: number, len: number): void;
   torn_note_sdk_advance_epoch(retPtr: number, stateJsonPtr: number, stateJsonLen: number): void;
   torn_note_sdk_mint_single_pass_vp(retPtr: number, reqJsonPtr: number, reqJsonLen: number): void;
   torn_note_sdk_build_rfc8693_token_exchange_body(

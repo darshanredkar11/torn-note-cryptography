@@ -54,12 +54,12 @@ The Lean theorems are in `lean/TornNoteFormal/SplitNote.lean`. They model the se
 
 | | Split note | STARK note through `torn-note-server` |
 |---|---|---|
-| Sent per spend | 5,484 B | about 577 KB |
-| Server time per spend | 0.41 ms | about 34 ms |
+| Sent per spend | 5,484 B | about 623 KB |
+| Server time per spend | 0.41 ms | about 34 ms, measured before the proof was blinded |
 | Stored per spend | 0 B | about 45 KB |
 | Stored per device | At most about 5 KB, whatever is spent | Grows with every spend |
 
-The two do different jobs. The STARK hides which note was spent. A split note shows its number to the server, which holds the other half and knows it anyway.
+The two do different jobs. The STARK lets a device prove a note while keeping its secrets, with no half on the server. Neither hides which note was spent: the STARK's public statement holds `C_0`, `epoch_t` and `note_j`, and a split note's server holds the other half. See [`STARK_PRIVACY.md`](STARK_PRIVACY.md).
 
 ## 5. Open questions
 

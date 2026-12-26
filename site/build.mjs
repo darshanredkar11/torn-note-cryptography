@@ -16,6 +16,7 @@ const DOCS = [
   ["api", "API reference"],
   ["cluster", "Several servers"],
   ["security", "Security and limits"],
+  ["circom", "Why we moved from Circom"],
   ["develop", "Work on the code"],
 ];
 

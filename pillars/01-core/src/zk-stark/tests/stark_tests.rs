@@ -336,6 +336,9 @@ fn gap_019_fri_is_128_bit_and_malformed_stark_cbor_never_panics() {
         vec![0xFF, 0xFE, 0x00],
         valid_r.proof_cbor[..trunc_len].to_vec(),
         vec![0x81u8; MAX_STARK_PROOF_CBOR_BYTES + 1],
+        // Extra bytes after a valid proof, and huge lengths where a list begins.
+        [valid_r.proof_cbor.as_slice(), &[0]].concat(),
+        vec![0xFFu8; 4096],
     ];
     for cbor in payloads {
         for outer_hash in [OuterHash::Blake3, OuterHash::Shake256] {
@@ -346,5 +349,13 @@ fn gap_019_fri_is_128_bit_and_malformed_stark_cbor_never_panics() {
             assert!(verify_ratchet_spend(&malformed, &r_stmt, None).is_err());
             assert!(verify_spend_step(&malformed, &s_stmt, None).is_err());
         }
+    }
+
+    // One changed byte anywhere must break the proof.
+    let len = valid_r.proof_cbor.len();
+    for i in 0..200 {
+        let mut changed = valid_r.clone();
+        changed.proof_cbor[i * (len - 1) / 199] ^= 1 << (i % 8);
+        assert!(verify_ratchet_spend(&changed, &r_stmt, None).is_err(), "byte {i} of 200");
     }
 }

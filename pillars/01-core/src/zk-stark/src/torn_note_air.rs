@@ -10,9 +10,11 @@ use p3_uni_stark::{prove, verify};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::entropy::EntropyError;
 use crate::pcs::{
-    bytes32_to_11_kb, bytes32_to_8_kb, kb8_to_bytes32, make_blake3_config, make_shake256_config,
-    Blake3Config, OuterHash, ShakeConfig,
+    bytes32_to_11_kb, bytes32_to_8_kb, kb8_to_bytes32, make_blake3_prover_config,
+    make_blake3_verifier_config, make_shake256_prover_config, make_shake256_verifier_config,
+    Blake3Config, OuterHash, ShakeConfig, MIN_HIDING_TRACE_ROWS,
 };
 use crate::poseidon2_air::{eval_poseidon2_perm, fill_poseidon2_cols, poseidon2_permute_16, Poseidon2Cols};
 
@@ -38,6 +40,9 @@ pub enum StarkError {
     Codec(String),
     #[error("outer hash mismatch between proof and verifier")]
     OuterHashMismatch,
+    /// Without randomness a proof could reveal the secrets it is built from, so none is made.
+    #[error(transparent)]
+    Entropy(#[from] EntropyError),
     #[error("Plonky3 STARK verification failed: {0}")]
     VerificationFailed(String),
 }
@@ -603,9 +608,27 @@ mod cbor_opt_bytes_serde {
     }
 }
 
+/// Compact binary form (postcard). CBOR wrote each field element and hash as a list of integers
+/// with field names, which made a proof more than twice as large.
+fn encode_proof<T: Serialize>(proof: &T) -> Result<Vec<u8>, StarkError> {
+    postcard::to_allocvec(proof).map_err(|e| StarkError::Codec(e.to_string()))
+}
+
+/// Reads one proof and refuses anything after it, so bytes cannot be appended to a valid proof.
+fn decode_proof<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, StarkError> {
+    let (proof, rest) =
+        postcard::take_from_bytes(bytes).map_err(|e| StarkError::Codec(e.to_string()))?;
+    if !rest.is_empty() {
+        return Err(StarkError::Codec("bytes after the proof".into()));
+    }
+    Ok(proof)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RatchetSpendProof {
     pub outer_hash: OuterHash,
+    /// The proof in the compact form of `encode_proof`, carried as one byte string. The name dates
+    /// from when these bytes were CBOR and stays because it is part of the wire format.
     #[serde(with = "cbor_bytes_serde")]
     pub proof_cbor: Vec<u8>,
 }
@@ -646,7 +669,7 @@ fn build_ratchet_trace(
     }
 
     let active_rows = 1 + stmt.epoch_t as usize + 1 + 6;
-    let total_rows = active_rows.max(16).next_power_of_two();
+    let total_rows = active_rows.max(MIN_HIDING_TRACE_ROWS).next_power_of_two();
     let mut trace = RowMajorMatrix::new(
         KoalaBear::zero_vec(total_rows * NUM_RATCHET_COLS),
         NUM_RATCHET_COLS,
@@ -750,21 +773,19 @@ pub fn prove_ratchet_spend(
     let pvs = stmt.to_public_values()?;
     let trace = build_ratchet_trace(witness, stmt)?;
     let air = TornNoteRatchetAir;
-    let mut proof_cbor = Vec::new();
+    let proof_cbor;
     match outer_hash {
         OuterHash::Blake3 => {
-            let cfg = make_blake3_config();
+            let cfg = make_blake3_prover_config()?;
             let proof = prove(&cfg, &air, trace, &pvs)
                 .map_err(|e| StarkError::ConstraintViolation(format!("{e:?}")))?;
-            ciborium::ser::into_writer(&proof, &mut proof_cbor)
-                .map_err(|e| StarkError::Codec(e.to_string()))?;
+            proof_cbor = encode_proof(&proof)?;
         }
         OuterHash::Shake256 => {
-            let cfg = make_shake256_config();
+            let cfg = make_shake256_prover_config()?;
             let proof = prove(&cfg, &air, trace, &pvs)
                 .map_err(|e| StarkError::ConstraintViolation(format!("{e:?}")))?;
-            ciborium::ser::into_writer(&proof, &mut proof_cbor)
-                .map_err(|e| StarkError::Codec(e.to_string()))?;
+            proof_cbor = encode_proof(&proof)?;
         }
     }
     Ok(RatchetSpendProof {
@@ -794,17 +815,15 @@ pub fn verify_ratchet_spend(
     let outcome = catch_unwind(AssertUnwindSafe(|| match proof.outer_hash {
         OuterHash::Blake3 => {
             let decoded: p3_uni_stark::Proof<Blake3Config> =
-                ciborium::de::from_reader(proof.proof_cbor.as_slice())
-                    .map_err(|e| StarkError::Codec(e.to_string()))?;
-            let cfg = make_blake3_config();
+                decode_proof(&proof.proof_cbor)?;
+            let cfg = make_blake3_verifier_config();
             verify(&cfg, &air, &decoded, &pvs)
                 .map_err(|e| StarkError::VerificationFailed(format!("{e:?}")))
         }
         OuterHash::Shake256 => {
             let decoded: p3_uni_stark::Proof<ShakeConfig> =
-                ciborium::de::from_reader(proof.proof_cbor.as_slice())
-                    .map_err(|e| StarkError::Codec(e.to_string()))?;
-            let cfg = make_shake256_config();
+                decode_proof(&proof.proof_cbor)?;
+            let cfg = make_shake256_verifier_config();
             verify(&cfg, &air, &decoded, &pvs)
                 .map_err(|e| StarkError::VerificationFailed(format!("{e:?}")))
         }
@@ -821,7 +840,7 @@ pub fn verify_ratchet_spend(
 // O(1) Folded Forward-Secret Architecture (`EpochStepAir` + `SpendStepAir`)
 // ============================================================================
 // Note on Architectural Boundary (Plonky3 0.8.0):
-// Each `advance_epoch_checkpoint` runs `EpochStepAir` (`16` rows, O(1)) proving
+// Each `advance_epoch_checkpoint` runs `EpochStepAir` (`128` rows, O(1)) proving
 // `S_{t-1} -> S_t` and `com_{t-1} -> com_t`, verifies the previous proof natively,
 // and immediately wipes `S_{t-1}` via volatile zeroization (`zeroize_secret_state`).
 // Because Plonky3 0.8.0 ships `p3-uni-stark` without `p3-recursion`, an offline
@@ -829,7 +848,7 @@ pub fn verify_ratchet_spend(
 // `EpochGate` signature on `EpochCheckpoint` OR verifying `TornNoteRatchetAir`.
 
 /// Constant-size `O(1)` spend AIR proving `$S_t -> com_t$`, `$1 <= j <= K$`, `$1 <= t <= T_max$`,
-/// `$N_{t,j}$`, and channel-bound `$\eta$` in `16` fixed rows for ANY epoch $t$.
+/// `$N_{t,j}$`, and channel-bound `$\eta$` in `128` fixed rows for ANY epoch $t$.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SpendStepAir;
 
@@ -1069,7 +1088,7 @@ impl<AB: AirBuilder> Air<AB> for SpendStepAir {
 }
 
 /// Constant-size `O(1)` epoch step AIR proving `prev_commit -> curr_commit` via `S_{t-1} -> S_t`
-/// in 16 fixed rows (`3` active Poseidon2 rows + `13` pad rows).
+/// in 128 fixed rows (`3` active Poseidon2 rows; the rest pad the trace so it can be masked).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct EpochStepAir;
 
@@ -1373,16 +1392,14 @@ pub fn verify_epoch_checkpoint(cp: &EpochCheckpoint) -> Result<(), StarkError> {
     let air = EpochStepAir;
     let outcome = catch_unwind(AssertUnwindSafe(|| match cp.outer_hash {
         OuterHash::Blake3 => {
-            let decoded: p3_uni_stark::Proof<Blake3Config> = ciborium::de::from_reader(proof_bytes)
-                .map_err(|e| StarkError::Codec(e.to_string()))?;
-            let cfg = make_blake3_config();
+            let decoded: p3_uni_stark::Proof<Blake3Config> = decode_proof(proof_bytes)?;
+            let cfg = make_blake3_verifier_config();
             verify(&cfg, &air, &decoded, &pvs)
                 .map_err(|e| StarkError::VerificationFailed(format!("{e:?}")))
         }
         OuterHash::Shake256 => {
-            let decoded: p3_uni_stark::Proof<ShakeConfig> = ciborium::de::from_reader(proof_bytes)
-                .map_err(|e| StarkError::Codec(e.to_string()))?;
-            let cfg = make_shake256_config();
+            let decoded: p3_uni_stark::Proof<ShakeConfig> = decode_proof(proof_bytes)?;
+            let cfg = make_shake256_verifier_config();
             verify(&cfg, &air, &decoded, &pvs)
                 .map_err(|e| StarkError::VerificationFailed(format!("{e:?}")))
         }
@@ -1395,7 +1412,7 @@ pub fn verify_epoch_checkpoint(cp: &EpochCheckpoint) -> Result<(), StarkError> {
     }
 }
 
-/// Advance offline epoch `t-1 -> t` in `O(1)` (`16`-row `EpochStepAir`), verifying the prior
+/// Advance offline epoch `t-1 -> t` in `O(1)` (`128`-row `EpochStepAir`), verifying the prior
 /// checkpoint (if `t-1 > 0`), deriving `$S_t$`, proving `EpochStepAir`, and **immediately zeroizing `$S_{t-1}$`**.
 pub fn advance_epoch_checkpoint(
     s_cur: &mut [KoalaBear; 8],
@@ -1423,7 +1440,7 @@ pub fn advance_epoch_checkpoint(
         ));
     }
 
-    let total_rows = 16usize;
+    let total_rows = MIN_HIDING_TRACE_ROWS;
     let mut trace = RowMajorMatrix::new(
         KoalaBear::zero_vec(total_rows * NUM_EPOCH_STEP_COLS),
         NUM_EPOCH_STEP_COLS,
@@ -1478,21 +1495,19 @@ pub fn advance_epoch_checkpoint(
         &curr_com,
     )?;
     let air = EpochStepAir;
-    let mut proof_cbor = Vec::new();
+    let proof_cbor;
     match prev_cp.outer_hash {
         OuterHash::Blake3 => {
-            let cfg = make_blake3_config();
+            let cfg = make_blake3_prover_config()?;
             let proof = prove(&cfg, &air, trace, &pvs)
                 .map_err(|e| StarkError::ConstraintViolation(format!("{e:?}")))?;
-            ciborium::ser::into_writer(&proof, &mut proof_cbor)
-                .map_err(|e| StarkError::Codec(e.to_string()))?;
+            proof_cbor = encode_proof(&proof)?;
         }
         OuterHash::Shake256 => {
-            let cfg = make_shake256_config();
+            let cfg = make_shake256_prover_config()?;
             let proof = prove(&cfg, &air, trace, &pvs)
                 .map_err(|e| StarkError::ConstraintViolation(format!("{e:?}")))?;
-            ciborium::ser::into_writer(&proof, &mut proof_cbor)
-                .map_err(|e| StarkError::Codec(e.to_string()))?;
+            proof_cbor = encode_proof(&proof)?;
         }
     }
 
@@ -1535,7 +1550,7 @@ pub fn prove_spend_step(
         ));
     }
 
-    let total_rows = 16usize;
+    let total_rows = MIN_HIDING_TRACE_ROWS;
     let mut trace = RowMajorMatrix::new(
         KoalaBear::zero_vec(total_rows * NUM_SPEND_STEP_COLS),
         NUM_SPEND_STEP_COLS,
@@ -1607,21 +1622,19 @@ pub fn prove_spend_step(
     }
 
     let air = SpendStepAir;
-    let mut proof_cbor = Vec::new();
+    let proof_cbor;
     match outer_hash {
         OuterHash::Blake3 => {
-            let cfg = make_blake3_config();
+            let cfg = make_blake3_prover_config()?;
             let proof = prove(&cfg, &air, trace, &pvs)
                 .map_err(|e| StarkError::ConstraintViolation(format!("{e:?}")))?;
-            ciborium::ser::into_writer(&proof, &mut proof_cbor)
-                .map_err(|e| StarkError::Codec(e.to_string()))?;
+            proof_cbor = encode_proof(&proof)?;
         }
         OuterHash::Shake256 => {
-            let cfg = make_shake256_config();
+            let cfg = make_shake256_prover_config()?;
             let proof = prove(&cfg, &air, trace, &pvs)
                 .map_err(|e| StarkError::ConstraintViolation(format!("{e:?}")))?;
-            ciborium::ser::into_writer(&proof, &mut proof_cbor)
-                .map_err(|e| StarkError::Codec(e.to_string()))?;
+            proof_cbor = encode_proof(&proof)?;
         }
     }
     Ok(RatchetSpendProof {
@@ -1651,17 +1664,15 @@ pub fn verify_spend_step(
     let outcome = catch_unwind(AssertUnwindSafe(|| match proof.outer_hash {
         OuterHash::Blake3 => {
             let decoded: p3_uni_stark::Proof<Blake3Config> =
-                ciborium::de::from_reader(proof.proof_cbor.as_slice())
-                    .map_err(|e| StarkError::Codec(e.to_string()))?;
-            let cfg = make_blake3_config();
+                decode_proof(&proof.proof_cbor)?;
+            let cfg = make_blake3_verifier_config();
             verify(&cfg, &air, &decoded, &pvs)
                 .map_err(|e| StarkError::VerificationFailed(format!("{e:?}")))
         }
         OuterHash::Shake256 => {
             let decoded: p3_uni_stark::Proof<ShakeConfig> =
-                ciborium::de::from_reader(proof.proof_cbor.as_slice())
-                    .map_err(|e| StarkError::Codec(e.to_string()))?;
-            let cfg = make_shake256_config();
+                decode_proof(&proof.proof_cbor)?;
+            let cfg = make_shake256_verifier_config();
             verify(&cfg, &air, &decoded, &pvs)
                 .map_err(|e| StarkError::VerificationFailed(format!("{e:?}")))
         }
@@ -1671,5 +1682,110 @@ pub fn verify_spend_step(
         Err(_) => Err(StarkError::VerificationFailed(
             "malformed spend step proof triggered verifier panic".to_string(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod hiding_tests {
+    use super::*;
+    use p3_commit::{ExtensionMmcs, UnivariateStarkPcs};
+    use p3_field::{extension::BinomialExtensionField, Field};
+    use p3_fri::TwoAdicFriPcs;
+    use p3_merkle_tree::MerkleTreeMmcs;
+    use p3_uni_stark::{Proof, StarkConfig};
+
+    use crate::pcs::{
+        build_fri_params, Blake3Challenger, Blake3Compress, Blake3FieldHash, Blake3Pcs, Challenge,
+        Dft, ShakeChallenger, ShakePcs, Val,
+    };
+
+    // The compiler rejects a change back to a PCS that does not hide.
+    const _: () = assert!(<Blake3Pcs as UnivariateStarkPcs<Challenge, Blake3Challenger>>::ZK);
+    const _: () = assert!(<ShakePcs as UnivariateStarkPcs<Challenge, ShakeChallenger>>::ZK);
+
+    /// The configuration this crate used before proofs were hidden.
+    type OldChallenge = BinomialExtensionField<Val, 4>;
+    type OldMmcs = MerkleTreeMmcs<Val, u8, Blake3FieldHash, Blake3Compress, 2, 32>;
+    type OldPcs = TwoAdicFriPcs<Val, Dft, OldMmcs, ExtensionMmcs<Val, OldChallenge, OldMmcs>>;
+    type OldConfig = StarkConfig<OldPcs, OldChallenge, Blake3Challenger>;
+
+    fn old_config() -> OldConfig {
+        let hash = p3_blake3::Blake3;
+        let mmcs = OldMmcs::new(Blake3FieldHash::new(hash), Blake3Compress::new(hash), 0);
+        let fri = build_fri_params(ExtensionMmcs::new(mmcs.clone()));
+        let pcs = OldPcs::new(Dft::default(), mmcs, fri);
+        OldConfig::new(pcs, Blake3Challenger::from_hasher(vec![], hash))
+    }
+
+    fn case() -> (RatchetWitness, RatchetPublicStatement) {
+        let s0 = core::array::from_fn(|i| KoalaBear::new(77 + i as u32));
+        let (aud, nonce, cb) = ([1; 32], [2; 32], [3; 32]);
+        let (c0, nullifier) = derive_channel_nullifier_bytes(&s0, 2, 3, 365, 16, &aud, &nonce, &cb);
+        let stmt = RatchetPublicStatement {
+            c0,
+            epoch_t: 2,
+            note_j: 3,
+            t_max: 365,
+            max_k: 16,
+            aud_digest: aud,
+            nonce_digest: nonce,
+            channel_binding: cb,
+            nullifier,
+        };
+        (RatchetWitness { s0, note_j: 3 }, stmt)
+    }
+
+    /// Several trace columns hold zero in every row, such as the high bits of small counters. An
+    /// unmasked proof shows them as zero, so what it opens depends directly on the trace. A masked
+    /// proof must show an unrelated value for every column.
+    #[test]
+    fn openings_no_longer_show_the_trace() {
+        let (w, stmt) = case();
+        let pvs = stmt.to_public_values().unwrap();
+        let trace = build_ratchet_trace(&w, &stmt).unwrap();
+
+        let old = prove(&old_config(), &TornNoteRatchetAir, trace, &pvs).unwrap();
+        let old_zeros = old.opened_values.trace_local.iter().filter(|v| v.is_zero()).count();
+        assert!(old_zeros > 0, "the old mode was expected to leak");
+        assert!(old.commitments.random.is_none());
+
+        let new = prove_ratchet_spend(&w, &stmt, OuterHash::Blake3).unwrap();
+        let new: Proof<Blake3Config> = decode_proof(&new.proof_cbor).unwrap();
+        assert!(new.commitments.random.is_some());
+        let next = new.opened_values.trace_next.as_ref().unwrap();
+        assert!(new.opened_values.trace_local.iter().chain(next).all(|v| !v.is_zero()));
+    }
+
+    /// Without fresh masks, anyone could test a guess at the secret by proving it again and
+    /// comparing. Two proofs of one statement must share no commitment and no opened value.
+    #[test]
+    fn proofs_of_one_statement_share_nothing() {
+        let (w, stmt) = case();
+        for hash in [OuterHash::Blake3, OuterHash::Shake256] {
+            let a = prove_ratchet_spend(&w, &stmt, hash).unwrap();
+            let b = prove_ratchet_spend(&w, &stmt, hash).unwrap();
+            verify_ratchet_spend(&a, &stmt, Some(hash)).unwrap();
+            verify_ratchet_spend(&b, &stmt, Some(hash)).unwrap();
+            assert_ne!(a.proof_cbor, b.proof_cbor);
+            if hash == OuterHash::Blake3 {
+                let a: Proof<Blake3Config> = decode_proof(&a.proof_cbor).unwrap();
+                let b: Proof<Blake3Config> = decode_proof(&b.proof_cbor).unwrap();
+                assert_ne!(a.commitments.trace, b.commitments.trace);
+                let (x, y) = (&a.opened_values.trace_local, &b.opened_values.trace_local);
+                assert!(x.iter().zip(y).all(|(p, q)| p != q));
+            }
+        }
+    }
+
+    /// A proof made without hiding must not pass, even for a true statement.
+    #[test]
+    fn unhidden_proofs_are_refused() {
+        let (w, stmt) = case();
+        let pvs = stmt.to_public_values().unwrap();
+        let trace = build_ratchet_trace(&w, &stmt).unwrap();
+        let old = prove(&old_config(), &TornNoteRatchetAir, trace, &pvs).unwrap();
+        let proof_cbor = encode_proof(&old).unwrap();
+        let proof = RatchetSpendProof { outer_hash: OuterHash::Blake3, proof_cbor };
+        assert!(verify_ratchet_spend(&proof, &stmt, None).is_err());
     }
 }

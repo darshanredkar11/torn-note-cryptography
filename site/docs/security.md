@@ -50,6 +50,10 @@ A large enough quantum computer would break the signatures most of the internet 
 
 So notes are designed for that future, and signing in with a passkey isn't there yet.
 
+## What the server learns
+
+The server knows who you are and which note you spend. Notes stop theft and reuse. They don't make you anonymous. [Why we moved from Circom](circom.html) covers what that rules out.
+
 ## What was tested
 
 - Reusing a note, including sixteen copies sent at once

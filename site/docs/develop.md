@@ -47,6 +47,8 @@ python3 ../scripts/e2e_blackbox_suite.py
 python3 ../scripts/cluster_security_suite.py
 ```
 
+To see the size and speed of the STARK proofs: `cargo run --release -p torn-note-zk-stark --example stark_bench`.
+
 ## Change these docs
 
 Each page is a Markdown file in `site/docs`. The list of pages and their order is at the top of `site/build.mjs`.

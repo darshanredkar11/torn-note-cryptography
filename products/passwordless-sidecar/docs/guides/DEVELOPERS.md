@@ -17,7 +17,7 @@ sequenceDiagram
     Note over App,Sidecar: Tier 1 — Login / Refresh / Step-Up (Rare)
     App->>Sidecar: POST /v1/auth/challenge { aud, channel_binding }
     Sidecar-->>App: { nonce, epoch_t, delta, d_neck }
-    App->>Sidecar: POST /v1/oauth/token (POST body: COSE VP <= 512 KiB)
+    App->>Sidecar: POST /v1/oauth/token (POST body: body <= 1 MiB)
     Sidecar-->>App: 200 OK { access_token: <271 B opaque>, expires_in: 300 }
 
     Note over App,API: Tier 2 — 99% of Normal API Requests (Fast)

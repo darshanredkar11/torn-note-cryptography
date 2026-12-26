@@ -36,7 +36,7 @@ All verifiable credentials and presentations use **RFC 9052 tagged `COSE_Sign1` 
 
 Inside `InnerTornNoteProof`, `spend_proof` encodes the CBOR enum `SpendProofV2`:
 1. **`SpendProofV2::Plonky3Ratchet { proof: RatchetSpendProof, epoch_t: u32, t_max: u32, max_k: u32 }`** — Full `TornNoteRatchetAir` proof over KoalaBear `Poseidon2` with selectable `OuterHash` (`Blake3` default, `Shake256` FIPS mode).
-2. **`SpendProofV2::Plonky3FoldedSpend { checkpoint: EpochCheckpoint, spend_proof: RatchetSpendProof }`** — $O(1)$ forward-secret epoch checkpoint (`c0`-bound hardware gate + constrained `note_j`) + single inner note proof (`130`-bit conjectured FRI: `log_blowup = 3`, `num_queries = 42`, `pow_bits = 4`; `432,441 B` folded VP under `BLAKE3` in `spec/v1-golden-vectors.json`).
+2. **`SpendProofV2::Plonky3FoldedSpend { checkpoint: EpochCheckpoint, spend_proof: RatchetSpendProof }`** — $O(1)$ forward-secret epoch checkpoint (`c0`-bound hardware gate + constrained `note_j`) + single inner note proof (`128`-bit conjectured, blinded: `log_blowup = 3`, `num_queries = 44`, `pow_bits = 4`, postcard-encoded inside the `proof_cbor` byte string; `467,184 B` folded VP under `BLAKE3` in `spec/v1-golden-vectors.json`).
 
 ### 2.3 Fixed-Length Klein Bottle Wire Frames ($\sigma \in \{+1, -1\}$)
 
@@ -51,7 +51,7 @@ Wire byte lengths MUST remain strictly identical across $\sigma = +1$ (Real) and
 
 ## 3. Frozen HTTP / OAuth 2.0 Edge Schemas
 
-All tenant-scoped endpoints enforce bounded concurrency (`TORN_MAX_CONCURRENT_REQUESTS=256`), `5s` Slowloris socket timeouts, bounded header caps (`4096 B` request line, `64` headers, `16384 B` total headers -> `431`), HTTP smuggling rejection (`400` on duplicate `Content-Length` or `Transfer-Encoding`), `X-Tenant-Id` routing (defaults to configured `default_tenant`), and `Cache-Control: no-store`. Maximum ingress body cap is **`MAX_ADAPTER_BODY_BYTES = 524,288` (`512 KiB`)** (`413 Payload Too Large` above cap). All `/v1/*` routes enforce `!mesh_ready -> 503 Service Unavailable`.
+All tenant-scoped endpoints enforce bounded concurrency (`TORN_MAX_CONCURRENT_REQUESTS=256`), `5s` Slowloris socket timeouts, bounded header caps (`4096 B` request line, `64` headers, `16384 B` total headers -> `431`), HTTP smuggling rejection (`400` on duplicate `Content-Length` or `Transfer-Encoding`), `X-Tenant-Id` routing (defaults to configured `default_tenant`), and `Cache-Control: no-store`. Maximum ingress body cap is **`MAX_ADAPTER_BODY_BYTES = 1,048,576` (`1 MiB`)** (`413 Payload Too Large` above cap). All `/v1/*` routes enforce `!mesh_ready -> 503 Service Unavailable`.
 
 > **Audit Update (`v1.0.0` Wave 1–3):** `POST /v1/auth/challenge` issues stateless `K_trap`-authenticated `300s`-expiring nonces (zero pre-auth server map allocations); `OpaqueSessionToken` seals session claims statelessly inside its fixed `203 B` (`271 B` b64url) Encrypt-then-MAC frame for cross-replica introspection with `300s` expiry; `/v1/envoy/ext-authz` provides fail-closed Envoy verification (`200 OK` strictly on `active == true`, `401` otherwise).
 

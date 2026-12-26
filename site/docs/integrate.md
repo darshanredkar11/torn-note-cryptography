@@ -46,7 +46,9 @@ Four rules keep it safe:
 
 ## Use the note server behind your own login
 
-**This server doesn't split notes yet.** The device holds the whole secret, and the server keeps a list of used notes. Use it when several servers must agree, or when you need the zero-knowledge proof.
+**This server doesn't split notes yet.** The device holds the whole secret, and the server keeps a list of used notes. Use it when several servers must agree, or when a device must prove a note without the server holding a half.
+
+Its proof hides the device's secrets, but it shows the enrollment, the day and the note number, so uses can be linked. If you ran it before this was fixed, read [what changed](circom.html#a-problem-we-found-and-fixed).
 
 `torn-note-server` issues and checks notes and knows nothing about users. It speaks standard OAuth formats: token exchange (RFC 8693) and introspection (RFC 7662).
 

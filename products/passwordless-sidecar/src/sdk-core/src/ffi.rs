@@ -109,6 +109,27 @@ pub unsafe extern "C" fn torn_note_sdk_free_buffer(buf: TornBuffer) {
     }));
 }
 
+/// Give the module at least 32 random bytes for the masks that keep secrets out of proofs.
+///
+/// A WebAssembly build has no random source, so its host must call this once before enrolling a
+/// device, and proving fails until it does. Native builds use the operating system and need not
+/// call it.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn torn_note_sdk_add_entropy(ptr: *const u8, len: usize) -> TornBuffer {
+    ffi_catch_unwind(|| {
+        if ptr.is_null() || !(32..=1024).contains(&len) {
+            return err_buf(1, "entropy must be 32 to 1024 bytes");
+        }
+        match torn_note_zk_stark::entropy::add_host_entropy(slice::from_raw_parts(ptr, len)) {
+            Ok(()) => ok_buf(Vec::new()),
+            Err(e) => err_buf(1, &e.to_string()),
+        }
+    })
+}
+
 /// C-ABI / UniFFI enrollment boundary (`hash_profile`: 0 = BLAKE3, 1 = SHAKE256).
 #[no_mangle]
 pub unsafe extern "C" fn torn_note_sdk_enroll_device(
