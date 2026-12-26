@@ -21,6 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Security
 - **STARK proofs did not hide the secrets behind them.** They used Plonky3's non-hiding mode. Traces are now masked and commitments salted with fresh randomness per proof, unblinded proofs are refused, and the browser SDK passes in the browser's randomness (`torn_note_sdk_add_entropy`). **Breaking:** update servers and clients together, and enroll devices again, because proofs already sent cannot be blinded.
 - **STARK soundness was overstated.** The `130`-bit figure counted FRI queries only. Over all error terms it was about 107. It is now 128 conjectured and 69 proven, checked by tests against Plonky3's calculator.
+- **Proof length is checked.** The prover states its own trace length, and a longer one lowers soundness. Only the expected length is accepted.
+- **Libraries upgraded:** `serde_json` 1.0.157 (RUSTSEC-2026-0649, -0650, -0659) and SQLite 3.54.1 (RUSTSEC-2026-0459).
 - **Correction:** the STARK does not hide which note was used. `C_0`, `epoch_t` and `note_j` are public. See `pillars/01-core/docs/STARK_PRIVACY.md`.
 - **Single-use notes were reusable.** The registry recorded the proof nullifier, which absorbs the challenge nonce, so one note could be spent again under every fresh challenge, past the `max_k` limit. The registry now records a note spend key: `(C_0, epoch_t, note_j)` for STARK notes and `(C_0, note_j)` for Hash-Native notes, whose leaves do not prove an epoch. Applies to OAuth token exchange, Hash-Native capabilities and the MCP agent guard.
 - **Simultaneous spends.** A clustered login now stands only if a majority of nodes confirm the note was unspent (`POST /mesh/v1/note-claim`). Without a majority, logins are refused.

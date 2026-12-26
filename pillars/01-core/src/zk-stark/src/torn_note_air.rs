@@ -614,6 +614,20 @@ fn encode_proof<T: Serialize>(proof: &T) -> Result<Vec<u8>, StarkError> {
     postcard::to_allocvec(proof).map_err(|e| StarkError::Codec(e.to_string()))
 }
 
+/// Rows of a ratchet trace at `epoch_t`: enroll, one per epoch, note, six for the nullifier.
+fn ratchet_rows(epoch_t: u32) -> usize {
+    (1 + epoch_t as usize + 1 + 6).max(MIN_HIDING_TRACE_ROWS).next_power_of_two()
+}
+
+/// The prover states its own trace length, and a longer trace lowers soundness. Accept only the
+/// length an honest prover uses. Masking doubles it.
+fn check_trace_length(degree_bits: usize, rows: usize) -> Result<(), StarkError> {
+    if degree_bits != rows.ilog2() as usize + 1 {
+        return Err(StarkError::VerificationFailed("unexpected trace length".into()));
+    }
+    Ok(())
+}
+
 /// Reads one proof and refuses anything after it, so bytes cannot be appended to a valid proof.
 fn decode_proof<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, StarkError> {
     let (proof, rest) =
@@ -669,7 +683,7 @@ fn build_ratchet_trace(
     }
 
     let active_rows = 1 + stmt.epoch_t as usize + 1 + 6;
-    let total_rows = active_rows.max(MIN_HIDING_TRACE_ROWS).next_power_of_two();
+    let total_rows = ratchet_rows(stmt.epoch_t);
     let mut trace = RowMajorMatrix::new(
         KoalaBear::zero_vec(total_rows * NUM_RATCHET_COLS),
         NUM_RATCHET_COLS,
@@ -816,6 +830,7 @@ pub fn verify_ratchet_spend(
         OuterHash::Blake3 => {
             let decoded: p3_uni_stark::Proof<Blake3Config> =
                 decode_proof(&proof.proof_cbor)?;
+            check_trace_length(decoded.degree_bits, ratchet_rows(stmt.epoch_t))?;
             let cfg = make_blake3_verifier_config();
             verify(&cfg, &air, &decoded, &pvs)
                 .map_err(|e| StarkError::VerificationFailed(format!("{e:?}")))
@@ -823,6 +838,7 @@ pub fn verify_ratchet_spend(
         OuterHash::Shake256 => {
             let decoded: p3_uni_stark::Proof<ShakeConfig> =
                 decode_proof(&proof.proof_cbor)?;
+            check_trace_length(decoded.degree_bits, ratchet_rows(stmt.epoch_t))?;
             let cfg = make_shake256_verifier_config();
             verify(&cfg, &air, &decoded, &pvs)
                 .map_err(|e| StarkError::VerificationFailed(format!("{e:?}")))
@@ -1393,12 +1409,14 @@ pub fn verify_epoch_checkpoint(cp: &EpochCheckpoint) -> Result<(), StarkError> {
     let outcome = catch_unwind(AssertUnwindSafe(|| match cp.outer_hash {
         OuterHash::Blake3 => {
             let decoded: p3_uni_stark::Proof<Blake3Config> = decode_proof(proof_bytes)?;
+            check_trace_length(decoded.degree_bits, MIN_HIDING_TRACE_ROWS)?;
             let cfg = make_blake3_verifier_config();
             verify(&cfg, &air, &decoded, &pvs)
                 .map_err(|e| StarkError::VerificationFailed(format!("{e:?}")))
         }
         OuterHash::Shake256 => {
             let decoded: p3_uni_stark::Proof<ShakeConfig> = decode_proof(proof_bytes)?;
+            check_trace_length(decoded.degree_bits, MIN_HIDING_TRACE_ROWS)?;
             let cfg = make_shake256_verifier_config();
             verify(&cfg, &air, &decoded, &pvs)
                 .map_err(|e| StarkError::VerificationFailed(format!("{e:?}")))
@@ -1665,6 +1683,7 @@ pub fn verify_spend_step(
         OuterHash::Blake3 => {
             let decoded: p3_uni_stark::Proof<Blake3Config> =
                 decode_proof(&proof.proof_cbor)?;
+            check_trace_length(decoded.degree_bits, MIN_HIDING_TRACE_ROWS)?;
             let cfg = make_blake3_verifier_config();
             verify(&cfg, &air, &decoded, &pvs)
                 .map_err(|e| StarkError::VerificationFailed(format!("{e:?}")))
@@ -1672,6 +1691,7 @@ pub fn verify_spend_step(
         OuterHash::Shake256 => {
             let decoded: p3_uni_stark::Proof<ShakeConfig> =
                 decode_proof(&proof.proof_cbor)?;
+            check_trace_length(decoded.degree_bits, MIN_HIDING_TRACE_ROWS)?;
             let cfg = make_shake256_verifier_config();
             verify(&cfg, &air, &decoded, &pvs)
                 .map_err(|e| StarkError::VerificationFailed(format!("{e:?}")))
@@ -1775,6 +1795,28 @@ mod hiding_tests {
                 assert!(x.iter().zip(y).all(|(p, q)| p != q));
             }
         }
+    }
+
+    /// A valid but longer trace is weaker, so it must be refused.
+    #[test]
+    fn longer_traces_are_refused() {
+        let (w, stmt) = case();
+        let pvs = stmt.to_public_values().unwrap();
+        let mut trace = build_ratchet_trace(&w, &stmt).unwrap();
+        let last = trace.values[trace.values.len() - NUM_RATCHET_COLS..].to_vec();
+        for _ in 0..MIN_HIDING_TRACE_ROWS {
+            trace.values.extend_from_slice(&last);
+        }
+        let cfg = make_blake3_prover_config().unwrap();
+        let long = prove(&cfg, &TornNoteRatchetAir, trace, &pvs).unwrap();
+        // Plonky3 accepts it. Only our length check stops it.
+        verify(&make_blake3_verifier_config(), &TornNoteRatchetAir, &long, &pvs).unwrap();
+        let proof = RatchetSpendProof {
+            outer_hash: OuterHash::Blake3,
+            proof_cbor: encode_proof(&long).unwrap(),
+        };
+        let err = verify_ratchet_spend(&proof, &stmt, None).unwrap_err().to_string();
+        assert!(err.contains("trace length"), "{err}");
     }
 
     /// A proof made without hiding must not pass, even for a true statement.
