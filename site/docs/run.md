@@ -39,6 +39,18 @@ id.example.com
 reverse_proxy 127.0.0.1:8080
 ```
 
+## Deploy to AWS with Lightsail
+
+A small Lightsail server fits, because it has a disk that lasts. Amplify Hosting and Lightsail *container services* don't: they have no lasting disk, so accounts would disappear.
+
+1. In Lightsail, create an instance: **Linux**, **OS only**, **Ubuntu 24.04**, with 1 GB of memory.
+2. Choose **Add launch script** and paste [`lightsail.sh`](https://github.com/darshanredkar11/torn-note-cryptography/blob/main/products/passwordless-app/deploy/lightsail.sh), with `DOMAIN` set to your host name.
+3. Under **Networking**, attach a static IP and add a firewall rule for **HTTPS**.
+4. At your domain's provider, add an **A** record from the host name to that IP.
+5. After a few minutes, open `https://your-host-name/app.html`.
+
+The server makes its own secret, so nothing secret is pasted or sent anywhere. To update later, run `sudo torn-note-update`.
+
 ## Deploy from GitHub with Render
 
 The repository includes a `render.yaml`, so this works from a phone.

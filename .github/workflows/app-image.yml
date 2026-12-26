@@ -1,0 +1,25 @@
+# Builds the passwordless app and publishes it as a release file, which deploy/lightsail.sh installs.
+name: App image
+on:
+  push:
+    branches: [main]
+    paths: ["products/passwordless-app/**", "site/**", "pillars/**", "rust/Cargo.lock", ".github/workflows/app-image.yml"]
+  workflow_dispatch:
+concurrency: app-image
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f products/passwordless-app/Dockerfile -t torn-note-app .
+      - run: |
+          docker save torn-note-app | gzip > torn-note-app.tar.gz
+          sha256sum torn-note-app.tar.gz > torn-note-app.tar.gz.sha256
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view app-latest >/dev/null 2>&1 || gh release create app-latest --prerelease \
+            --title "App, latest build" --notes "Installed by products/passwordless-app/deploy/lightsail.sh. Not independently audited."
+          gh release upload app-latest torn-note-app.tar.gz torn-note-app.tar.gz.sha256 --clobber
