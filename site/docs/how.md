@@ -55,7 +55,7 @@ A book has 32 notes for each of 30 days. At the start of a day both sides turn t
 
 So nobody can go back to an earlier day, not even with everything the server or the device holds now, and the server stores about 5 KB per device however long you use it.
 
-If you use all 32 in a day, the next approval asks for your passkey and opens a new book. The app also opens one when you sign in and the book is nearly over.
+When a book is nearly used up or nearly over, one of its last notes signs for the next one. So a trusted device stays trusted for as long as you use it at least once every 30 days.
 
 ## The signatures
 

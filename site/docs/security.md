@@ -28,11 +28,15 @@
 
 **Usernames can be discovered.** Signing up tells you when a name is taken.
 
-**Reporting a theft doesn't remove a passkey.** Someone who has the phone *and* its PIN could sign in afresh. If that's possible, remove its passkey after reporting it. The app reminds you.
+**A passkey alone doesn't open an account from a new device.** Phone makers copy passkeys between a person's devices, so one can be stolen without the phone. A new device must also be let in: by a trusted device, which signs that exact request and the number on the new screen with a note, or by a recovery code. The exception is an account with no trusted device and no recovery codes. It has nothing else to ask for, so save your codes.
+
+**You could be talked into it.** If a caller gets you to type the number from *their* screen, you have let them in. The app warns about this where you type it.
+
+**Reporting a theft doesn't remove a passkey.** The stolen phone can't let itself or another device in. Still, if someone could know its PIN, remove its passkey after reporting it. The app reminds you.
 
 **A thief could still find out.** Answers have the same shape and take the same time, but history from before the report disappears from the stolen phone, and changing security settings fails. Someone comparing it with another signed-in device would see the difference.
 
-**Someone holding your phone sees "Approved" for things that weren't.** That includes you, if you find a phone you had reported. Sign out and in again on it.
+**Someone holding your phone sees "Approved" for things that weren't.** That includes you, if you find a phone you had reported. Choose **Forget this device** on it, then sign in and approve it like a new one.
 
 **Destroyed halves can survive in backups**, and in blocks a disk has set aside. The server overwrites them in its own files. See [Back up](run.html#back-up).
 

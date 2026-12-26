@@ -51,6 +51,17 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_at INTEGER NOT NULL,
     ends_at INTEGER NOT NULL
 );
+-- New devices waiting for a trusted one to let them in.
+CREATE TABLE IF NOT EXISTS joins (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    session BLOB NOT NULL UNIQUE REFERENCES sessions(token_hash) ON DELETE CASCADE,
+    device TEXT NOT NULL,
+    -- Shown on the new device only, and typed into the trusted one.
+    code TEXT NOT NULL,
+    tries INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS approvals (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

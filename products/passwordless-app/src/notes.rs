@@ -26,6 +26,10 @@ const ANSWER_FLOOR: Duration = Duration::from_millis(60);
 pub enum Purpose {
     Renew,
     Approve,
+    /// Let a new device in.
+    Join,
+    /// Replace this device's book with a new one.
+    Book,
 }
 
 impl Purpose {
@@ -33,6 +37,8 @@ impl Purpose {
         match self {
             Purpose::Renew => "app:renew",
             Purpose::Approve => "app:approve",
+            Purpose::Join => "app:join",
+            Purpose::Book => "app:book",
         }
     }
 }

@@ -172,6 +172,27 @@ async function reviewPayment(p, payee, amount) {
   await p.page.getByRole("button", { name: "Approve with passkey" }).waitFor();
 }
 
+/** Sign in on `newcomer` with a passkey copied from `owner`, who types in the number it shows. */
+async function letIn(owner, newcomer, name) {
+  await newcomer.page.goto(APP);
+  await newcomer.press("Sign in with a passkey");
+  await newcomer.heading("Approve this device");
+  const number = await joinNumber(newcomer);
+  await catchUp(owner);
+  await owner.press("Approve");
+  await owner.fill("Number on the new device", number);
+  await owner.press("Approve with passkey");
+  await owner.page.getByRole("dialog").waitFor({ state: "detached" });
+  await newcomer.heading(`Hello, ${name}`);
+  await newcomer.text("Your half of the next note");
+  await catchUp(newcomer);
+}
+async function joinNumber(p) {
+  const shown = p.page.locator(".join-number");
+  await p.page.waitForFunction(() => /^\d{4}$/.test(document.querySelector(".join-number")?.textContent ?? ""));
+  return shown.textContent();
+}
+
 const passed = [];
 async function check(name, work) {
   try {
@@ -399,13 +420,132 @@ try {
     await ada.heading("Hello, ada.lovelace");
   });
 
-  await check("a second device signs in with a synced passkey and gets its own notes", async () => {
+  await check("a stolen passkey gets nowhere on a new device", async () => {
+    const owner = await phone();
+    await signUp(owner, "ruth");
+    await finishSetup(owner);
+    const thief = await phone();
+    for (const c of await owner.credentials()) await thief.addCredential(c);
+    await thief.page.goto(APP);
+    await thief.press("Sign in with a passkey");
+    await thief.heading("Approve this device");
+    await thief.shot("21-waiting");
+    const number = await joinNumber(thief);
+
+    // It can look at nothing, change nothing, and let nobody in, itself included.
+    const { username, method, ...rest } = await thief.api("GET", "me");
+    assert.deepEqual([username, method, rest.devices, rest.passkeys, rest.recovery_left], ["ruth", "new", [], [], 0]);
+    for (const [verb, path, body] of [
+      ["GET", "activity"], ["GET", "approvals"], ["GET", "joins"],
+      ["POST", "passkeys/start", {}], ["POST", "recovery-codes", {}], ["POST", "totp/start", {}], ["POST", "account/remove", {}],
+      ["POST", "reauth/start", {}], ["POST", "joins/refuse", { id: "x" }], ["POST", "joins/approve/start", { id: "x" }],
+      ["POST", "approvals/start", { payee: "Mallory", amount_minor: 1, memo: "" }], ["POST", "logout", { everywhere: true }],
+      ["POST", "notes/enroll", { pk_seed: "00".repeat(32), shape: { epochs: 30, notes_per_epoch: 32 }, half_a: "00".repeat(960 * 32) }],
+    ])
+      assert.equal((await thief.api(verb, path, body)).error, "device_not_approved", path);
+    // A note from a book of its own making is no use, nor is the owner's old one.
+    const note = { book: "00".repeat(32), nonce: "00".repeat(40), note_hex: "00" };
+    for (const path of ["session/known", "notes/challenge"])
+      assert.equal((await thief.api("POST", path, { ...note, purpose: "renew" })).error, "note_refused", path);
+
+    // The owner is told, without the number. Wrong numbers turn the device away.
+    await owner.text("A new device wants in");
+    await owner.shot("22-asks");
+    const [join] = (await owner.api("GET", "joins")).joins;
+    assert.deepEqual(Object.keys(join).sort(), ["created_at", "device", "id"]);
+    await catchUp(owner);
+    await owner.press("Approve");
+    await owner.shot("23-number");
+    for (let i = 1; i <= 3; i++) {
+      await owner.fill("Number on the new device", String((Number(number) + i) % 10_000).padStart(4, "0"));
+      await owner.press("Approve with passkey");
+      await owner.text(i < 3 ? "That isn't the number" : "That device was turned away");
+    }
+    await thief.heading("Sign in without a password");
+    assert.equal((await owner.api("GET", "me")).devices.length, 1);
+
+    // Trying again, the owner says no.
+    await owner.press("Cancel");
+    await catchUp(thief);
+    await thief.press("Sign in with a passkey");
+    await thief.heading("Approve this device");
+    await owner.press("It isn't me");
+    await owner.text("That device was turned away. It had your passkey");
+    await thief.heading("Sign in without a password");
+    const kinds = (await owner.api("GET", "activity")).activity.map((a) => a.kind);
+    assert.deepEqual([kinds.filter((k) => k === "device_waiting").length, kinds.filter((k) => k === "device_refused").length], [2, 2]);
+    await owner.context.close();
+    await thief.context.close();
+  });
+
+  await check("an approval for one new device can't be used for another", async () => {
+    const [owner, mine, thief] = [await phone(), await phone(), await phone()];
+    await signUp(owner, "sol");
+    await finishSetup(owner);
+    for (const p of [mine, thief]) {
+      for (const c of await owner.credentials()) await p.addCredential(c);
+      await catchUp(p);
+      await p.page.goto(APP);
+      await p.press("Sign in with a passkey");
+      await p.heading("Approve this device");
+    }
+    const [own, other] = [await joinNumber(mine), await joinNumber(thief)];
+    const { joins } = await owner.api("GET", "joins");
+    assert.equal(joins.length, 2);
+    // The owner's note is for `mine`. Someone in the middle points it at the thief's request instead.
+    await catchUp(owner);
+    await owner.page.locator(".join").first().waitFor();
+    await owner.page.locator(".join").first().getByRole("button", { name: "Approve" }).click();
+    await owner.fill("Number on the new device", own);
+    if (own !== other) {
+      await intercept(owner, "joins/approve/start", (body) => ({ id: joins.find((j) => j.id !== body.id).id }));
+      await owner.press("Approve with passkey");
+      await owner.text("That isn't the number");
+      assert.equal((await thief.api("GET", "me")).method, "new");
+    }
+    await owner.fill("Number on the new device", own);
+    await owner.press("Approve with passkey");
+    await mine.heading("Hello, sol");
+    assert.equal((await thief.api("GET", "me")).method, "new");
+    for (const p of [owner, mine, thief]) await p.context.close();
+  });
+
+  await check("a trusted device signs in again by itself, and a recovery code lets a new one in", async () => {
+    const [owner, next] = [await phone(), await phone()];
+    await signUp(owner, "tess");
+    await finishSetup(owner);
+    const [code] = (await owner.api("POST", "recovery-codes", {})).codes;
+    await owner.tab("Security");
+    await owner.press("Sign out");
+    await owner.press("Sign in with a passkey");
+    await owner.heading("Hello, tess");
+    assert.equal((await owner.api("GET", "me")).devices.length, 1);
+    // The phone is lost. A new one with the synced passkey gets in with a code, once.
+    for (const c of await owner.credentials()) await next.addCredential(c);
+    await owner.context.close();
+    await next.page.goto(APP);
+    await next.press("Sign in with a passkey");
+    await next.press("Use a recovery code instead");
+    await next.fill("Recovery code", "AAAA-AAAA-AAAA-AAAA");
+    await next.press("Let this device in");
+    await next.text("That recovery code didn't match.");
+    await next.fill("Recovery code", code);
+    await next.press("Let this device in");
+    await next.heading("Hello, tess");
+    assert.equal((await next.api("GET", "me")).recovery_left, 9);
+    // Forgetting a device means it has to be let in again, even as the only one.
+    await next.tab("Security");
+    await next.press("Forget this device");
+    await next.page.getByRole("dialog").getByRole("button", { name: "Forget this device" }).click();
+    await next.press("Sign in with a passkey");
+    await next.heading("Approve this device");
+    await next.context.close();
+  });
+
+  await check("a second device is let in by the first and gets its own notes", async () => {
     const tablet = await phone();
     for (const c of await ada.credentials()) await tablet.addCredential(c);
-    await tablet.page.goto(APP);
-    await tablet.press("Sign in with a passkey");
-    await tablet.heading("Hello, ada.lovelace");
-    await tablet.text("Your half of the next note");
+    await letIn(ada, tablet, "ada.lovelace");
     assert.equal((await tablet.api("GET", "me")).devices.length, 2);
     // Ada removes the tablet. It is signed out at once and its notes stop working.
     await ada.page.goto(`${APP}#security`);
@@ -542,13 +682,19 @@ try {
       sizes.push(stored());
     }
     assert.ok(Math.max(...sizes) < first * 2.2, `stays small: ${first}, then ${sizes}`);
-    // Use up the day. The next approval gets a new book instead of failing.
-    for (let n = await left(); n > 0; n--) {
+    // Use up the day. One of the last notes signs for the next book, so nobody has to be asked.
+    const book = async () => (await kim.api("GET", "me")).devices[0].id;
+    const old = await book();
+    sql("UPDATE sessions SET passkey_at = 0");
+    let turned = 0;
+    for (let n = await left(); n > 0 && !turned; n--) {
       sql("UPDATE sessions SET expires_at = ?", Date.now() - 1000);
       await kim.page.reload();
       await kim.heading("Hello, kim");
+      if ((await book()) !== old) turned = n;
     }
-    assert.equal(await left(), 0);
+    assert.ok(turned > 1, "a new book before the old one ran out");
+    assert.equal(await left(), 32);
     await pay();
     assert.equal(await left(), 31);
     assert.equal((await kim.api("GET", "me")).devices.length, 1);
@@ -560,9 +706,7 @@ try {
     await signUp(owner, "gus");
     await finishSetup(owner);
     for (const c of await owner.credentials()) await thief.addCredential(c); // the thief even knows the screen lock
-    await thief.page.goto(APP);
-    await thief.press("Sign in with a passkey");
-    await thief.text("Your half of the next note");
+    await letIn(owner, thief, "gus"); // a second phone, stolen later
     const before = await thief.api("GET", "me");
     const stolen = before.devices.find((d) => d.current).id;
     assert.equal((await thief.api("POST", `devices/${stolen}/stolen`)).error, "this_device");
@@ -623,9 +767,7 @@ try {
     await signUp(owner, "hal");
     await finishSetup(owner);
     for (const c of await owner.credentials()) await thief.addCredential(c);
-    await thief.page.goto(APP);
-    await thief.press("Sign in with a passkey");
-    await thief.text("Your half of the next note");
+    await letIn(owner, thief, "hal"); // a second phone, stolen later
     const id = (await thief.api("GET", "me")).devices.find((d) => d.current).id;
     assert.equal((await owner.api("POST", `devices/${id}/stolen`)).status, 200);
     sql("UPDATE books SET revoked = 0, stolen = 0 WHERE c0 = ?", id);
@@ -646,9 +788,7 @@ try {
     await signUp(owner, "jo.b");
     await finishSetup(owner);
     for (const c of await owner.credentials()) await thief.addCredential(c);
-    await thief.page.goto(APP);
-    await thief.press("Sign in with a passkey");
-    await thief.text("Your half of the next note");
+    await letIn(owner, thief, "jo.b"); // a second phone, stolen later
     const id = (await thief.api("GET", "me")).devices.find((d) => d.current).id;
     assert.equal((await owner.api("POST", `devices/${id}/stolen`)).status, 200);
     const measure = async (p) => {
@@ -724,16 +864,20 @@ try {
     await finishSetup(dee);
     const other = await phone();
     for (const c of await dee.credentials()) await other.addCredential(c);
-    await other.page.goto(APP);
-    await other.press("Sign in with a passkey");
-    await other.heading("Hello, dee");
+    await letIn(dee, other, "dee");
+    const early = await dee.credentials();
     await dee.tab("Security");
     await dee.press("Sign out everywhere");
     await dee.page.getByRole("dialog").getByRole("button", { name: "Sign out everywhere" }).click();
     await dee.heading("Sign in without a password");
     await other.page.goto(APP);
     await other.heading("Sign in without a password");
+    await catchUp(other);
+    await other.press("Sign in with a passkey");
+    await other.heading("Approve this device");
     // Both phones hold the same key, but this one's usage counter is behind, as a clone's would be.
+    await dee.forgetPasskeys();
+    for (const c of early) await dee.addCredential(c);
     await dee.press("Sign in with a passkey");
     await dee.text("That passkey could not be checked.");
     const [key] = await other.credentials();

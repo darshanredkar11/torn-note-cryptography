@@ -4,7 +4,7 @@ import { registerWorker } from "../offline";
 import * as client from "./client";
 import { Install } from "./install";
 import * as preview from "./preview";
-import { ApprovalForm, Onboarding, SetupStep, type Step, Welcome } from "./setup";
+import { ApprovalForm, Onboarding, SetupStep, type Step, Waiting, Welcome } from "./setup";
 import { Button, Confirm, day, Dialog, money, NoteCard, Problem, type Question, useAction, when } from "./ui";
 
 type Tab = "home" | "approvals" | "security" | "activity";
@@ -81,6 +81,8 @@ function App() {
             <Welcome onDone={signedIn} onNew={() => setOnboarding(true)} />
             <Install />
           </>
+        ) : me.method === "new" ? (
+          <Waiting me={me} refresh={refresh} onIn={signedIn} />
         ) : me.method === "recovery" ? (
           <Recover me={me} refresh={refresh} onDone={signedIn} onQuit={refresh} />
         ) : onboarding ? (
@@ -166,6 +168,93 @@ function Recover({ me, refresh, onDone, onQuit }: RecoverProps) {
   );
 }
 
+/** New devices waiting to be let in, shown above whatever this device is doing. */
+function Joins({ refresh }: { refresh: () => Promise<void> }) {
+  const [list, setList] = useState<client.Join[]>([]);
+  const [join, setJoin] = useState<client.Join>();
+  const [refused, setRefused] = useState(false);
+  const [number, setNumber] = useState("");
+  const action = useAction();
+  const load = () => client.joins().then(setList, () => {});
+  useEffect(() => {
+    load();
+    const timer = setInterval(() => document.visibilityState === "visible" && load(), 4000);
+    return () => clearInterval(timer);
+  }, []);
+  const close = () => {
+    setJoin(undefined);
+    setNumber("");
+    action.clear();
+  };
+  return (
+    <>
+      {refused && (
+        <p class="notice bad" role="status">
+          That device was turned away. It had your passkey, so if it wasn't yours, add a new passkey in Security and remove the old one.
+        </p>
+      )}
+      {list.map((j) => (
+        <section class="inset join" key={j.id}>
+          <h2>A new device wants in</h2>
+          <p>
+            {j.device}, {when(j.created_at)}. Approve it only if you're holding it now.
+          </p>
+          <div class="row">
+            <Button onClick={() => setJoin(j)}>Approve</Button>
+            <Button
+              kind="danger"
+              action={action}
+              onClick={() =>
+                action.run(async () => {
+                  await client.refuseJoin(j.id);
+                  setRefused(true);
+                  await load();
+                })
+              }
+            >
+              It isn't me
+            </Button>
+          </div>
+        </section>
+      ))}
+      {join && (
+        <Dialog title="Let this device in?" onClose={close}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              action.run(async () => {
+                try {
+                  await client.approveJoin(join, number.trim());
+                } finally {
+                  setNumber("");
+                  await load();
+                }
+                close();
+                await refresh();
+              });
+            }}
+          >
+            <p>Type the number shown on {join.device}. If someone sent you a number or read it to you, stop: they are trying to get in.</p>
+            <label>
+              Number on the new device
+              <input class="code" value={number} onInput={(e) => setNumber(e.currentTarget.value)} inputMode="numeric" pattern="\s*[0-9]{4}\s*" title="Four digits" autocomplete="off" required />
+            </label>
+            <Problem action={action} />
+            <div class="row">
+              <Button action={action} busy="Waiting for your device">
+                Approve with passkey
+              </Button>
+              <Button kind="quiet" onClick={close}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
 function Account({ me, refresh }: { me: client.Me; refresh: () => Promise<void> }) {
   const read = () => (TABS.find(([t]) => `#${t}` === location.hash)?.[0] ?? "home") as Tab;
   const [tab, setTab] = useState<Tab>(read);
@@ -186,6 +275,7 @@ function Account({ me, refresh }: { me: client.Me; refresh: () => Promise<void> 
       {me.method === "totp" && (
         <p class="notice">You signed in with an authenticator code, so you can look but not change anything. Sign in with a passkey to do more.</p>
       )}
+      {me.method === "passkey" && <Joins refresh={refresh} />}
       {tab === "home" && <Home me={me} refresh={refresh} />}
       {tab === "approvals" && <Approvals me={me} />}
       {tab === "security" && <Security me={me} refresh={refresh} />}
@@ -215,7 +305,7 @@ function Home({ me, refresh }: { me: client.Me; refresh: () => Promise<void> }) 
   const todo: [Step, string, string][] = [];
   if (me.method === "passkey") {
     if (!device) todo.push(["device", "Trust this device", "Stay signed in here and approve things."]);
-    if (!me.recovery_left) todo.push(["recovery", "Save recovery codes", "Without them, losing your passkey means losing this account."]);
+    if (!me.recovery_left) todo.push(["recovery", "Save recovery codes", "You need one to get back in if you lose this phone."]);
     if (!me.totp) todo.push(["totp", "Add an authenticator app", "Optional. Look at your account without your passkey."]);
   }
   const close = async () => {
@@ -457,8 +547,22 @@ function Security({ me, refresh }: { me: client.Me; refresh: () => Promise<void>
       <section>
         <h2>Leave</h2>
         <div class="row">
-          <Button action={action} kind="quiet" onClick={() => action.run(then(client.signOut))}>
+          <Button action={action} kind="quiet" onClick={() => action.run(then(() => client.signOut()))}>
             Sign out
+          </Button>
+          <Button
+            kind="quiet"
+            onClick={() =>
+              setAsk({
+                title: "Forget this device?",
+                body: "It is signed out and its notes are erased. To use it here again, you'll need another trusted device or a recovery code.",
+                yes: "Forget this device",
+                danger: true,
+                run: then(() => client.signOut({ forget: true })),
+              })
+            }
+          >
+            Forget this device
           </Button>
           {full && (
             <Button
@@ -466,9 +570,9 @@ function Security({ me, refresh }: { me: client.Me; refresh: () => Promise<void>
               onClick={() =>
                 setAsk({
                   title: "Sign out everywhere?",
-                  body: "Every device is signed out and no longer trusted, including this one.",
+                  body: "Every other device stops being trusted, and all devices are signed out. This one can sign in again with your passkey.",
                   yes: "Sign out everywhere",
-                  run: then(() => client.signOut(true)),
+                  run: then(() => client.signOut({ everywhere: true })),
                 })
               }
             >
@@ -506,6 +610,9 @@ const EVENTS: Record<string, string> = {
   passkey_added: "Passkey added",
   passkey_removed: "Passkey removed",
   device_trusted: "Device trusted",
+  device_waiting: "Your passkey was used on a new device",
+  device_approved: "New device approved",
+  device_refused: "New device turned away",
   device_removed: "Device no longer trusted",
   device_stolen: "Device reported stolen",
   stolen_blocked: "Blocked an approval from a stolen device",
