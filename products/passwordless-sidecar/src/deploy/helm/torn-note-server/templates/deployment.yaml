@@ -1,10 +1,15 @@
+# Each server needs a disk of its own: its spent notes and its node key must outlive the pod, and
+# must never be shared with another server.
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: {{ include "torn-note-server.fullname" . }}
   labels:
     {{- include "torn-note-server.labels" . | nindent 4 }}
 spec:
+  serviceName: {{ include "torn-note-server.fullname" . }}-headless
+  # Servers wait for each other before they are ready, so they have to start together.
+  podManagementPolicy: Parallel
   replicas: {{ .Values.replicaCount }}
   selector:
     matchLabels:
@@ -22,6 +27,7 @@ spec:
         runAsNonRoot: {{ .Values.securityContext.runAsNonRoot }}
         runAsUser: {{ .Values.securityContext.runAsUser }}
         runAsGroup: {{ .Values.securityContext.runAsGroup }}
+        fsGroup: {{ .Values.securityContext.runAsGroup }}
       containers:
         - name: torn-note-server
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
@@ -95,13 +101,10 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:
+        {{- if not .Values.persistence.enabled }}
         - name: wal-data
-          {{- if .Values.persistence.enabled }}
-          persistentVolumeClaim:
-            claimName: {{ .Values.persistence.existingClaim | default (printf "%s-wal" (include "torn-note-server.fullname" .)) }}
-          {{- else }}
           emptyDir: {}
-          {{- end }}
+        {{- end }}
         {{- if .Values.secrets.enableCsiSecretVolume }}
         - name: vault-kms-secrets
           csi:
@@ -110,3 +113,16 @@ spec:
             volumeAttributes:
               secretProviderClass: {{ .Values.secrets.csiProviderClass | quote }}
         {{- end }}
+  {{- if .Values.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: wal-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- if .Values.persistence.storageClass }}
+        storageClassName: {{ .Values.persistence.storageClass | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size }}
+  {{- end }}

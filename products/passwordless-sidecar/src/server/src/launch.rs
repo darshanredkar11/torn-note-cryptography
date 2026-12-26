@@ -1,5 +1,6 @@
 //! Assembles a ready-to-serve single-tenant server from its configuration.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,9 +15,9 @@ use torn_note_trust_log::service::TrustLog;
 use torn_note_trust_log::witness::{Witness, WitnessPolicy};
 use torn_note_vc_envelope::cose_vcdm::RevocationView;
 use torn_note_vc_envelope::klein_manifold::{ConstantTimeTwistPadder, KleinBottleStateMachine};
-use crate::bootstrap::{derive_subkey, ServerBootstrapSecrets};
+use crate::bootstrap::{derive_subkey, load_node_key, ServerBootstrapSecrets};
 use crate::http_server::{hydrate_server_from_mesh, TornNoteServer};
-use crate::mesh_transport::discover_mesh_peers;
+use crate::mesh_transport::{discover_mesh_peers, MeshIdentity};
 use crate::tenant::TenantContext;
 
 /// Allowance inside the response floor for asking peers to claim a note.
@@ -36,9 +37,12 @@ pub fn launch_server(secrets: &ServerBootstrapSecrets, bind_addr: &str) -> Arc<T
     let log_kp = HybridKeypair::from_seed(derive_subkey(&secrets.master_seed, b"TORN-SERVER/log/v1"));
     let root_ed_pk = root_kp.ed25519.verifying_key().to_bytes();
     let log_ed_pk = log_kp.ed25519.verifying_key().to_bytes();
-    let node_pk = SigningKey::from_bytes(&derive_subkey(&secrets.master_seed, b"TORN-SERVER/node/v1"))
-        .verifying_key()
-        .to_bytes();
+    let node_key = load_node_key(secrets).expect("this node's own key");
+    let node_pk = node_key.verifying_key().to_bytes();
+    let members: BTreeSet<[u8; 32]> = secrets.mesh_node_keys.iter().copied().collect();
+    if !members.is_empty() && !members.contains(&node_pk) {
+        eprintln!("WARNING: this node's key is not in TORN_MESH_NODE_KEYS, so its peers will refuse it");
+    }
     let local_peer = PeerDescriptor::new(node_pk, format!("http://{bind_addr}"));
 
     let log_origin = "https://tlog.tornnote.local/v1";
@@ -138,6 +142,12 @@ pub fn launch_server(secrets: &ServerBootstrapSecrets, bind_addr: &str) -> Arc<T
     )
     .with_root_signing_key(root_kp.ed25519)
     .with_pq_root_signing_key(pq_root);
+    let tenant = match &secrets.wal_dir {
+        Some(dir) => tenant
+            .with_revocation_file(&dir.join("default").join("revocations.log"))
+            .expect("open the list of revoked devices"),
+        None => tenant,
+    };
 
     let response_floor = if secrets.disable_padder {
         Duration::ZERO
@@ -150,7 +160,7 @@ pub fn launch_server(secrets: &ServerBootstrapSecrets, bind_addr: &str) -> Arc<T
         verify.max(Duration::from_micros(secrets.padder_floor_us)) + claim_round_trip
     };
     let mut server = TornNoteServer::new(local_peer, secrets.admin_token.clone(), "default")
-        .with_mesh_auth_key(secrets.mesh_auth_key)
+        .with_mesh_identity(MeshIdentity::new(secrets.mesh_auth_key, node_key, members))
         .with_mesh_peers(discovered_peers)
         .with_max_concurrent_requests(secrets.max_concurrent_requests)
         .with_response_floor(response_floor)

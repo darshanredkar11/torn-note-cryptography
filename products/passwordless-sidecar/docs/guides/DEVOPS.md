@@ -22,8 +22,10 @@ Runtime environment variables (matching `deploy/helm/torn-note-server/values.yam
 | `TORN_SECRETS_DIR` | *(required in prod unless `--dev-ephemeral`)* | Directory holding Vault/CSI secret files (`admin_token`, `rp_secret`, `k_trap`, `mesh_secret`, `metrics_token`); `torn-note-server` fails closed if missing without `--dev-ephemeral` |
 | `TORN_ADMIN_TOKEN` / `TORN_RP_SECRET` | *(or file in `TORN_SECRETS_DIR`)* | Bearer auth for `/admin/v1/*` and RP RFC 7662 `/v1/oauth/introspect` |
 | `TORN_METRICS_TOKEN` | *(defaults to `TORN_ADMIN_TOKEN`)* | Bearer auth protecting `GET /metrics` (`401` if unauthenticated) |
-| `TORN_WAL_DIR` | *(optional; `/var/lib/torn-note/wal` in Helm)* | Persistent `ShardWal` directory (requires writable volume under `readOnlyRootFilesystem: true`) |
+| `TORN_WAL_DIR` | *(required in prod; `/var/lib/torn-note/wal` in Helm)* | Persistent `ShardWal` directory, revocations and this node's own key. Never share it between nodes (requires writable volume under `readOnlyRootFilesystem: true`) |
 | `TORN_MESH_HEADLESS_SRV` / `TORN_MESH_PEERS` | *(optional)* | Kubernetes Headless SRV record (`_mesh._tcp...`) or comma-separated `host:port` peers for live TCP 1-RTT hydration |
+| `TORN_MESH_NODE_KEYS` | *(optional, recommended)* | Comma-separated public keys of all nodes, printed by each at startup. Without it, anyone holding the mesh secret can act as a node |
+| `TORN_NODE_SEED_HEX` | *(made on first start, kept in `TORN_WAL_DIR`)* | Seed of this node's own key. Different on every node |
 | `TORN_WINDOW_DELTA` | `5` | Active epoch window half-width $\Delta$ (`[t_now - delta, t_now + delta]`) |
 | `TORN_PADDER_FLOOR_US` | `6000` | Default `ConstantTimeTwistPadder` floor (`6,000 µs`; disable only with explicit `--disable-padder`) |
 | `TORN_MAX_CONCURRENT_REQUESTS` | `256` | Bounded in-flight connection cap (`503 Retry-After: 1` above cap) |

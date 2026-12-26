@@ -22,6 +22,7 @@ pub use torn_note_klein_edge::{
     INITIAL_SCOPE_BLOB_LEN, KLEIN_PLAINTEXT_LEN,
 };
 
+use crate::cose_vcdm::SpendProofV2;
 use crate::cose_vcdm::{
     verify_and_spend_vp_oauth_hardened, verify_vp_issuer_and_holder_provenance,
     AuthoritativeDecoyPolicy, EpochCheck, RevocationView,
@@ -345,6 +346,21 @@ impl KleinBottleStateMachine {
     /// `C_0` from the same credential, so a check against this value covers the verified one.
     pub fn claimed_note_root(vp_bytes: &[u8]) -> [u8; 32] {
         Self::extract_claimed_claims_best_effort(vp_bytes).0
+    }
+
+    /// Note number that a presentation claims, under its holder's signature. As in full verification,
+    /// the spend proof's own number comes before the one beside it.
+    pub fn claimed_note_number(vp_bytes: &[u8]) -> Option<u64> {
+        let payload = CoseSign1::from_tagged_slice(vp_bytes).ok()?.payload?;
+        let vp: AuthorizationVpPayload = ciborium::de::from_reader(payload.as_slice()).ok()?;
+        let note = vp.torn_note_authorization;
+        Some(match ciborium::de::from_reader::<SpendProofV2, _>(note.spend_proof.as_slice()) {
+            Ok(SpendProofV2::Plonky3Ratchet { note_j, .. } | SpendProofV2::Plonky3FoldedSpend { note_j, .. }) => {
+                note_j.into()
+            }
+            Ok(SpendProofV2::HashNative(proof)) => proof.note_j.into(),
+            Err(_) => note.note_index as u64,
+        })
     }
 
     fn extract_claimed_claims_best_effort(vp_bytes: &[u8]) -> ([u8; 32], [u8; 32]) {

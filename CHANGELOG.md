@@ -39,6 +39,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Mesh reconciliation now converges when two partitioned nodes accepted the same note, instead of failing hydration.
 - **Upgrade note:** spends recorded by earlier versions use the old key. Nodes and SDKs from earlier versions cannot take part in logins with this one. Deploy all mesh nodes together, use an odd number of nodes (three or more), and re-enroll devices with new seeds so notes spent before the upgrade cannot be spent once more.
 
+- **Servers believed any answer from a peer's address.** Only requests were authenticated, so whoever could answer on the network could make a server ready, vote for a login, or revoke a device. Requests and answers are now both authenticated and tied together.
+- **Every server had the same identity.** Each now has its own key, as the Mesh paper describes, and votes are counted per key. List the keys in `TORN_MESH_NODE_KEYS` to refuse everyone else.
+- **Revocations stayed on the server that made them**, and were lost at a restart, as were decoys. They are now sent to every server and kept in `TORN_WAL_DIR`.
+- **A server could not rejoin after a network split** if it had recorded a spend alone. State is now exchanged in both directions.
+- **A login changed in transit could get its device revoked**, by altering a field the device had not signed. The post-quantum login proof now covers every field of the request.
+- **Anonymous requests could grow the transparency log without limit.** Each step of a fake session is recorded once, and at most 1,000 per run.
+- **Agent guard: one captured call could become any other call**, to another tool, with other arguments, as another agent, at another gateway. A call now needs a signature by the agent's own registered ML-DSA-65 key over everything in it, and must be addressed to that gateway. The guard no longer accepts made-up nonces or the caller's clock, a decoyed note is dead in every epoch, and it refuses to start without its secrets and storage.
+- **Business wallet: one note could be spent once per tenant, and again through the older profile.** It is now spent on `(inventory_id, note_id)` alone, as the wallet paper requires.
+- **App:** one account or IPv6 network can no longer fill the queue of open passkey prompts, and signing out reports a database error instead of success.
+- **Helm chart:** servers ran on temporary disks, or on one shared disk. It is now a StatefulSet with a disk for each server, on by default. Delete the old Deployment before upgrading.
+- `torn-note-server` refuses to start in production without `TORN_WAL_DIR`.
+- **Breaking:** update all servers and clients together. Mesh messages and login proofs have a new format. In the agent guard, `register-root` is replaced by `register-agent`, and calls need `agent_signature_b64url`. Wallet spend records written by the bound profile start with a tenant name: remove that prefix before upgrading, or notes already spent could be spent once more.
+
 ### Planned
 - Hardware HSM/KMS signer integration for NIST `ML-DSA-65` and multi-organization WAN witness quorum benchmarks.
 

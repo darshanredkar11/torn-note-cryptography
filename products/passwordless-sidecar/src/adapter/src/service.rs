@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -9,7 +9,7 @@ use torn_note_nullifier_registry::gossip::RevocationDeltaFilter;
 use torn_note_nullifier_registry::registry::NullifierRegistry;
 use torn_note_nullifier_registry::shard::SpendReceipt;
 use torn_note_nullifier_registry::surgical_decoy::{
-    AddressBlindLeafContext, LeafAddress, SurgicalDecoyTable,
+    AddressBlindLeafContext, LeafAddress, SurgicalDecoyTable, SINGLE_PASS_TTL,
 };
 use torn_note_trust_log::service::TrustLog;
 use torn_note_trust_log::witness::{Witness, WitnessPolicy};
@@ -38,6 +38,8 @@ pub const MAX_OPAQUE_ACCESS_TOKEN_BYTES: usize = 300;
 pub const MAX_PENDING_CHALLENGES: usize = 16_384;
 pub const MAX_SPENT_CHALLENGES: usize = 65_536;
 pub const MAX_CACHED_REAL_SESSIONS: usize = 16_384;
+/// Most shadow session steps reported to the log per process, besides those that revoke a device.
+const MAX_REPORTED_SHADOWS: usize = 1_000;
 const CHALLENGE_TOKEN_PREFIX: &str = "tn4_";
 const CHALLENGE_TOKEN_DOMAIN: &[u8] = b"TORN-ADAPTER/stateless-challenge/v2\0";
 const CONSUMED_OR_UNKNOWN_NONCE_SENTINEL: &str = "__TORN_ADAPTER_REPLAYED_OR_UNKNOWN_NONCE__";
@@ -184,6 +186,8 @@ pub struct TornNoteAdapter {
     /// Zero allocations happen on `Orientation::ShadowMinusOne`.
     real_sessions: BTreeMap<[u8; 32], RealSessionClaims>,
     last_spent_receipt: Option<(u64, SpendReceipt)>,
+    /// Shadow session steps already reported to the log.
+    reported_shadows: BTreeSet<[u8; 32]>,
     legacy_jwks: LegacyJwksDocument,
     pqc_jwks: PqcJwksDocument,
 }
@@ -215,6 +219,7 @@ impl TornNoteAdapter {
             route_scope: "/v1/oauth/token".to_string(),
             challenge_counter: 0,
             spent_challenges: BTreeMap::new(),
+            reported_shadows: BTreeSet::new(),
             real_sessions: BTreeMap::new(),
             last_spent_receipt: None,
             legacy_jwks,
@@ -507,6 +512,10 @@ impl TornNoteAdapter {
                     nonce: &req.nonce,
                     channel_binding: &req.channel_binding,
                     hw_epoch_token: req.hw_epoch_token.as_deref().unwrap_or_default(),
+                    epoch_t,
+                    base_action_digest: req.base_action_digest.as_ref(),
+                    pqc_profile: &req.pqc_profile,
+                    scope: &req.scope,
                 },
                 req.now_ms,
             )
@@ -516,7 +525,17 @@ impl TornNoteAdapter {
             .and_then(|cert| VerifyingKey::from_bytes(&cert.hw_gate_pk).ok())
             .map(|vk| HardwareCounterEpochGate::new(vk, self.config.epoch_window.active_epoch));
 
-        let effective_expected_nonce = if nonce_is_fresh && pq_ok {
+        // Leaf hints are optional and unsigned. Wrong ones may be someone else's doing, so they take the
+        // same path as a stale nonce: refused, and never evidence against the device.
+        let hints_ok = req.leaf_context.as_ref().is_none_or(|leaf| {
+            KleinBottleStateMachine::claimed_note_number(&req.subject_token_cose).is_some_and(|note| {
+                leaf.single_pass_ttl == SINGLE_PASS_TTL
+                    && (leaf.epoch_t, leaf.leaf_idx) == (epoch_t, note)
+                    && leaf.leaf_addr == LeafAddress::derive(&req.audience, &self.route_scope, epoch_t, note)
+            })
+        });
+
+        let effective_expected_nonce = if nonce_is_fresh && pq_ok && hints_ok {
             req.nonce.as_str()
         } else {
             CONSUMED_OR_UNKNOWN_NONCE_SENTINEL
@@ -735,11 +754,25 @@ impl TornNoteAdapter {
         let active_klein = matched_prev_idx
             .map(|idx| previous_kleins[idx])
             .unwrap_or(&self.klein);
+        // Each step of a shadow session is reported once, however often its token is replayed. Steps
+        // cost their author nothing, so they are also limited in total, except the one that revokes a
+        // real device.
+        let shadow = active_klein.inspect_session_claims_internal(&token_cbor).ok();
+        let report = shadow.filter(|_| !probing_real_token).is_some_and(|claims| {
+            if claims.depth.saturating_add(1) < active_klein.d_neck() {
+                return false;
+            }
+            let revokes = claims.c0_provenance_verified
+                && !self.revocation_filter.is_commitment_revoked(&claims.claimed_c0);
+            let depth = claims.depth.to_be_bytes();
+            let id = *blake3::hash(&[&claims.claimed_c0[..], &claims.claimed_eta, &depth].concat()).as_bytes();
+            (revokes || self.reported_shadows.len() < MAX_REPORTED_SHADOWS) && self.reported_shadows.insert(id)
+        });
         let mut wrefs: Vec<&mut Witness> = self.witnesses.iter_mut().collect();
         let step = active_klein.advance_shadow_session(
             &token_cbor,
             &req.probe_payload,
-            (!probing_real_token).then_some(KleinNeckSink {
+            report.then_some(KleinNeckSink {
                 trust_log: &mut self.trust_log,
                 witnesses: &mut wrefs,
                 revocation_filter: &mut self.revocation_filter,

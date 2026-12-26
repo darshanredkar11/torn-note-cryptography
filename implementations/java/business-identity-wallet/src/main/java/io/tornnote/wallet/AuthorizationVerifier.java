@@ -37,9 +37,7 @@ public final class AuthorizationVerifier {
             throws GeneralSecurityException {
         Result verification = verify(manifest, note, identityPublicKey, canonicalTransaction, signatures);
         if (!verification.accepted()) return verification;
-        String spendKey = manifest.inventoryId() + ":"
-                + Base64.getUrlEncoder().withoutPadding().encodeToString(note.noteId());
-        if (!spendStore.consumeIfAbsent(spendKey)) return Result.reject("note-already-spent");
+        if (!spendStore.consumeIfAbsent(spendKey(manifest, note))) return Result.reject("note-already-spent");
         return Result.accept();
     }
 
@@ -100,10 +98,17 @@ public final class AuthorizationVerifier {
             throws GeneralSecurityException {
         Result verification = verifyBound(manifest, note, identityPublicKey, transaction, envelope, signatures);
         if (!verification.accepted()) return verification;
-        String spendKey = transaction.tenantId() + ":" + manifest.inventoryId() + ":"
-                + Base64.getUrlEncoder().withoutPadding().encodeToString(note.noteId());
-        if (!spendStore.consumeIfAbsent(spendKey)) return Result.reject("note-already-spent");
+        if (!spendStore.consumeIfAbsent(spendKey(manifest, note))) return Result.reject("note-already-spent");
         return Result.accept();
+    }
+
+    /**
+     * The one identifier under which a note is spent, whichever profile or tenant uses it.
+     * Anything the caller can vary, such as the tenant, must stay out of it.
+     */
+    static String spendKey(InventoryManifest manifest, NoteInventoryIssuer.PublicNote note) {
+        return manifest.inventoryId() + ":"
+                + Base64.getUrlEncoder().withoutPadding().encodeToString(note.noteId());
     }
 
     public record Result(boolean accepted, String reason) {

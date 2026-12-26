@@ -1,4 +1,7 @@
 use std::collections::BTreeSet;
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::path::Path;
 use std::time::Instant;
 
 use ed25519_dalek::SigningKey;
@@ -15,8 +18,15 @@ use torn_note_trust_log::merkle::Digest;
 use torn_note_vc_envelope::klein_manifold::{ConstantTimeTwistPadder, Orientation};
 
 use crate::keyring::KeyRing;
-use crate::mesh_transport::{MeshNullifierSyncRequest, OutboundMeshPush};
+use crate::mesh_transport::{MeshNullifierSyncRequest, MeshReconcileResponse, OutboundMeshPush};
 use crate::observability::{SiemExporter, TenantMetricSample};
+
+/// Append-only file of revoked note roots (`c <hex>`) and decoyed leaves (`d <epoch> <hex>`).
+struct RevocationFile {
+    file: File,
+    roots: BTreeSet<Digest>,
+    decoys: BTreeSet<(u64, LeafAddress)>,
+}
 
 /// Strictly isolated per-tenant execution context owning its own `NullifierRegistry`,
 /// `SurgicalDecoyTable`, `EpochWindow`, `TrustLog`, `KeyRing`, and readiness flag.
@@ -31,6 +41,7 @@ pub struct TenantContext {
     pub epoch_evictions_total: u64,
     pub root_signing_key: Option<SigningKey>,
     pub pq_root_signing_key: Option<PqSigningKey>,
+    revocation_file: Option<RevocationFile>,
 }
 
 impl TenantContext {
@@ -65,7 +76,74 @@ impl TenantContext {
             epoch_evictions_total: 0,
             root_signing_key: None,
             pq_root_signing_key: None,
+            revocation_file: None,
         }
+    }
+
+    /// Restore revocations and decoys from `path`, and keep every later one there.
+    pub fn with_revocation_file(mut self, path: &Path) -> std::io::Result<Self> {
+        let saved = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e),
+        };
+        let digest = |h: &str| hex::decode(h).ok().and_then(|v| Digest::try_from(v.as_slice()).ok());
+        for line in saved.lines() {
+            // A line cut short by a crash was never acknowledged to anyone.
+            match line.split(' ').collect::<Vec<_>>()[..] {
+                ["c", root] => {
+                    self.apply_imported_crl(digest(root).into_iter().collect());
+                }
+                ["d", epoch, leaf] => {
+                    if let (Ok(epoch), Some(leaf)) = (epoch.parse(), digest(leaf)) {
+                        self.apply_imported_decoys(epoch, vec![LeafAddress(leaf)]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Rewriting drops any such partial line, so that later lines start clean.
+        let fresh = path.with_extension("tmp");
+        self.revocation_file = Some(RevocationFile {
+            file: OpenOptions::new().create(true).write(true).truncate(true).open(&fresh)?,
+            roots: BTreeSet::new(),
+            decoys: BTreeSet::new(),
+        });
+        self.save_revocations()?;
+        std::fs::rename(&fresh, path)?;
+        Ok(self)
+    }
+
+    /// Write revocations made since the last call to disk.
+    pub fn save_revocations(&mut self) -> std::io::Result<()> {
+        let Some(saved) = &mut self.revocation_file else {
+            return Ok(());
+        };
+        let roots: Vec<Digest> =
+            self.adapter.revocation_filter.crl_commitments.difference(&saved.roots).copied().collect();
+        let window = self.adapter.config.epoch_window;
+        let decoys: Vec<(u64, LeafAddress)> = self
+            .adapter
+            .surgical_decoys
+            .all_decoys()
+            .filter(|(epoch, _)| *epoch >= window.min_accepted())
+            .filter(|entry| !saved.decoys.contains(entry))
+            .collect();
+        if roots.is_empty() && decoys.is_empty() {
+            return Ok(());
+        }
+        let mut lines = String::new();
+        for root in &roots {
+            lines += &format!("c {}\n", hex::encode(root));
+        }
+        for (epoch, leaf) in &decoys {
+            lines += &format!("d {epoch} {}\n", hex::encode(leaf.0));
+        }
+        saved.file.write_all(lines.as_bytes())?;
+        saved.file.sync_data()?;
+        saved.roots.extend(roots);
+        saved.decoys.extend(decoys);
+        Ok(())
     }
 
     pub fn with_root_signing_key(mut self, root_sk: SigningKey) -> Self {
@@ -212,7 +290,7 @@ impl TenantContext {
         }
 
         let log_len_before = self.adapter.trust_log.tree_size();
-        let crl_len_before = self.adapter.revocation_filter.crl_commitments.len();
+        let crl_before = self.adapter.revocation_filter.crl_commitments.clone();
         let prev_refs = self.keyring.previous_klein_refs();
         let resp =
             handle_http_request_with_fallback(&mut self.adapter, &prev_refs, req, now_ms);
@@ -247,7 +325,24 @@ impl TenantContext {
         // Collect any newly appended TrustLog entries (e.g., KleinTrap Neck at D_neck) for SIEM.
         let mut siem_notes = Vec::new();
         let log_len_after = self.adapter.trust_log.tree_size();
-        let crl_flagged = self.adapter.revocation_filter.crl_commitments.len() > crl_len_before;
+        let revoked: Vec<String> = self
+            .adapter
+            .revocation_filter
+            .crl_commitments
+            .difference(&crl_before)
+            .map(hex::encode)
+            .collect();
+        let crl_flagged = !revoked.is_empty();
+        if crl_flagged {
+            if let Err(e) = self.save_revocations() {
+                eprintln!("a revocation is active but could not be saved: {e}");
+            }
+            outbound_push = Some(OutboundMeshPush::StateMerge(MeshReconcileResponse {
+                tenant_id: self.tenant_id.clone(),
+                epochs: Vec::new(),
+                crl_commitments_hex: revoked,
+            }));
+        }
         if log_len_after > log_len_before {
             let psi = self.current_psi();
             updated_psi = Some(psi);

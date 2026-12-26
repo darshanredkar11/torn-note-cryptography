@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::net::TcpListener;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -14,7 +14,7 @@ use torn_note_adapter::http::{
 };
 use torn_note_adapter::pq::PqEnrollmentCert;
 use torn_note_mesh::discovery::{PeerDescriptor, XorRoutingTable};
-use torn_note_mesh::psi::EpochSyncTarget;
+use torn_note_mesh::psi::{compute_psi, EpochSyncTarget};
 use torn_note_nullifier_registry::shard::RegistryError;
 use torn_note_nullifier_registry::surgical_decoy::LeafAddress;
 use torn_note_trust_log::policy::{BatchManifest, DelegationCert, TrustLogEvent};
@@ -28,7 +28,7 @@ use torn_note_vc_envelope::models::{
 use crate::bootstrap::DEFAULT_ENROLLMENT_TTL;
 use crate::bootstrap::DEFAULT_MAX_CONCURRENT_REQUESTS;
 use crate::mesh_transport::{
-    claim_note_with_peers, dispatch_mesh_pushes, normalize_peer_host_port, post_mesh_json, verify_mesh_auth_mac,
+    claim_note_with_peers, dispatch_mesh_pushes, normalize_peer_host_port, post_mesh_json, split_state, MeshIdentity, MeshSender,
     MeshDecoySyncRequest, MeshEpochDelta, MeshNullifierSyncRequest, MeshReconcileRequest,
     MeshNoteClaimResponse, MeshReconcileResponse, OutboundMeshPush, HEADER_MESH_AUTH, MESH_HTTP_TIMEOUT,
 };
@@ -145,12 +145,11 @@ pub struct TornNoteServer {
     admin_token: String,
     metrics_token: Option<String>,
     pub mesh_peers: RwLock<Vec<String>>,
-    pub mesh_auth_key: [u8; 32],
+    mesh: Arc<MeshIdentity>,
     pub siem: Mutex<SiemExporter>,
     in_flight: Arc<AtomicUsize>,
     max_concurrent_requests: usize,
     io_timeout: Duration,
-    instance_id: String,
     cluster_size: Option<usize>,
     response_floor: Option<Duration>,
     enrollment_ttl: Duration,
@@ -164,6 +163,7 @@ impl TornNoteServer {
     ) -> Self {
         let admin_token = admin_token.into();
         let mesh_auth_key = blake3::derive_key("TORN-MESH-AUTH/v1", admin_token.as_bytes());
+        let node_key = SigningKey::from_bytes(&crate::bootstrap::csprng_32().expect("OS CSPRNG"));
         let routing_table = XorRoutingTable::new(local_peer.node_id);
         Self {
             local_peer,
@@ -179,12 +179,11 @@ impl TornNoteServer {
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty()),
             mesh_peers: RwLock::new(Vec::new()),
-            mesh_auth_key,
+            mesh: Arc::new(MeshIdentity::new(mesh_auth_key, node_key, BTreeSet::new())),
             siem: Mutex::new(SiemExporter::default()),
             in_flight: Arc::new(AtomicUsize::new(0)),
             max_concurrent_requests: DEFAULT_MAX_CONCURRENT_REQUESTS,
             io_timeout: DEFAULT_HTTP_IO_TIMEOUT,
-            instance_id: hex::encode(crate::bootstrap::csprng_32().expect("OS CSPRNG")),
             cluster_size: None,
             response_floor: None,
             enrollment_ttl: DEFAULT_ENROLLMENT_TTL,
@@ -208,13 +207,19 @@ impl TornNoteServer {
             .clone()
     }
 
-    pub fn with_mesh_auth_key(mut self, mesh_auth_key: [u8; 32]) -> Self {
-        self.mesh_auth_key = mesh_auth_key;
+    /// Join the cluster sharing `mesh_auth_key` under a node key made for this process.
+    pub fn with_mesh_auth_key(self, mesh_auth_key: [u8; 32]) -> Self {
+        let node_key = SigningKey::from_bytes(&crate::bootstrap::csprng_32().expect("OS CSPRNG"));
+        self.with_mesh_identity(MeshIdentity::new(mesh_auth_key, node_key, BTreeSet::new()))
+    }
+
+    pub fn with_mesh_identity(mut self, identity: MeshIdentity) -> Self {
+        self.mesh = Arc::new(identity);
         self
     }
 
-    pub fn set_mesh_auth_key(&mut self, mesh_auth_key: [u8; 32]) {
-        self.mesh_auth_key = mesh_auth_key;
+    pub fn node_public_key(&self) -> [u8; 32] {
+        self.mesh.node_pk()
     }
 
     /// Total number of nodes in the cluster, this one included. Defaults to the peer list plus this
@@ -263,19 +268,24 @@ impl TornNoteServer {
         let (claims, notices): (Vec<_>, Vec<_>) = pushes
             .into_iter()
             .partition(|p| matches!(p, OutboundMeshPush::NullifierSync(_)));
-        dispatch_mesh_pushes(
-            &peers,
-            Some(&self.local_peer.endpoint),
-            &self.mesh_auth_key,
-            &notices,
-        );
+        if !notices.is_empty() && !peers.is_empty() {
+            let (peers, own) = (peers.clone(), self.local_peer.endpoint.clone());
+            let mesh = Arc::clone(&self.mesh);
+            let administrator = req.path.starts_with("/admin/");
+            let send = std::thread::spawn(move || dispatch_mesh_pushes(&peers, Some(&own), &mesh, &notices));
+            // An administrator waits until peers know. Anyone else must not see, by the delay, that
+            // their request caused a revocation.
+            if administrator {
+                let _ = send.join();
+            }
+        }
         let needed = self.peer_grants_needed(&peers);
         for claim in claims {
             let OutboundMeshPush::NullifierSync(claim) = claim else {
                 continue;
             };
             if needed > 0
-                && !claim_note_with_peers(&peers, &self.instance_id, &self.mesh_auth_key, &claim, needed)
+                && !claim_note_with_peers(&peers, &self.mesh, &claim, needed)
             {
                 return self.shadow_login_response(req, &claim.tenant_id, now_ms);
             }
@@ -567,9 +577,8 @@ impl TornNoteServer {
         self.verify_admin_auth(req)
     }
 
-    fn verify_mesh_auth(&self, req: &HttpRequest) -> bool {
-        verify_mesh_auth_mac(
-            &self.mesh_auth_key,
+    fn verify_mesh_auth(&self, req: &HttpRequest) -> Option<MeshSender> {
+        self.mesh.open_request(
             &req.method,
             &req.path,
             &req.body,
@@ -597,116 +606,154 @@ impl TornNoteServer {
         Ok((epochs, local_psi))
     }
 
+    /// Add a peer's spends, decoys and revocations to this node's own. Nothing is ever removed.
+    fn merge_state(tenant: &mut TenantContext, state: &MeshReconcileResponse) -> Result<(), String> {
+        let digests = |items: &[String]| items.iter().map(|h| decode_hex_32(h)).collect::<Result<Vec<_>, _>>();
+        tenant.apply_imported_crl(digests(&state.crl_commitments_hex)?);
+        for delta in state.epochs.iter().filter(|d| !d.identical) {
+            tenant
+                .apply_imported_receipts(delta.epoch_t, delta.receipts.clone())
+                .map_err(|e| e.to_string())?;
+            let decoys = digests(&delta.decoys_hex)?.into_iter().map(LeafAddress).collect();
+            tenant.apply_imported_decoys(delta.epoch_t, decoys);
+        }
+        tenant.save_revocations().map_err(|e| format!("cannot save revocations: {e}"))
+    }
+
+    /// Merge a peer's answer, and return whatever this node holds that the peer did not.
     fn apply_reconcile_response(
         &self,
         tenant_id: &str,
         peer_addr: &str,
-        resp: MeshReconcileResponse,
+        node_pk: [u8; 32],
+        resp: &MeshReconcileResponse,
         elapsed_ms: u64,
-    ) -> Result<(), String> {
+    ) -> Result<MeshReconcileResponse, String> {
         let handle = self
             .get_tenant(tenant_id)
             .ok_or_else(|| format!("unknown tenant '{tenant_id}'"))?;
+        let peer_crl: BTreeSet<[u8; 32]> =
+            resp.crl_commitments_hex.iter().map(|h| decode_hex_32(h)).collect::<Result<_, _>>()?;
 
-        let psi_now = {
+        let (missing, psi_now) = {
             let mut tenant = handle.lock().unwrap_or_else(|e| e.into_inner());
+            Self::merge_state(&mut tenant, resp)?;
 
-            let mut crl_commitments = Vec::with_capacity(resp.crl_commitments_hex.len());
-            for hex_c in &resp.crl_commitments_hex {
-                let c = decode_hex_32(hex_c)?;
-                crl_commitments.push(c);
-            }
-            if !crl_commitments.is_empty() {
-                let _ = tenant.apply_imported_crl(crl_commitments);
-            }
-
-            for delta in resp.epochs {
-                if !delta.identical {
-                    tenant
-                        .apply_imported_receipts(delta.epoch_t, delta.receipts)
-                        .map_err(|e| e.to_string())?;
-                    let mut decoys = Vec::with_capacity(delta.decoys_hex.len());
-                    for hex_d in &delta.decoys_hex {
-                        decoys.push(LeafAddress(decode_hex_32(hex_d)?));
-                    }
-                    if !decoys.is_empty() {
-                        let _ = tenant.apply_imported_decoys(delta.epoch_t, decoys);
-                    }
+            let mut missing = MeshReconcileResponse {
+                tenant_id: tenant_id.to_string(),
+                epochs: Vec::new(),
+                crl_commitments_hex: Vec::new(),
+            };
+            for delta in resp.epochs.iter().filter(|d| !d.identical) {
+                let etas: BTreeSet<[u8; 32]> = delta.receipts.iter().map(|r| r.eta).collect();
+                let decoys = delta
+                    .decoys_hex
+                    .iter()
+                    .map(|h| decode_hex_32(h).map(LeafAddress))
+                    .collect::<Result<BTreeSet<_>, _>>()?;
+                if hex::encode(compute_psi(delta.epoch_t, &etas, &decoys, &peer_crl)) != delta.psi_t_hex {
+                    return Err(format!("peer '{peer_addr}' sent an incomplete epoch {}", delta.epoch_t));
                 }
-                let local_psi_hex = hex::encode(tenant.epoch_psi(delta.epoch_t));
-                if local_psi_hex != delta.psi_t_hex {
-                    return Err(format!(
-                        "Psi_{} failed to converge with peer '{}': local={} peer={}",
-                        delta.epoch_t, peer_addr, local_psi_hex, delta.psi_t_hex
-                    ));
-                }
+                let spent: Vec<[u8; 32]> =
+                    tenant.export_nullifiers_set(delta.epoch_t).difference(&etas).copied().collect();
+                missing.epochs.push(MeshEpochDelta {
+                    epoch_t: delta.epoch_t,
+                    psi_t_hex: String::new(),
+                    identical: false,
+                    receipts: tenant.export_receipts_for(delta.epoch_t, &spent),
+                    decoys_hex: tenant
+                        .export_decoys_set(delta.epoch_t)
+                        .difference(&decoys)
+                        .map(|a| hex::encode(a.0))
+                        .collect(),
+                });
+            }
+            if !missing.epochs.is_empty() {
+                missing.crl_commitments_hex =
+                    tenant.export_crl_set().difference(&peer_crl).map(hex::encode).collect();
             }
 
             tenant.mesh_hydration_ms = elapsed_ms;
             tenant.mesh_ready = true;
-            tenant.current_psi()
+            (missing, tenant.current_psi())
         };
 
         self.update_tenant_readiness_snapshot(tenant_id, true, psi_now);
-        let peer_pk = *blake3::hash(peer_addr.as_bytes()).as_bytes();
         self.routing_table
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(PeerDescriptor::new(peer_pk, format!("http://{peer_addr}")));
-        Ok(())
+            .insert(PeerDescriptor::new(node_pk, format!("http://{peer_addr}")));
+        Ok(missing)
     }
 
-    /// Perform live 1-RTT TCP/HTTP hydration for `tenant_id` against configured `mesh_peers`
-    /// without holding any tenant lock across network I/O.
+    /// Exchange state with every configured peer, in both directions. The node is ready once it holds
+    /// everything at least one peer holds. No tenant lock is held while waiting on the network.
     pub fn hydrate_tenant_over_network(&self, tenant_id: &str) -> Result<usize, String> {
         let peers = self.mesh_peers_snapshot();
         if peers.is_empty() {
             return Err("no mesh peers configured for network hydration".to_string());
         }
-        let start = Instant::now();
-        let (epochs, local_psi) = self.prepare_reconcile_query(tenant_id)?;
-        let req_payload = MeshReconcileRequest {
-            tenant_id: tenant_id.to_string(),
-            epochs,
-            peer_psi: local_psi,
-        };
         let self_ep = normalize_peer_host_port(&self.local_peer.endpoint).to_string();
+        let (mut received, mut reached) = (0, false);
         let mut last_err = "no reachable peer".to_string();
-        for peer in &peers {
-            let norm = normalize_peer_host_port(peer);
-            if norm == self_ep {
-                continue;
-            }
-            match post_mesh_json(
-                norm,
-                "/mesh/v1/reconcile",
-                &req_payload,
-                &self.mesh_auth_key,
-                MESH_HTTP_TIMEOUT,
-            ) {
-                Ok((200, body)) => {
-                    let parsed: MeshReconcileResponse =
-                        serde_json::from_slice(&body).map_err(|e| e.to_string())?;
-                    self.apply_reconcile_response(
-                        tenant_id,
-                        norm,
-                        parsed,
-                        start.elapsed().as_millis() as u64,
-                    )?;
-                    return Ok(body.len());
-                }
-                Ok((status, body)) => {
-                    last_err = format!(
-                        "peer '{}' returned HTTP {}: {}",
-                        norm,
-                        status,
-                        String::from_utf8_lossy(&body)
-                    );
+        for peer in peers.iter().map(|p| normalize_peer_host_port(p)).filter(|p| *p != self_ep) {
+            match self.exchange_state(tenant_id, peer) {
+                Ok(bytes) => {
+                    received += bytes;
+                    reached = true;
                 }
                 Err(e) => last_err = e,
             }
         }
-        Err(last_err)
+        if reached {
+            Ok(received)
+        } else {
+            Err(last_err)
+        }
+    }
+
+    fn exchange_state(&self, tenant_id: &str, peer: &str) -> Result<usize, String> {
+        let start = Instant::now();
+        let (epochs, peer_psi) = self.prepare_reconcile_query(tenant_id)?;
+        let query = MeshReconcileRequest { tenant_id: tenant_id.to_string(), epochs, peer_psi };
+        let answer = post_mesh_json(peer, "/mesh/v1/reconcile", &query, &self.mesh, MESH_HTTP_TIMEOUT)?;
+        if answer.node_pk == self.mesh.node_pk() {
+            return Err(format!("'{peer}' is this node"));
+        }
+        if answer.status != 200 {
+            let detail = String::from_utf8_lossy(&answer.body).into_owned();
+            return Err(format!("peer '{peer}' returned HTTP {}: {detail}", answer.status));
+        }
+        let state: MeshReconcileResponse = serde_json::from_slice(&answer.body).map_err(|e| e.to_string())?;
+        let elapsed_ms = start.elapsed().as_millis() as u64;
+        let missing = self.apply_reconcile_response(tenant_id, peer, answer.node_pk, &state, elapsed_ms)?;
+        let pushes: Vec<_> = split_state(missing).into_iter().map(OutboundMeshPush::StateMerge).collect();
+        dispatch_mesh_pushes(&[peer.to_string()], None, &self.mesh, &pushes);
+        Ok(answer.body.len())
+    }
+
+    fn handle_mesh_state_merge(&self, req: &HttpRequest) -> HttpResponse {
+        let state: MeshReconcileResponse = match serde_json::from_slice(&req.body) {
+            Ok(v) => v,
+            Err(e) => return error_response(400, "Bad Request", "invalid_request", e.to_string()),
+        };
+        let Some(handle) = self.get_tenant(&state.tenant_id) else {
+            return error_response(
+                404,
+                "Not Found",
+                "unknown_tenant",
+                format!("unknown tenant '{}'", state.tenant_id),
+            );
+        };
+        let (merged, psi) = {
+            let mut tenant = handle.lock().unwrap_or_else(|e| e.into_inner());
+            (Self::merge_state(&mut tenant, &state), tenant.current_psi())
+        };
+        self.update_tenant_psi_snapshot(&state.tenant_id, psi);
+        match merged {
+            Ok(()) => json_response(200, "OK", &serde_json::json!({"status": "ok"})),
+            Err(e) => error_response(400, "Bad Request", "invalid_state", e),
+        }
     }
 
     fn handle_mesh_reconcile(&self, req: &HttpRequest) -> HttpResponse {
@@ -800,6 +847,9 @@ impl TornNoteServer {
             let mut tenant = handle.lock().unwrap_or_else(|e| e.into_inner());
             let leaf_addr = LeafAddress(leaf_bytes);
             tenant.adapter.decoy_leaf(leaf_addr, parsed.epoch_t);
+            if let Err(e) = tenant.save_revocations() {
+                return error_response(500, "Internal Server Error", "storage_error", e.to_string());
+            }
             (tenant.epoch_psi(parsed.epoch_t), tenant.current_psi())
         };
         self.update_tenant_psi_snapshot(&parsed.tenant_id, psi_cur);
@@ -887,10 +937,7 @@ impl TornNoteServer {
         json_response(
             200,
             "OK",
-            &MeshNoteClaimResponse {
-                granted,
-                instance_id: self.instance_id.clone(),
-            },
+            &MeshNoteClaimResponse { granted },
         )
     }
 
@@ -920,22 +967,23 @@ impl TornNoteServer {
         }
 
         if req.path.starts_with("/mesh/v1/") {
-            if !self.verify_mesh_auth(req) {
+            let Some(sender) = self.verify_mesh_auth(req) else {
                 return (
                     error_response(
                         401,
                         "Unauthorized",
                         "unauthorized_mesh",
-                        "valid X-TornNote-Mesh-Auth MAC required".to_string(),
+                        "valid X-TornNote-Mesh-Auth required".to_string(),
                     ),
                     Vec::new(),
                 );
-            }
-            let resp = match (req.method.as_str(), req.path.as_str()) {
+            };
+            let mut resp = match (req.method.as_str(), req.path.as_str()) {
                 ("POST", "/mesh/v1/reconcile") => self.handle_mesh_reconcile(req),
                 ("POST", "/mesh/v1/decoy-sync") => self.handle_mesh_decoy_sync(req),
                 ("POST", "/mesh/v1/nullifier-sync") => self.handle_mesh_nullifier_sync(req),
                 ("POST", "/mesh/v1/note-claim") => self.handle_mesh_note_claim(req),
+                ("POST", "/mesh/v1/state-merge") => self.handle_mesh_state_merge(req),
                 _ => error_response(
                     404,
                     "Not Found",
@@ -943,6 +991,8 @@ impl TornNoteServer {
                     "unknown mesh endpoint".to_string(),
                 ),
             };
+            let auth = self.mesh.seal_answer(sender.request_id, &req.path, resp.status, &resp.body);
+            resp.headers.insert(HEADER_MESH_AUTH.to_string(), auth);
             return (resp, Vec::new());
         }
 
@@ -1101,6 +1151,12 @@ impl TornNoteServer {
                         );
                     };
                     tenant.adapter.decoy_leaf(leaf_addr, epoch_t);
+                    if let Err(e) = tenant.save_revocations() {
+                        return (
+                            error_response(500, "Internal Server Error", "storage_error", e.to_string()),
+                            Vec::new(),
+                        );
+                    }
                     (epoch_t, leaf_addr, tenant.current_psi())
                 };
                 self.update_tenant_psi_snapshot(&tid, psi);

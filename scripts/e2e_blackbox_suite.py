@@ -1014,6 +1014,9 @@ def main() -> int:
                     "TORN_MCP_BIND_ADDR": MCP_GUARD_ADDR,
                     "TORN_MCP_ADMIN_TOKEN": MCP_ADMIN_TOKEN,
                     "TORN_MCP_PADDER_US": "500",
+                    "TORN_MCP_AUD": "mcp://treasury.internal",
+                    "TORN_MCP_MASTER_SEED_HEX": "5a" * 31 + "01",
+                    "TORN_MCP_WAL_DIR": tempfile.mkdtemp(prefix="torn-mcp-"),
                 },
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
@@ -1026,7 +1029,9 @@ def main() -> int:
                 mcp_seed_hex = "55" * 32
                 mcp_sess = "e2e-agent-sess-01"
 
-                def mcp_prove(note_j: int, nonce_val: str, step_idx: int, args_obj: dict) -> dict:
+                def mcp_prove(
+                    note_j: int, nonce_val: str, step_idx: int, args_obj: dict, agent="procurement-bot"
+                ) -> dict:
                     pin = json.dumps(
                         {
                             "seed_hex": mcp_seed_hex,
@@ -1041,6 +1046,9 @@ def main() -> int:
                             "agent_session_id": mcp_sess,
                             "step_index": step_idx,
                             "channel_binding_hex": mcp_cb_hex,
+                            "agent_id": agent,
+                            "agent_key_seed_hex": agent.encode().hex()[:64].ljust(64, "0"),
+                            "delegation_depth": 1,
                         }
                     )
                     res = subprocess.run(
@@ -1062,16 +1070,25 @@ def main() -> int:
                 assert mcp_nonce1.startswith("tn4_")
 
                 p1 = mcp_prove(1, mcp_nonce1, 1, {"amount": 50, "to": "vendor-a"})
-                st_reg, _, _, _ = http_request(
-                    "POST",
-                    f"{MCP_GUARD_URL}/mcp/v1/register-root",
-                    body=json.dumps({"root_c0_hex": p1["root_c0_hex"]}).encode("utf-8"),
-                    headers={
-                        "Authorization": f"Bearer {MCP_ADMIN_TOKEN}",
-                        "Content-Type": "application/json",
-                    },
-                )
-                assert st_reg == 200
+                for agent in ("procurement-bot", "compromised-subtask", "healthy-sibling"):
+                    known = mcp_prove(1, "unused", 0, {}, agent)
+                    st_reg, _, _, _ = http_request(
+                        "POST",
+                        f"{MCP_GUARD_URL}/mcp/v1/register-agent",
+                        body=json.dumps(
+                            {
+                                "agent_id": agent,
+                                "root_c0_hex": known["root_c0_hex"],
+                                "public_key_hex": known["agent_public_key_hex"],
+                                "delegation_depth": 1,
+                            }
+                        ).encode("utf-8"),
+                        headers={
+                            "Authorization": f"Bearer {MCP_ADMIN_TOKEN}",
+                            "Content-Type": "application/json",
+                        },
+                    )
+                    assert st_reg == 200
 
                 call1_payload = json.dumps(
                     {
@@ -1086,6 +1103,7 @@ def main() -> int:
                         "root_c0_hex": p1["root_c0_hex"],
                         "nullifier_hex": p1["nullifier_hex"],
                         "proof": p1["proof"],
+                        "agent_signature_b64url": p1["agent_signature_b64url"],
                         "delegation_depth": 1,
                     }
                 ).encode("utf-8")
@@ -1133,6 +1151,7 @@ def main() -> int:
                             "root_c0_hex": p2["root_c0_hex"],
                             "nullifier_hex": p2["nullifier_hex"],
                             "proof": p2["proof"],
+                            "agent_signature_b64url": p2["agent_signature_b64url"],
                             "delegation_depth": 1,
                         }
                     ).encode("utf-8"),
@@ -1157,7 +1176,7 @@ def main() -> int:
                     headers={"Content-Type": "application/json"},
                 )
                 mcp_nonce3 = json.loads(mc3_raw.decode("utf-8"))["nonce"]
-                p3 = mcp_prove(3, mcp_nonce3, 3, {"amount": 50, "to": "vendor-a"})
+                p3 = mcp_prove(3, mcp_nonce3, 3, {"amount": 50, "to": "vendor-a"}, "compromised-subtask")
                 st_dec_call, _, _, _ = http_request(
                     "POST",
                     f"{MCP_GUARD_URL}/mcp/v1/tools/call",
@@ -1174,6 +1193,7 @@ def main() -> int:
                             "root_c0_hex": p3["root_c0_hex"],
                             "nullifier_hex": p3["nullifier_hex"],
                             "proof": p3["proof"],
+                            "agent_signature_b64url": p3["agent_signature_b64url"],
                             "delegation_depth": 1,
                         }
                     ).encode("utf-8"),
@@ -1186,7 +1206,7 @@ def main() -> int:
                     headers={"Content-Type": "application/json"},
                 )
                 mcp_nonce4 = json.loads(mc4_raw.decode("utf-8"))["nonce"]
-                p4 = mcp_prove(4, mcp_nonce4, 4, {"amount": 50, "to": "vendor-a"})
+                p4 = mcp_prove(4, mcp_nonce4, 4, {"amount": 50, "to": "vendor-a"}, "healthy-sibling")
                 st_sib_call, _, r_sib_call, ms_sib_call = http_request(
                     "POST",
                     f"{MCP_GUARD_URL}/mcp/v1/tools/call",
@@ -1203,6 +1223,7 @@ def main() -> int:
                             "root_c0_hex": p4["root_c0_hex"],
                             "nullifier_hex": p4["nullifier_hex"],
                             "proof": p4["proof"],
+                            "agent_signature_b64url": p4["agent_signature_b64url"],
                             "delegation_depth": 1,
                         }
                     ).encode("utf-8"),

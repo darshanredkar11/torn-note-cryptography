@@ -152,8 +152,7 @@ public final class WebAuthnBoundAuthorizationService {
             if (!WebAuthnIdentity.usernameFor(transaction.tenantId(), transaction.subjectId()).equals(assertion.username()))
                 return reject(challengeId, "webauthn-subject-mismatch");
 
-            String spendKey = transaction.tenantId() + ":" + manifest.inventoryId() + ":"
-                    + Base64.getUrlEncoder().withoutPadding().encodeToString(note.noteId());
+            String spendKey = AuthorizationVerifier.spendKey(manifest, note);
             BoundAuthorizationStore.OutboxCommand outbox = new BoundAuthorizationStore.OutboxCommand(
                     transaction.idempotencyKey(), transaction.transactionId(), transaction.tenantId(),
                     transaction.subjectId(), transaction.audience(), transaction.actionType(),

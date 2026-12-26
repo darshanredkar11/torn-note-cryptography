@@ -19,7 +19,7 @@ pub const PQ_LOGIN_PROOF_BYTES: usize = PQ_CERT_BYTES + MLDSA65_SIGNATURE_BYTES;
 
 // FIPS 204 context strings keep the two signature uses from being interchangeable.
 const CERT_CONTEXT: &[u8] = b"TORN-PQ/enrollment-cert/v1";
-const LOGIN_CONTEXT: &[u8] = b"TORN-PQ/login/v1";
+const LOGIN_CONTEXT: &[u8] = b"TORN-PQ/login/v2";
 
 pub struct PqSigningKey(SigningKey<MlDsa65>);
 
@@ -111,7 +111,11 @@ impl PqEnrollmentCert {
     }
 }
 
-/// Everything a login signature commits to.
+/// Everything a login signature commits to: every field of the request that the server acts on,
+/// except the optional leaf hints, which it checks against these.
+///
+/// A failed login signed by the device is evidence against the device. If any field were left out,
+/// whoever changed it in transit could produce that evidence and have an honest device revoked.
 #[derive(Clone, Copy)]
 pub struct PqLoginContext<'a> {
     pub vp_cose: &'a [u8],
@@ -119,6 +123,10 @@ pub struct PqLoginContext<'a> {
     pub nonce: &'a str,
     pub channel_binding: &'a [u8; 32],
     pub hw_epoch_token: &'a [u8],
+    pub epoch_t: u64,
+    pub base_action_digest: Option<&'a [u8; 32]>,
+    pub pqc_profile: &'a str,
+    pub scope: &'a str,
 }
 
 impl PqLoginContext<'_> {
@@ -130,6 +138,10 @@ impl PqLoginContext<'_> {
             self.nonce.as_bytes(),
             self.channel_binding,
             self.hw_epoch_token,
+            &self.epoch_t.to_be_bytes(),
+            self.base_action_digest.map(|d| &d[..]).unwrap_or_default(),
+            self.pqc_profile.as_bytes(),
+            self.scope.as_bytes(),
         ] {
             out.extend_from_slice(&(field.len() as u32).to_be_bytes());
             out.extend_from_slice(field);
@@ -196,6 +208,10 @@ mod tests {
         nonce: "nonce",
         channel_binding: &[5; 32],
         hw_epoch_token: b"token",
+        epoch_t: 1,
+        base_action_digest: None,
+        pqc_profile: "profile",
+        scope: "scope",
     };
 
     fn check(proof: &[u8], issuer: &PqSigningKey, c0: u8, login: PqLoginContext<'_>, now: u64) -> bool {
@@ -219,6 +235,10 @@ mod tests {
             PqLoginContext { nonce: "other", ..LOGIN },
             PqLoginContext { channel_binding: &[6; 32], ..LOGIN },
             PqLoginContext { hw_epoch_token: b"other", ..LOGIN },
+            PqLoginContext { epoch_t: 2, ..LOGIN },
+            PqLoginContext { base_action_digest: Some(&[0; 32]), ..LOGIN },
+            PqLoginContext { pqc_profile: "other", ..LOGIN },
+            PqLoginContext { scope: "other", ..LOGIN },
         ] {
             assert!(!check(&proof, &issuer, 3, altered, NOW));
         }
