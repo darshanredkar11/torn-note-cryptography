@@ -1,20 +1,21 @@
 use std::env;
 use std::net::TcpListener;
+use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc,
 };
 
-use ed25519_dalek::SigningKey;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use torn_note_agent_guard::{
-    canonicalize_json, derive_mcp_action_context, serve_mcp_gateway, McpAgentAccessGuard,
-    McpHttpGateway,
+    b64url_encode, canonicalize_json, derive_mcp_action_context, serve_mcp_gateway, AgentSigningKey,
+    McpAgentAccessGuard, McpHttpGateway, McpTransactionRequest,
 };
 use torn_note_klein_edge::{ConstantTimeTwistPadder, KleinEdgeEngine};
 use torn_note_nullifier_registry::epoch::EpochWindow;
 use torn_note_nullifier_registry::registry::NullifierRegistry;
+use torn_note_trust_log::pqc::HybridKeypair;
 use torn_note_vc_envelope::hash_native::{
     derive_hash_native_nullifier, enroll_hash_native_batch, prove_hash_native_spend,
 };
@@ -33,6 +34,9 @@ struct ProveFixtureReq {
     agent_session_id: String,
     step_index: u64,
     channel_binding_hex: String,
+    agent_id: String,
+    agent_key_seed_hex: String,
+    delegation_depth: u32,
 }
 
 fn decode_32(hex_str: &str, name: &str) -> Result<[u8; 32], String> {
@@ -61,7 +65,26 @@ fn run_prove_fixture(raw_json: &str) -> Result<(), String> {
         prove_hash_native_spend(&batch, req.epoch_t, req.note_j, &aud_dig, &nonce_dig, &cb)
             .map_err(|e| e.to_string())?;
     let eta = derive_hash_native_nullifier(&proof.leaf_secret, &aud_dig, &nonce_dig, &cb);
+    let agent_key = AgentSigningKey::from_seed(decode_32(&req.agent_key_seed_hex, "agent_key_seed_hex")?);
+    let mut call = McpTransactionRequest {
+        agent_id: req.agent_id,
+        agent_session_id: req.agent_session_id,
+        step_index: req.step_index,
+        tool_name: req.tool_name,
+        args_canonical_json: canon.clone(),
+        aud: req.aud,
+        nonce: req.nonce,
+        channel_binding: cb,
+        root_c0: batch.c0,
+        nullifier: eta,
+        proof: proof.clone(),
+        delegation_depth: req.delegation_depth,
+        agent_signature: Vec::new(),
+    };
+    call.sign(&agent_key).map_err(|e| e.to_string())?;
     let out = json!({
+        "agent_public_key_hex": hex::encode(agent_key.public_key_bytes()),
+        "agent_signature_b64url": b64url_encode(&call.agent_signature),
         "root_c0_hex": hex::encode(batch.c0),
         "nullifier_hex": hex::encode(eta),
         "tx_digest_hex": hex::encode(tx_digest),
@@ -70,6 +93,52 @@ fn run_prove_fixture(raw_json: &str) -> Result<(), String> {
     });
     println!("{}", serde_json::to_string(&out).unwrap());
     Ok(())
+}
+
+/// Everything that must be secret or durable for the guard to mean anything.
+struct Config {
+    aud: String,
+    admin_token: String,
+    master_seed: [u8; 32],
+    wal_dir: Option<PathBuf>,
+}
+
+impl Config {
+    fn load(dev: bool) -> Result<Self, String> {
+        let get = |name: &str| env::var(name).ok().filter(|v| !v.trim().is_empty());
+        if dev {
+            let mut random = [0u8; 64];
+            getrandom::getrandom(&mut random).map_err(|e| e.to_string())?;
+            let (seed, token) = random.split_at(32);
+            let admin_token = get("TORN_MCP_ADMIN_TOKEN").unwrap_or_else(|| hex::encode(token));
+            eprintln!("dev admin token: {admin_token}");
+            return Ok(Self {
+                aud: get("TORN_MCP_AUD").unwrap_or_else(|| "mcp://localhost".into()),
+                admin_token,
+                master_seed: seed.try_into().expect("32 bytes"),
+                wal_dir: get("TORN_MCP_WAL_DIR").map(PathBuf::from),
+            });
+        }
+        let need = |name: &str, why: &str| get(name).ok_or_else(|| format!("{name} is required: {why}"));
+        let admin_token = need("TORN_MCP_ADMIN_TOKEN", "it protects agent registration")?;
+        if admin_token.len() < 24 {
+            return Err("TORN_MCP_ADMIN_TOKEN must be at least 24 characters".into());
+        }
+        let seed = need("TORN_MCP_MASTER_SEED_HEX", "the guard's keys are derived from it")?;
+        let wal_dir = PathBuf::from(need("TORN_MCP_WAL_DIR", "spent notes must survive a restart")?);
+        std::fs::create_dir_all(&wal_dir).map_err(|e| format!("TORN_MCP_WAL_DIR: {e}"))?;
+        Ok(Self {
+            aud: need("TORN_MCP_AUD", "it is this gateway's own name, which agents sign")?,
+            admin_token,
+            master_seed: decode_32(&seed, "TORN_MCP_MASTER_SEED_HEX")?,
+            wal_dir: Some(wal_dir),
+        })
+    }
+
+    fn subkey(&self, label: &[u8]) -> [u8; 32] {
+        let root = blake3::derive_key("TORN-MCP-GUARD-SERVER/subkey/v1", &self.master_seed);
+        *blake3::keyed_hash(&root, label).as_bytes()
+    }
 }
 
 fn main() {
@@ -85,26 +154,37 @@ fn main() {
         return;
     }
 
+    let dev = args.iter().any(|a| a == "--dev-ephemeral");
+    let config = Config::load(dev).unwrap_or_else(|e| {
+        eprintln!("error: {e}\nPass --dev-ephemeral to try the guard with throwaway keys and no storage.");
+        std::process::exit(1);
+    });
     let bind_addr = env::var("TORN_MCP_BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:18091".into());
-    let admin_token =
-        env::var("TORN_MCP_ADMIN_TOKEN").unwrap_or_else(|_| "dev-mcp-admin-token".into());
     let floor_us: u64 = env::var("TORN_MCP_PADDER_US")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(500);
 
-    let k_trap = *blake3::hash(b"TORN-MCP-GUARD-SERVER/k_trap/v1").as_bytes();
+    let k_trap = config.subkey(b"k_trap");
     let padder = if floor_us == 0 {
         ConstantTimeTwistPadder::disabled()
     } else {
         ConstantTimeTwistPadder::fixed_floor(std::time::Duration::from_micros(floor_us))
     };
     let engine = KleinEdgeEngine::new(k_trap, padder);
-    let shards: Vec<SigningKey> = (0..4u8)
-        .map(|i| SigningKey::from_bytes(&[b'M' + i; 32]))
+    let shards: Vec<HybridKeypair> = (0..4u8)
+        .map(|i| HybridKeypair::from_seed(config.subkey(&[b'S', i])))
         .collect();
-    let registry = NullifierRegistry::new("mcp-http-guard", shards).expect("registry");
-    let guard = McpAgentAccessGuard::new(
+    let registry = match &config.wal_dir {
+        Some(dir) => NullifierRegistry::open_with_wal_dir(dir.join("spends"), "mcp-http-guard", shards),
+        None => NullifierRegistry::new(
+            "mcp-http-guard",
+            shards.into_iter().map(|k| k.ed25519).collect(),
+        ),
+    }
+    .expect("open the record of spent notes");
+    let mut guard = McpAgentAccessGuard::new(
+        config.aud,
         engine,
         registry,
         EpochWindow {
@@ -113,6 +193,11 @@ fn main() {
         },
         4,
     );
+    if let Some(dir) = config.wal_dir {
+        guard = guard
+            .with_state_file(dir.join("agents.json"))
+            .expect("open the agent registrations");
+    }
 
     let exec_counter = Arc::new(AtomicU64::new(0));
     let ctr_ref = Arc::clone(&exec_counter);
@@ -129,7 +214,7 @@ fn main() {
             })
         }),
     )
-    .with_admin_token(admin_token);
+    .with_admin_token(config.admin_token);
 
     let listener = TcpListener::bind(&bind_addr).expect("bind mcp guard listener");
     eprintln!("torn-note mcp-guard-server listening on {bind_addr}");

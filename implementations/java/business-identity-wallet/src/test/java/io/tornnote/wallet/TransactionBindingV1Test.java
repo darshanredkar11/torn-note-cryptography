@@ -136,6 +136,33 @@ class TransactionBindingV1Test {
     }
 
     @Test
+    void oneNoteIsSpentOnceWhicheverTenantOrProfileUsesIt() throws Exception {
+        var issuer = NoteInventoryIssuer.create();
+        var issued = issuer.issue("inventory-shared", 1);
+        var credential = issued.walletCredentials().get(0);
+        var identity = TornNote.keys("ed25519");
+        var verifier = new AuthorizationVerifier(issuer.issuerPublicKey(),
+                new AuthorizationVerifier.InMemorySpendStore(), TEST_CLOCK);
+
+        int accepted = 0;
+        for (String tenant : List.of("tenant-a", "tenant-b")) {
+            var tx = new TransactionEnvelopeV1("txn-" + tenant, tenant, "subject-001", "finance-approval",
+                    "CHANGE_SUPPLIER_BANK_ACCOUNT", "supplier-001", "resource-v7", "policy-v3",
+                    Map.of("amount_minor", "850000"), nonce(), ISSUED_AT, EXPIRES_AT);
+            var envelope = new NoteAuthorizationEnvelopeV1(tx, issued.manifest(), credential.publicNote(),
+                    identity.pair().getPublic());
+            var signatures = credential.authorizeBound(identity, issued.manifest(), envelope);
+            if (verifier.verifyBoundAndConsume(issued.manifest(), credential.publicNote(),
+                    identity.pair().getPublic(), tx, envelope, signatures).accepted()) accepted++;
+        }
+        var legacy = credential.authorize(identity, issued.manifest(), "legacy-transaction");
+        if (verifier.verifyAndConsume(issued.manifest(), credential.publicNote(),
+                identity.pair().getPublic(), "legacy-transaction", legacy).accepted()) accepted++;
+
+        assertEquals(1, accepted, "a note must be spendable once, on (inventory_id, note_id) alone");
+    }
+
+    @Test
     void sameTransactionCannotBeSplicedWithAnotherNote() throws Exception {
         NoteInventoryIssuer issuer = NoteInventoryIssuer.create();
         var inventory = issuer.issue("same-transaction-different-note", 2);

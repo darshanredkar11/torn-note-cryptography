@@ -27,7 +27,8 @@ export interface McpToolCallPayload {
   nullifier_hex: string;
   proof: HashNativeSpendProofJson;
   delegation_depth?: number;
-  now_ms?: number;
+  /** ML-DSA-65 signature by the agent's registered key over every field above. */
+  agent_signature_b64url: string;
 }
 
 export interface VerifiedTxnToken {
@@ -72,13 +73,12 @@ export function canonicalizeJson(value: unknown): string {
 }
 
 export async function requestMcpChallenge(
-  guardBaseUrl: string,
-  nowMs?: number
+  guardBaseUrl: string
 ): Promise<{ nonce: string; issued_at_ms: number; expires_at_ms: number }> {
   const res = await fetch(`${guardBaseUrl.replace(/\/$/, "")}/mcp/v1/challenge`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(nowMs !== undefined ? { now_ms: nowMs } : {}),
+    body: "{}",
   });
   if (!res.ok) {
     throw new Error(`MCP challenge failed with HTTP ${res.status}`);

@@ -19,6 +19,27 @@ AI agents invoking privileged MCP tools (`transfer_funds`, `iam.role_grant`, `db
 |---|---|---|
 | `GET /healthz`, `GET /readyz` | Public | Liveness / readiness check (`200 OK`) |
 | `POST /mcp/v1/challenge` | Public | Issues stateless `K_trap`-MAC `tn4_` nonce (`300s` TTL, `0` pre-auth RAM) |
-| `POST /mcp/v1/register-root` | `Bearer <admin>` | Registers trusted `c0` batch root |
-| `POST /mcp/v1/decoy` | `Bearer <admin>` | Revokes compromised `(aud, epoch_t, note_j)` leaf surgically |
+| `POST /mcp/v1/register-agent` | `Bearer <admin>` | Registers `agent_id`, its `root_c0_hex`, its ML-DSA-65 `public_key_hex` and its `delegation_depth` |
+| `POST /mcp/v1/decoy` | `Bearer <admin>` | Revokes compromised leaf `note_j`, in every live epoch |
 | `POST /mcp/v1/tools/call` | Capability | Executes downstream tool **iff** $\sigma = +1$ (`200 OK` + `VerifiedTxnToken`); otherwise `401` (`sigma = -1`) |
+
+## What an agent signs
+
+A hash-native proof reveals the note's secret, so the proof alone would let anyone who sees one call
+build a different one. Each call therefore also carries `agent_signature_b64url`: an ML-DSA-65
+signature, with context `TORN-MCP/agent-call/v1`, over these fields in order, each preceded by its
+length as a 4-byte big-endian integer: `agent_id`, `agent_session_id`, `step_index` (u64), `tool_name`,
+canonical arguments, `aud`, `nonce`, channel binding, `root_c0`, nullifier, `epoch_t` (u32), `note_j`
+(u32), `delegation_depth` (u32). The guard refuses a call unless it is signed by the key registered for
+that `agent_id`, at the registered depth, and addressed to the guard's own `aud`.
+
+## Running it
+
+| Variable | Meaning |
+|---|---|
+| `TORN_MCP_AUD` | This gateway's own name. Calls addressed elsewhere are refused |
+| `TORN_MCP_ADMIN_TOKEN` | At least 24 characters |
+| `TORN_MCP_MASTER_SEED_HEX` | 32 random bytes. Use a different one for each gateway |
+| `TORN_MCP_WAL_DIR` | Where spent notes, registrations and decoys are kept. Not shared between gateways |
+
+All four are required. `--dev-ephemeral` starts without them, with throwaway keys and no storage.

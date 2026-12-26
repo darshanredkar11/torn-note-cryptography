@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use ml_dsa::{EncodedSignature, EncodedVerifyingKey, MlDsa65, Signature, SigningKey, VerifyingKey, B32};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use torn_note_klein_edge::{KleinEdgeEngine, KleinTransitionOutput, Orientation};
@@ -29,6 +31,7 @@ pub mod hash_native_inner {
 
 const MCP_TX_DOMAIN: &[u8] = b"TORN-MCP/tx-digest/v1\0";
 const MCP_CHALLENGE_DOMAIN: &[u8] = b"TORN-MCP/challenge-mac/v1\0";
+const AGENT_CALL_CONTEXT: &[u8] = b"TORN-MCP/agent-call/v1";
 const DEFAULT_CHALLENGE_TTL_MS: u64 = 300_000;
 const MAX_HTTP_HEADER_BYTES: usize = 16_384;
 const MAX_HTTP_BODY_BYTES: usize = 524_288;
@@ -50,7 +53,92 @@ pub struct McpTransactionRequest {
     pub nullifier: [u8; 32],
     pub proof: HashNativeSpendProof,
     pub delegation_depth: u32,
-    pub now_ms: u64,
+    /// ML-DSA-65 signature by the agent's registered key over [`Self::signing_bytes`].
+    pub agent_signature: Vec<u8>,
+}
+
+impl McpTransactionRequest {
+    /// Every field the guard acts on. The note proof reveals the note's secret, so on its own it
+    /// would let whoever sees one call build a different one.
+    pub fn signing_bytes(&self, canonical_args: &str) -> Vec<u8> {
+        let mut out = Vec::new();
+        for field in [
+            self.agent_id.as_bytes(),
+            self.agent_session_id.as_bytes(),
+            &self.step_index.to_be_bytes(),
+            self.tool_name.as_bytes(),
+            canonical_args.as_bytes(),
+            self.aud.as_bytes(),
+            self.nonce.as_bytes(),
+            &self.channel_binding,
+            &self.root_c0,
+            &self.nullifier,
+            &self.proof.epoch_t.to_be_bytes(),
+            &self.proof.note_j.to_be_bytes(),
+            &self.delegation_depth.to_be_bytes(),
+        ] {
+            out.extend_from_slice(&(field.len() as u32).to_be_bytes());
+            out.extend_from_slice(field);
+        }
+        out
+    }
+
+    pub fn sign(&mut self, key: &AgentSigningKey) -> Result<(), HashNativeVerifyError> {
+        let args = canonicalize_json_str(&self.args_canonical_json)?;
+        self.agent_signature = key.sign(&self.signing_bytes(&args));
+        Ok(())
+    }
+}
+
+/// An agent's own ML-DSA-65 key. The guard only ever learns the public half.
+pub struct AgentSigningKey(SigningKey<MlDsa65>);
+
+impl AgentSigningKey {
+    pub fn from_seed(seed: [u8; 32]) -> Self {
+        Self(SigningKey::from_seed(&B32::from(seed)))
+    }
+
+    pub fn public_key_bytes(&self) -> Vec<u8> {
+        self.0.expanded_key().verifying_key().encode().to_vec()
+    }
+
+    fn sign(&self, message: &[u8]) -> Vec<u8> {
+        self.0
+            .expanded_key()
+            .sign_deterministic(message, AGENT_CALL_CONTEXT)
+            .expect("context is shorter than 256 bytes")
+            .encode()
+            .to_vec()
+    }
+}
+
+/// What an administrator vouches for about one agent. Several agents may share a note root.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentRegistration {
+    pub agent_id: String,
+    pub root_c0_hex: String,
+    pub public_key_hex: String,
+    pub delegation_depth: u32,
+}
+
+struct Agent {
+    root_c0: [u8; 32],
+    key: VerifyingKey<MlDsa65>,
+    delegation_depth: u32,
+}
+
+impl Agent {
+    fn signed(&self, req: &McpTransactionRequest, canonical_args: &str) -> bool {
+        self.root_c0 == req.root_c0
+            && self.delegation_depth == req.delegation_depth
+            && EncodedSignature::<MlDsa65>::try_from(req.agent_signature.as_slice())
+                .ok()
+                .and_then(|enc| Signature::decode(&enc))
+                .is_some_and(|sig| {
+                    self.key
+                        .verify_with_context(&req.signing_bytes(canonical_args), AGENT_CALL_CONTEXT, &sig)
+                })
+    }
 }
 
 fn default_session_id() -> String {
@@ -222,6 +310,13 @@ pub struct ChallengeIssueResponse {
     pub expires_at_ms: u64,
 }
 
+/// Administrator decisions, kept across restarts when a state file is configured.
+#[derive(Default, Serialize, Deserialize)]
+struct SavedState {
+    agents: BTreeMap<String, AgentRegistration>,
+    decoys: BTreeSet<(u64, u64)>,
+}
+
 /// Stateful-window AI Agent & MCP Execution Guard backing single-use Transaction Tokens
 /// with `01-core` Hash-Native capabilities and `02-klein-bottle` non-orientable absorption.
 pub struct McpAgentAccessGuard {
@@ -231,14 +326,19 @@ pub struct McpAgentAccessGuard {
     pub window: EpochWindow,
     pub max_delegation_depth: u32,
     pub route_scope: String,
-    trusted_c0_roots: BTreeSet<[u8; 32]>,
+    aud: String,
+    agents: BTreeMap<String, Agent>,
+    saved: SavedState,
+    state_file: Option<PathBuf>,
     challenge_mac_key: [u8; 32],
     nonce_seq: u64,
     spent_nonces: BTreeMap<String, u64>,
 }
 
 impl McpAgentAccessGuard {
+    /// `aud` is this gateway's own name. Calls addressed to any other name are refused.
     pub fn new(
+        aud: impl Into<String>,
         klein: KleinEdgeEngine,
         registry: NullifierRegistry,
         window: EpochWindow,
@@ -252,21 +352,90 @@ impl McpAgentAccessGuard {
             window,
             max_delegation_depth,
             route_scope: "/mcp/tools/call".to_string(),
-            trusted_c0_roots: BTreeSet::new(),
+            aud: aud.into(),
+            agents: BTreeMap::new(),
+            saved: SavedState::default(),
+            state_file: None,
             challenge_mac_key: mac_key,
             nonce_seq: 0,
             spent_nonces: BTreeMap::new(),
         }
     }
 
-    pub fn register_agent_root(&mut self, c0: [u8; 32]) {
-        self.trusted_c0_roots.insert(c0);
+    /// Restore registrations and decoys from `path`, and save every later change there.
+    pub fn with_state_file(mut self, path: PathBuf) -> Result<Self, HashNativeVerifyError> {
+        let fail = |e: String| HashNativeVerifyError::Failed(format!("{}: {e}", path.display()));
+        match std::fs::read(&path) {
+            Ok(raw) => {
+                let state: SavedState = serde_json::from_slice(&raw).map_err(|e| fail(e.to_string()))?;
+                for agent in state.agents.into_values() {
+                    self.register_agent(agent)?;
+                }
+                for (epoch_t, note_j) in state.decoys {
+                    self.decoy_agent_leaf(epoch_t, note_j)?;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(fail(e.to_string())),
+        }
+        self.state_file = Some(path);
+        self.save()?;
+        Ok(self)
     }
 
-    pub fn decoy_agent_leaf(&mut self, aud: &str, epoch_t: u64, note_j: u64) -> LeafAddress {
-        let addr = LeafAddress::derive(aud, &self.route_scope, epoch_t, note_j);
+    fn save(&self) -> Result<(), HashNativeVerifyError> {
+        let Some(path) = &self.state_file else {
+            return Ok(());
+        };
+        let tmp = path.with_extension("tmp");
+        let write = || -> std::io::Result<()> {
+            let mut file = std::fs::File::create(&tmp)?;
+            file.write_all(&serde_json::to_vec(&self.saved)?)?;
+            file.sync_all()?;
+            std::fs::rename(&tmp, path)
+        };
+        write().map_err(|e| HashNativeVerifyError::Failed(format!("saving guard state: {e}")))
+    }
+
+    pub fn register_agent(&mut self, agent: AgentRegistration) -> Result<(), HashNativeVerifyError> {
+        let invalid = |what: &str| HashNativeVerifyError::Failed(what.to_string());
+        if agent.agent_id.is_empty() {
+            return Err(invalid("agent_id is required"));
+        }
+        if agent.delegation_depth > self.max_delegation_depth {
+            return Err(invalid("delegation_depth is above this guard's limit"));
+        }
+        let key = hex::decode(agent.public_key_hex.trim())
+            .ok()
+            .and_then(|raw| EncodedVerifyingKey::<MlDsa65>::try_from(raw.as_slice()).ok())
+            .map(|enc| VerifyingKey::decode(&enc))
+            .ok_or_else(|| invalid("public_key_hex must be an ML-DSA-65 public key"))?;
+        let entry = Agent {
+            root_c0: decode_hex_32(&agent.root_c0_hex, "root_c0_hex")?,
+            key,
+            delegation_depth: agent.delegation_depth,
+        };
+        self.agents.insert(agent.agent_id.clone(), entry);
+        self.saved.agents.insert(agent.agent_id.clone(), agent);
+        self.save()
+    }
+
+    fn leaf_address(&self, epoch_t: u64, note_j: u64) -> LeafAddress {
+        LeafAddress::derive(&self.aud, &self.route_scope, epoch_t, note_j)
+    }
+
+    pub fn decoy_agent_leaf(&mut self, epoch_t: u64, note_j: u64) -> Result<LeafAddress, HashNativeVerifyError> {
+        let addr = self.leaf_address(epoch_t, note_j);
         self.decoys.decoy_leaf(addr, epoch_t);
-        addr
+        self.saved.decoys.insert((epoch_t, note_j));
+        self.save()?;
+        Ok(addr)
+    }
+
+    /// The proof does not commit to its epoch, so a decoyed note stays decoyed in every live epoch.
+    fn is_decoyed(&self, note_j: u64) -> bool {
+        (self.window.min_accepted()..=self.window.max_accepted())
+            .any(|epoch| self.decoys.is_decoyed(self.leaf_address(epoch, note_j), epoch))
     }
 
     /// Issue a `tn4_`-prefixed stateless challenge nonce authenticated with `challenge_mac_key`
@@ -302,28 +471,19 @@ impl McpAgentAccessGuard {
         if self.spent_nonces.contains_key(nonce) {
             return Err(());
         }
-        if let Some(rest) = nonce.strip_prefix("tn4_") {
-            let raw = b64url_decode(rest).map_err(|_| ())?;
-            if raw.len() != 44 {
-                return Err(());
-            }
-            let (body, tag) = raw.split_at(28);
-            let mut mac_h = blake3::Hasher::new_keyed(&self.challenge_mac_key);
-            mac_h.update(MCP_CHALLENGE_DOMAIN);
-            mac_h.update(body);
-            let mac_fin = mac_h.finalize();
-            let expected = &mac_fin.as_bytes()[..16];
-            if !ct_eq(tag, expected) {
-                return Err(());
-            }
-            let expires_at_ms = u64::from_be_bytes(body[20..28].try_into().map_err(|_| ())?);
-            if now_ms >= expires_at_ms {
-                return Err(());
-            }
-            return Ok(expires_at_ms);
+        let raw = b64url_decode(nonce.strip_prefix("tn4_").ok_or(())?).map_err(|_| ())?;
+        if raw.len() != 44 {
+            return Err(());
         }
-        // Unit-test fixture nonces still enforce single-use consumption once spent.
-        Ok(now_ms.saturating_add(DEFAULT_CHALLENGE_TTL_MS))
+        let (body, tag) = raw.split_at(28);
+        let mut mac_h = blake3::Hasher::new_keyed(&self.challenge_mac_key);
+        mac_h.update(MCP_CHALLENGE_DOMAIN);
+        mac_h.update(body);
+        if !ct_eq(tag, &mac_h.finalize().as_bytes()[..16]) {
+            return Err(());
+        }
+        let expires_at_ms = u64::from_be_bytes(body[20..28].try_into().map_err(|_| ())?);
+        (now_ms < expires_at_ms).then_some(expires_at_ms).ok_or(())
     }
 
     /// Evaluate an MCP tool execution request.
@@ -333,26 +493,24 @@ impl McpAgentAccessGuard {
     pub fn authorize_tool_call(
         &mut self,
         req: &McpTransactionRequest,
+        now_ms: u64,
         session_ttl_ms: u64,
     ) -> Result<(KleinTransitionOutput, Option<VerifiedTxnToken>), HashNativeVerifyError> {
-        self.spent_nonces.retain(|_, exp| *exp > req.now_ms);
-        let nonce_expiry = self.verify_and_check_nonce(&req.nonce, req.now_ms);
+        self.spent_nonces.retain(|_, exp| *exp > now_ms);
+        let nonce_expiry = self.verify_and_check_nonce(&req.nonce, now_ms);
         let canon_args_res = canonicalize_json_str(&req.args_canonical_json);
 
-        let leaf_addr = LeafAddress::derive(
-            &req.aud,
-            &self.route_scope,
-            req.proof.epoch_t as u64,
-            req.proof.note_j as u64,
-        );
+        let signed = req.aud == self.aud
+            && canon_args_res.as_ref().is_ok_and(|args| {
+                self.agents.get(&req.agent_id).is_some_and(|agent| agent.signed(req, args))
+            });
         // One leaf authorizes one tool call, whatever nonce or epoch the caller presents.
         let spend_key = batch_lifetime_note_spend_key(&req.root_c0, req.proof.note_j as u64, req.proof.t_max);
         let pre_blocked = nonce_expiry.is_err()
             || canon_args_res.is_err()
             || self.registry.is_nullifier_spent(&spend_key)
-            || self.decoys.is_decoyed(leaf_addr, req.proof.epoch_t as u64)
-            || !self.trusted_c0_roots.contains(&req.root_c0)
-            || req.delegation_depth > self.max_delegation_depth
+            || self.is_decoyed(req.proof.note_j as u64)
+            || !signed
             || self.window.validate(req.proof.epoch_t as u64, 0).is_err();
 
         let canonical_args = canon_args_res.unwrap_or_else(|_| req.args_canonical_json.clone());
@@ -386,7 +544,7 @@ impl McpAgentAccessGuard {
         let chan_fp =
             KleinEdgeEngine::channel_fingerprint(&req.aud, &req.nonce, &req.channel_binding);
         let salt = *blake3::hash(canonical_args.as_bytes()).as_bytes();
-        let provenance_ok = self.trusted_c0_roots.contains(&req.root_c0);
+        let provenance_ok = signed;
 
         let admitted = if verify_ok {
             let batch_label = format!("mcp:{}", req.tool_name);
@@ -424,13 +582,13 @@ impl McpAgentAccessGuard {
                 tx_digest_hex: hex::encode(tx_digest),
                 args_digest_hex,
                 delegation_depth: req.delegation_depth,
-                expires_at_ms: req.now_ms.saturating_add(session_ttl_ms),
+                expires_at_ms: now_ms.saturating_add(session_ttl_ms),
             };
             (
                 Orientation::RealPlusOne,
                 key,
                 true,
-                req.now_ms,
+                now_ms,
                 txn.expires_at_ms,
                 Some(txn),
             )
@@ -507,8 +665,7 @@ pub struct McpHttpToolCallBody {
     pub proof: HashNativeSpendProof,
     #[serde(default = "default_depth_1")]
     pub delegation_depth: u32,
-    #[serde(default)]
-    pub now_ms: Option<u64>,
+    pub agent_signature_b64url: String,
 }
 
 fn default_depth_1() -> u32 {
@@ -530,11 +687,6 @@ pub struct McpHttpDecoyRequest {
     pub aud: String,
     pub epoch_t: u64,
     pub note_j: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct McpHttpRegisterRootRequest {
-    pub root_c0_hex: String,
 }
 
 pub fn wall_clock_ms() -> u64 {
@@ -592,7 +744,7 @@ impl McpHttpGateway {
 
     fn is_admin_authorized(&self, headers: &BTreeMap<String, String>) -> bool {
         let Some(expected) = &self.admin_token else {
-            return true;
+            return false;
         };
         let Some(auth) = headers.get("authorization") else {
             return false;
@@ -617,10 +769,7 @@ impl McpHttpGateway {
                 b"{\"status\":\"ok\",\"service\":\"torn-note-agent-guard\"}".to_vec(),
             ),
             ("POST", "/mcp/v1/challenge") => {
-                let now_ms = serde_json::from_slice::<Value>(body)
-                    .ok()
-                    .and_then(|v| v.get("now_ms").and_then(|x| x.as_u64()))
-                    .unwrap_or_else(|| (self.clock)());
+                let now_ms = (self.clock)();
                 let resp = {
                     let mut g = self.guard.lock().unwrap_or_else(|e| e.into_inner());
                     g.issue_challenge(now_ms)
@@ -628,7 +777,7 @@ impl McpHttpGateway {
                 let bytes = serde_json::to_vec(&resp).unwrap_or_default();
                 (200, "application/json".into(), bytes)
             }
-            ("POST", "/mcp/v1/register-root") => {
+            ("POST", "/mcp/v1/register-agent") => {
                 if !self.is_admin_authorized(headers) {
                     return (
                         401,
@@ -636,25 +785,26 @@ impl McpHttpGateway {
                         b"{\"error\":\"unauthorized\"}".to_vec(),
                     );
                 }
-                let Ok(req) = serde_json::from_slice::<McpHttpRegisterRootRequest>(body) else {
+                let Ok(agent) = serde_json::from_slice::<AgentRegistration>(body) else {
                     return (
                         400,
                         "application/json".into(),
                         b"{\"error\":\"malformed_json\"}".to_vec(),
                     );
                 };
-                let Ok(c0) = decode_hex_32(&req.root_c0_hex, "root_c0_hex") else {
-                    return (
+                let registered = self
+                    .guard
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .register_agent(agent);
+                match registered {
+                    Ok(()) => (200, "application/json".into(), b"{\"registered\":true}".to_vec()),
+                    Err(e) => (
                         400,
                         "application/json".into(),
-                        b"{\"error\":\"invalid_root_c0_hex\"}".to_vec(),
-                    );
-                };
-                {
-                    let mut g = self.guard.lock().unwrap_or_else(|e| e.into_inner());
-                    g.register_agent_root(c0);
+                        serde_json::to_vec(&serde_json::json!({"error": e.to_string()})).unwrap(),
+                    ),
                 }
-                (200, "application/json".into(), b"{\"registered\":true}".to_vec())
             }
             ("POST", "/mcp/v1/decoy") => {
                 if !self.is_admin_authorized(headers) {
@@ -673,7 +823,24 @@ impl McpHttpGateway {
                 };
                 let addr = {
                     let mut g = self.guard.lock().unwrap_or_else(|e| e.into_inner());
-                    g.decoy_agent_leaf(&req.aud, req.epoch_t, req.note_j)
+                    if req.aud != g.aud {
+                        return (
+                            400,
+                            "application/json".into(),
+                            b"{\"error\":\"aud is not this gateway\"}".to_vec(),
+                        );
+                    }
+                    g.decoy_agent_leaf(req.epoch_t, req.note_j)
+                };
+                let addr = match addr {
+                    Ok(addr) => addr,
+                    Err(e) => {
+                        return (
+                            500,
+                            "application/json".into(),
+                            serde_json::to_vec(&serde_json::json!({"error": e.to_string()})).unwrap(),
+                        )
+                    }
                 };
                 let json = serde_json::json!({
                     "decoyed": true,
@@ -702,8 +869,15 @@ impl McpHttpGateway {
                         b"{\"error\":\"invalid_hex_anchor\"}".to_vec(),
                     );
                 };
+                let Ok(agent_signature) = b64url_decode(&call.agent_signature_b64url) else {
+                    return (
+                        400,
+                        "application/json".into(),
+                        b"{\"error\":\"invalid_agent_signature\"}".to_vec(),
+                    );
+                };
                 let canon_args = canonicalize_json(&call.arguments);
-                let now_ms = call.now_ms.unwrap_or_else(|| (self.clock)());
+                let now_ms = (self.clock)();
                 let req = McpTransactionRequest {
                     agent_id: call.agent_id,
                     agent_session_id: call.agent_session_id,
@@ -717,11 +891,11 @@ impl McpHttpGateway {
                     nullifier: eta,
                     proof: call.proof,
                     delegation_depth: call.delegation_depth,
-                    now_ms,
+                    agent_signature,
                 };
                 let res = {
                     let mut g = self.guard.lock().unwrap_or_else(|e| e.into_inner());
-                    g.authorize_tool_call(&req, DEFAULT_CHALLENGE_TTL_MS)
+                    g.authorize_tool_call(&req, now_ms, DEFAULT_CHALLENGE_TTL_MS)
                 };
                 match res {
                     Ok((out, Some(txn))) => {
