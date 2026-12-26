@@ -44,10 +44,15 @@ reverse_proxy 127.0.0.1:8080
 A small Lightsail server fits, because it has a disk that lasts. Amplify Hosting and Lightsail *container services* don't: they have no lasting disk, so accounts would disappear.
 
 1. In Lightsail, create an instance: **Linux**, **OS only**, **Ubuntu 24.04**, with 1 GB of memory.
-2. Choose **Add launch script** and paste [`lightsail.sh`](https://github.com/darshanredkar11/torn-note-cryptography/blob/main/products/passwordless-app/deploy/lightsail.sh), with `DOMAIN` set to your host name.
-3. Under **Networking**, attach a static IP and add a firewall rule for **HTTPS**.
-4. At your domain's provider, add an **A** record from the host name to that IP.
-5. After a few minutes, open `https://your-host-name/app.html`.
+2. Under **Networking**, attach a static IP and add a firewall rule for **HTTPS**.
+3. If you have a domain, add an **A** record from your host name to that IP.
+4. Choose **Connect using SSH** and paste this line, ending with your host name:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/darshanredkar11/torn-note-cryptography/main/products/passwordless-app/deploy/lightsail.sh && sudo sh lightsail.sh id.example.com
+```
+
+Without a domain, leave the name off. The server then uses a free name made from its IP address and prints it. That is for trying things out: passkeys are tied to the name, so moving to your own domain later means registering again.
 
 The server makes its own secret, so nothing secret is pasted or sent anywhere. To update later, run `sudo torn-note-update`.
 

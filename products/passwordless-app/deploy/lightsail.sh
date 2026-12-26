@@ -1,11 +1,19 @@
 #!/bin/sh
 # Runs the app on one small Ubuntu server, such as an Amazon Lightsail instance, with HTTPS.
-# Paste it as the launch script when you create the server. Change the next line first.
-DOMAIN=id.example.com
-# Passkeys are tied to this name for good. Point it at the server's static IP address, and open port 443.
-
+# Attach a static IP and open port 443 first, then run:   sudo sh lightsail.sh id.example.com
+#
+# Without a name it uses one made from the server's IP address, by the free service sslip.io. That is
+# for trying it out: passkeys are tied to the name for good, and someone else runs that service.
 set -eu
-[ "$DOMAIN" != id.example.com ] || { echo "Set DOMAIN to your own host name first" >&2; exit 1; }
+DOMAIN=${1:-}
+if [ -z "$DOMAIN" ]; then
+  # A server that already has a name keeps it, or its passkeys would stop working.
+  if [ -f /opt/torn-note/env ]; then
+    DOMAIN=$(sed -n 's,^PUBLIC_URL=https://,,p' /opt/torn-note/env)
+  else
+    DOMAIN=$(curl -fsS https://checkip.amazonaws.com | tr . -).sslip.io
+  fi
+fi
 IMAGE=https://github.com/darshanredkar11/torn-note-cryptography/releases/download/app-latest
 
 export DEBIAN_FRONTEND=noninteractive
@@ -45,3 +53,5 @@ docker rm -f caddy 2>/dev/null || true
 docker run -d --name caddy --network torn-note --restart unless-stopped \
   -p 80:80 -p 443:443 -v caddy:/data \
   caddy:2 caddy reverse-proxy --from "$DOMAIN" --to torn-note:8080
+
+echo "Ready in a minute at https://$DOMAIN/app.html"

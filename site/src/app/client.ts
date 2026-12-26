@@ -72,9 +72,10 @@ export async function request<T>(method: string, path: string, body?: unknown): 
     throw new ApiError("offline", "Can't reach the server. Check your connection and try again.");
   }
   const json = await response.json().catch(() => undefined);
-  // A static host answers 404 with a page. Anything else is a real server that is starting or in trouble.
+  // A static host answers with a page, as "not found" or as its home page. Anything else is a real
+  // server that is starting or in trouble.
   if (json === undefined)
-    throw new ApiError(response.status === 404 ? "no_server" : "offline", "The server isn't ready yet. Try again in a minute.");
+    throw new ApiError(response.status === 404 || response.ok ? "no_server" : "offline", "The server isn't ready yet. Try again in a minute.");
   if (!response.ok) throw new ApiError(json.error, json.message);
   return json as T;
 }
