@@ -115,6 +115,18 @@ struct Approving {
     state: PasskeyAuthentication,
 }
 
+struct Letting {
+    id: String,
+    user_id: String,
+    state: PasskeyAuthentication,
+}
+
+/// How long a new device may wait to be let in, and how many may wait at once.
+const JOIN_MS: u64 = 10 * MINUTE;
+const MAX_JOINS: i64 = 3;
+/// Wrong numbers typed before a waiting device is turned away.
+const JOIN_TRIES: i64 = 3;
+
 /// Passkey prompts that may be open at once, per account and per network. An office can share one.
 const FLOWS_PER_ACCOUNT: usize = 5;
 const FLOWS_PER_NETWORK: usize = 300;
@@ -128,6 +140,7 @@ pub struct App {
     signing_in: Flows<DiscoverableAuthentication>,
     rechecking: Flows<(String, PasskeyAuthentication)>,
     approving: Flows<Approving>,
+    letting: Flows<Letting>,
     totp_key: [u8; 32],
     recovery_key: [u8; 32],
 }
@@ -148,6 +161,7 @@ impl App {
             signing_in: Flows::default(),
             rechecking: Flows::default(),
             approving: Flows::default(),
+            letting: Flows::default(),
             totp_key: cfg.subkey("totp"),
             recovery_key: cfg.subkey("recovery"),
         })
@@ -210,6 +224,11 @@ impl Session {
         self.method == "shadow"
     }
 
+    /// Has shown the account's passkey, but no trusted device has let it in.
+    fn waiting(&self) -> bool {
+        self.method == "new"
+    }
+
     fn fresh(&self) -> bool {
         self.method == "passkey" && now_ms() < self.passkey_at + FRESH_MS
     }
@@ -268,11 +287,35 @@ fn session_or_renewable(app: &App, client: &Client) -> Result<Session> {
 
 fn session(app: &App, client: &Client) -> Result<Session> {
     let session = session_or_renewable(app, client)?;
-    if session.expires_at > now_ms() {
-        Ok(session)
-    } else {
+    if session.expires_at <= now_ms() {
         Err(ApiError::new(401, "session_expired", "Your session ended. Sign in again."))
+    } else if session.waiting() {
+        Err(ApiError::new(403, "device_not_approved", "Approve this device from one you already trust."))
+    } else {
+        Ok(session)
     }
+}
+
+fn waiting_session(app: &App, client: &Client) -> Result<Session> {
+    let session = session_or_renewable(app, client)?;
+    if session.waiting() { Ok(session) } else { Err(bad("not_waiting", "This device isn't waiting to be approved.")) }
+}
+
+/// A passkey is copied to all of a person's devices by their phone's maker, so whoever steals it there
+/// can show it from anywhere. Once an account has a trusted device or recovery codes, a passkey alone
+/// no longer opens it: a device must also tear a note, be let in by one that can, or use a code.
+///
+/// An account with neither has nothing else to ask for, and would otherwise be lost.
+fn passkey_is_not_enough(app: &App, user_id: &str) -> Result<bool> {
+    let held: bool = app
+        .db
+        .get(
+            "SELECT EXISTS (SELECT 1 FROM books WHERE user_id = ?1 AND revoked = 0 AND expires_at > ?2)
+                 OR EXISTS (SELECT 1 FROM recovery_codes WHERE user_id = ?1)",
+            (user_id, now_ms() as i64),
+        )?
+        .unwrap_or(true);
+    Ok(held)
 }
 
 fn open_session(app: &App, client: &Client, user_id: &str, method: &str) -> Result<NewSession> {
@@ -482,9 +525,12 @@ pub fn login_finish(app: &App, client: &Client, body: Asserted) -> Result<Reply>
         .finish_discoverable_authentication_v2(&body.credential, state, &passkey)
         .map_err(|_| passkey_failed())?;
     passkey_used(app, &user_id, &result)?;
-    app.db.log(&user_id, "signed_in", &format!("Passkey, {}", client.device))?;
-    let session = open_session(app, client, &user_id, "passkey")?;
-    Ok(Reply { body: json!({ "ok": true }), session: Some(session) })
+    let waiting = passkey_is_not_enough(app, &user_id)?;
+    if !waiting {
+        app.db.log(&user_id, "signed_in", &format!("Passkey, {}", client.device))?;
+    }
+    let session = open_session(app, client, &user_id, if waiting { "new" } else { "passkey" })?;
+    Ok(Reply { body: json!({ "ok": true, "waiting": waiting }), session: Some(session) })
 }
 
 fn begin_check(app: &App, user_id: &str) -> Result<(Value, PasskeyAuthentication)> {
@@ -515,6 +561,11 @@ pub fn reauth_finish(app: &App, client: &Client, body: Asserted) -> Result<Reply
         .finish_passkey_authentication(&body.credential, &state)
         .map_err(|_| passkey_failed())?;
     passkey_used(app, &user_id, &result)?;
+    // An authenticator code and a passkey are still not a trusted device.
+    if session.method == "totp" && passkey_is_not_enough(app, &user_id)? {
+        app.db.run("UPDATE sessions SET method = 'new' WHERE token_hash = ?1", [&session.hash])?;
+        return Err(ApiError::new(403, "device_not_approved", "Approve this device from one you already trust."));
+    }
     mark_fresh(app, &session)?;
     Ok(json!({ "ok": true }).into())
 }
@@ -715,18 +766,44 @@ pub fn recovery_codes(app: &App, client: &Client, _: Empty) -> Result<Reply> {
 
 // Notes
 
-/// Destroy this server's halves of a book, or of every book on an account. Nothing the device holds
-/// works after this, and no setting brings it back.
-fn destroy_halves(tx: &rusqlite::Transaction<'_>, user_id: &str, book: Option<&str>) -> Result<()> {
+/// Destroy this server's halves of a book. Nothing the device holds works after this, and no setting
+/// brings it back.
+fn destroy_halves(tx: &rusqlite::Transaction<'_>, user_id: &str, book: &str) -> Result<()> {
     tx.execute(
-        "UPDATE books SET halves = NULL, revoked = 1 WHERE user_id = ?1 AND c0 = coalesce(?2, c0)",
+        "UPDATE books SET halves = NULL, revoked = 1 WHERE user_id = ?1 AND c0 = ?2",
         (user_id, book),
     )?;
     Ok(())
 }
 
-pub fn notes_enroll(app: &App, client: &Client, offer: Offer) -> Result<Reply> {
-    let session = session(app, client)?.require_fresh()?;
+#[derive(Deserialize)]
+pub struct Enroll {
+    #[serde(flatten)]
+    offer: Offer,
+    /// One of the last notes of the device's old book, torn for exactly this new one.
+    #[serde(default)]
+    note: Option<TornNote>,
+}
+
+fn offer_digest(offer: &Offer) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(b"torn-note-app/v1/book\0");
+    h.update(offer.pk_seed);
+    offer.half_a.iter().for_each(|half| h.update(half));
+    h.finalize().into()
+}
+
+/// Open a book for this device, on a recent passkey check or on a note from the book it replaces.
+pub fn notes_enroll(app: &App, client: &Client, body: Enroll) -> Result<Reply> {
+    let offer = body.offer;
+    let session = session(app, client)?;
+    let session = match &body.note {
+        Some(note) if session.method == "passkey" && session.book.is_some() => {
+            spend(app, &session, note, Purpose::Book, notes::session_binding(&session.reference), offer_digest(&offer))?;
+            session
+        }
+        _ => session.require_fresh()?,
+    };
     let count: i64 = app
         .db
         .get(
@@ -747,7 +824,7 @@ pub fn notes_enroll(app: &App, client: &Client, offer: Offer) -> Result<Reply> {
     let now = now_ms();
     app.db.tx(|tx| {
         if let Some(old) = &session.book {
-            destroy_halves(tx, &session.user_id, Some(old))?;
+            destroy_halves(tx, &session.user_id, old)?;
         }
         tx.execute(
             "INSERT INTO books (c0, user_id, device, created_at, expires_at, halves) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -848,6 +925,215 @@ pub fn session_renew(app: &App, client: &Client, torn: TornNote) -> Result<Reply
     Ok(Reply { body: json!({ "expires_at": expires }), session: Some(NewSession::Set(token)) })
 }
 
+/// A device signing in again shows it is a trusted one by tearing a note.
+pub fn session_known(app: &App, client: &Client, torn: TornNote) -> Result<Reply> {
+    let started = Instant::now();
+    let session = waiting_session(app, client)?;
+    // Reported stolen: it goes back to being told that everything works.
+    let stolen: bool = app
+        .db
+        .get("SELECT stolen FROM books WHERE c0 = ?1 AND user_id = ?2", (&torn.book, &session.user_id))?
+        .unwrap_or(false);
+    let spent = if stolen {
+        Ok(())
+    } else {
+        spend(app, &session, &torn, Purpose::Renew, notes::session_binding(&session.reference), [0; 32])
+    };
+    app.notes.level(started);
+    spent?;
+    let now = now_ms();
+    let token = hex::encode(random::<32>());
+    app.db.tx(|tx| {
+        tx.execute("DELETE FROM joins WHERE session = ?1", [&session.hash])?;
+        tx.execute(
+            "UPDATE sessions SET token_hash = ?2, ref = ?3, method = ?4, passkey_at = ?5, expires_at = ?6, ends_at = ?7, book = ?8
+             WHERE token_hash = ?1",
+            (
+                &session.hash,
+                token_hash(&token),
+                hex::encode(random::<16>()),
+                if stolen { "shadow" } else { "passkey" },
+                if stolen { 0 } else { now as i64 },
+                (now + SESSION_MS) as i64,
+                (now + SESSION_MAX_MS) as i64,
+                &torn.book,
+            ),
+        )?;
+        Ok::<_, ApiError>(())
+    })?;
+    if !stolen {
+        app.db.log(&session.user_id, "signed_in", &format!("Passkey and note, {}", client.device))?;
+    }
+    Ok(Reply { body: json!({ "ok": true }), session: Some(NewSession::Set(token)) })
+}
+
+/// Give a new device a number to show. Someone holding both devices types it into the trusted one.
+pub fn join_start(app: &App, client: &Client, _: Empty) -> Result<Reply> {
+    let session = waiting_session(app, client)?;
+    let now = now_ms();
+    let made = app.db.tx(|tx| {
+        tx.execute("DELETE FROM joins WHERE created_at <= ?1", [(now - JOIN_MS) as i64])?;
+        let mine: Option<String> =
+            tx.query_row("SELECT code FROM joins WHERE session = ?1", [&session.hash], |r| r.get(0)).optional()?;
+        if let Some(code) = mine {
+            return Ok((code, false));
+        }
+        let open: i64 =
+            tx.query_row("SELECT count(*) FROM joins WHERE user_id = ?1", [&session.user_id], |r| r.get(0))?;
+        if open >= MAX_JOINS {
+            return Err(too_many());
+        }
+        let code = format!("{:04}", u32::from_be_bytes(random::<4>()) % 10_000);
+        tx.execute(
+            "INSERT INTO joins (id, user_id, session, device, code, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            (hex::encode(random::<12>()), &session.user_id, &session.hash, &client.device, &code, now as i64),
+        )?;
+        Ok((code, true))
+    })?;
+    if made.1 {
+        app.db.log(&session.user_id, "device_waiting", &client.device)?;
+    }
+    Ok(json!({ "code": made.0 }).into())
+}
+
+/// Let this device in with a recovery code, when no trusted device is at hand.
+pub fn join_recovery(app: &App, client: &Client, body: Code) -> Result<Reply> {
+    let session = waiting_session(app, client)?;
+    app.limit(client, "backup", 30)?;
+    let key = format!("backup-user:{}", session.username);
+    if !app.limits.allow(key.clone(), 5, 15 * MINUTE, now_ms()) {
+        return Err(too_many());
+    }
+    let used = app.db.run(
+        "DELETE FROM recovery_codes WHERE hash = ?1 AND user_id = ?2",
+        (recovery_hash(app, &session.user_id, &body.code), &session.user_id),
+    )?;
+    if used == 0 {
+        return Err(bad("wrong_code", "That recovery code didn't match."));
+    }
+    app.limits.clear(&key);
+    app.db.log(&session.user_id, "recovery_code_used", &client.device)?;
+    app.db.run("DELETE FROM joins WHERE session = ?1", [&session.hash])?;
+    mark_fresh(app, &session)?;
+    Ok(json!({ "ok": true }).into())
+}
+
+struct Join {
+    session: Vec<u8>,
+    device: String,
+    code: String,
+}
+
+fn join_named(app: &App, session: &Session, id: &str) -> Result<Join> {
+    let gone = || ApiError::new(404, "not_found", "That device is no longer waiting.");
+    // A stolen device never learns that another one is waiting, and can't let one in.
+    if session.shadow() {
+        return Err(gone());
+    }
+    app.db
+        .all(
+            "SELECT session, device, code FROM joins WHERE id = ?1 AND user_id = ?2 AND created_at > ?3",
+            (id, &session.user_id, (now_ms() - JOIN_MS) as i64),
+            |r| Ok(Join { session: r.get(0)?, device: r.get(1)?, code: r.get(2)? }),
+        )?
+        .pop()
+        .ok_or_else(gone)
+}
+
+/// New devices waiting to be let in. Their numbers are not included: only the new device shows it.
+pub fn joins(app: &App, client: &Client) -> Result<Reply> {
+    let session = session(app, client)?;
+    let list = if session.method == "passkey" {
+        app.db.all(
+            "SELECT id, device, created_at FROM joins WHERE user_id = ?1 AND created_at > ?2 ORDER BY created_at",
+            (&session.user_id, (now_ms() - JOIN_MS) as i64),
+            |r| Ok(json!({ "id": r.get::<_, String>(0)?, "device": r.get::<_, String>(1)?, "created_at": r.get::<_, i64>(2)? })),
+        )?
+    } else {
+        Vec::new()
+    };
+    Ok(json!({ "joins": list }).into())
+}
+
+/// What a trusted device signs to let another in: this request, this device name, this number.
+fn join_digest(id: &str, device: &str, code: &str) -> [u8; 32] {
+    Sha256::digest(format!("torn-note-app/v1/join\n{id}\n{device}\n{code}")).into()
+}
+
+#[derive(Deserialize)]
+pub struct JoinId {
+    id: String,
+}
+
+pub fn join_approve_start(app: &App, client: &Client, body: JoinId) -> Result<Reply> {
+    let session = session(app, client)?.require_passkey()?;
+    join_named(app, &session, &body.id)?;
+    let (options, state) = begin_check(app, &session.user_id)?;
+    let flow = app.letting.put(
+        session.user_id.clone(),
+        FLOWS_PER_ACCOUNT,
+        Letting { id: body.id, user_id: session.user_id, state },
+        now_ms(),
+    );
+    Ok(json!({ "flow": flow, "options": options }).into())
+}
+
+/// Needs the person's passkey and a note from this device, both over this exact request. The number is
+/// not compared here: it is part of what the note signs, so a wrong one makes the note not fit.
+pub fn join_approve_finish(app: &App, client: &Client, body: Approved) -> Result<Reply> {
+    let session = session(app, client)?.require_passkey()?;
+    let flow = app
+        .letting
+        .take(&body.flow, now_ms())
+        .filter(|f| f.user_id == session.user_id)
+        .ok_or_else(|| bad("approval_expired", "This approval ran out of time. Start again."))?;
+    let join = join_named(app, &session, &flow.id)?;
+    let result = app
+        .webauthn
+        .finish_passkey_authentication(&body.credential, &flow.state)
+        .map_err(|_| passkey_failed())?;
+    passkey_used(app, &session.user_id, &result)?;
+    let response = &body.credential.response;
+    let binding = notes::passkey_binding(response.authenticator_data.as_ref(), response.client_data_json.as_ref());
+    let digest = join_digest(&flow.id, &join.device, &join.code);
+    if let Err(e) = spend(app, &session, &body.note, Purpose::Join, binding, digest) {
+        app.db.run("UPDATE joins SET tries = tries + 1 WHERE id = ?1", [&flow.id])?;
+        let ended = app.db.run(
+            "DELETE FROM sessions WHERE token_hash = (SELECT session FROM joins WHERE id = ?1 AND tries >= ?2)",
+            (&flow.id, JOIN_TRIES),
+        )?;
+        if ended > 0 {
+            app.db.log(&session.user_id, "device_refused", &join.device)?;
+            return Err(bad("not_waiting", "Too many wrong numbers. That device was turned away."));
+        }
+        return Err(if e.code == "note_refused" {
+            bad("wrong_number", "That isn't the number on the new device. Check it and try again.")
+        } else {
+            e
+        });
+    }
+    let now = now_ms();
+    app.db.tx(|tx| {
+        tx.execute("DELETE FROM joins WHERE id = ?1", [&flow.id])?;
+        tx.execute(
+            "UPDATE sessions SET method = 'passkey', passkey_at = ?2, expires_at = ?3, ends_at = ?4 WHERE token_hash = ?1 AND method = 'new'",
+            (&join.session, now as i64, (now + SESSION_MS) as i64, (now + SESSION_MAX_MS) as i64),
+        )?;
+        Ok::<_, ApiError>(())
+    })?;
+    app.db.log(&session.user_id, "device_approved", &join.device)?;
+    mark_fresh(app, &session)?;
+    Ok(json!({ "ok": true }).into())
+}
+
+pub fn join_refuse(app: &App, client: &Client, body: JoinId) -> Result<Reply> {
+    let session = session(app, client)?.require_passkey()?;
+    let join = join_named(app, &session, &body.id)?;
+    app.db.run("DELETE FROM sessions WHERE token_hash = ?1 AND method = 'new'", [&join.session])?;
+    app.db.log(&session.user_id, "device_refused", &join.device)?;
+    Ok(json!({ "ok": true }).into())
+}
+
 fn device_named(app: &App, session: &Session, id: &str) -> Result<String> {
     app.db
         .get("SELECT device FROM books WHERE c0 = ?1 AND user_id = ?2 AND revoked = 0", (id, &session.user_id))?
@@ -858,7 +1144,7 @@ pub fn device_remove(app: &App, client: &Client, id: &str) -> Result<Reply> {
     let session = session(app, client)?.require_fresh()?;
     let device = device_named(app, &session, id)?;
     app.db.tx(|tx| {
-        destroy_halves(tx, &session.user_id, Some(id))?;
+        destroy_halves(tx, &session.user_id, id)?;
         tx.execute("DELETE FROM sessions WHERE book = ?1 AND token_hash != ?2", (id, &session.hash))?;
         tx.execute("UPDATE sessions SET book = NULL WHERE book = ?1", [id])?;
         Ok::<_, ApiError>(())
@@ -877,7 +1163,7 @@ pub fn device_stolen(app: &App, client: &Client, id: &str) -> Result<Reply> {
     }
     let device = device_named(app, &session, id)?;
     app.db.tx(|tx| {
-        destroy_halves(tx, &session.user_id, Some(id))?;
+        destroy_halves(tx, &session.user_id, id)?;
         tx.execute("UPDATE books SET stolen = 1, notes_used = 0 WHERE c0 = ?1", [id])?;
         tx.execute("UPDATE sessions SET method = 'shadow', passkey_at = 0 WHERE book = ?1", [id])?;
         Ok::<_, ApiError>(())
@@ -1062,6 +1348,13 @@ pub fn me(app: &App, client: &Client) -> Result<Reply> {
     if session.shadow() {
         return shadow_me(app, &session);
     }
+    if session.waiting() {
+        return Ok(json!({
+            "username": session.username, "method": "new", "fresh": false, "expires_at": session.expires_at,
+            "passkeys": [], "devices": [], "totp": false, "recovery_left": 0,
+        })
+        .into());
+    }
     let user = &session.user_id;
     let passkeys = app.db.all(
         "SELECT id, name, created_at, last_used_at FROM passkeys WHERE user_id = ?1 ORDER BY created_at",
@@ -1141,13 +1434,17 @@ pub fn activity(app: &App, client: &Client) -> Result<Reply> {
 
 #[derive(Deserialize)]
 pub struct Logout {
-    /// Also end every other session on the account and stop trusting every device.
+    /// Also end every other session on the account and stop trusting every other device.
     #[serde(default)]
     everywhere: bool,
+    /// Also stop trusting this device.
+    #[serde(default)]
+    forget: bool,
 }
 
 /// Signing out here always works. Everywhere is a change to other devices, so like removing one it
-/// needs a live session and a recent passkey check.
+/// needs a live session and a recent passkey check. This device stays trusted unless asked otherwise,
+/// so that it can sign in again and let others in.
 pub fn logout(app: &App, client: &Client, body: Logout) -> Result<Reply> {
     let caller = if body.everywhere {
         Some(session(app, client)?.require_fresh()?)
@@ -1162,7 +1459,11 @@ pub fn logout(app: &App, client: &Client, body: Logout) -> Result<Reply> {
     if let Some(session) = caller {
         if body.everywhere && !session.shadow() {
             app.db.tx(|tx| {
-                destroy_halves(tx, &session.user_id, None)?;
+                let own = if body.forget { None } else { session.book.as_deref() };
+                tx.execute(
+                    "UPDATE books SET halves = NULL, revoked = 1 WHERE user_id = ?1 AND c0 IS NOT ?2",
+                    (&session.user_id, own),
+                )?;
                 tx.execute("DELETE FROM sessions WHERE user_id = ?1", [&session.user_id])?;
                 Ok::<_, ApiError>(())
             })?;
@@ -1171,8 +1472,8 @@ pub fn logout(app: &App, client: &Client, body: Logout) -> Result<Reply> {
         } else {
             app.db.tx(|tx| {
                 // The app erases this device's halves when it signs out, so destroy ours too.
-                if let Some(book) = &session.book {
-                    destroy_halves(tx, &session.user_id, Some(book))?;
+                if let Some(book) = session.book.as_ref().filter(|_| body.forget) {
+                    destroy_halves(tx, &session.user_id, book)?;
                 }
                 tx.execute("DELETE FROM sessions WHERE token_hash = ?1", [&session.hash])?;
                 Ok::<_, ApiError>(())
@@ -1213,6 +1514,18 @@ mod tests {
         ]);
         for (ua, name) in names {
             assert_eq!(device_name(ua), name);
+        }
+    }
+
+    #[test]
+    fn letting_a_device_in_covers_its_request_name_and_number() {
+        let base = join_digest("id", "Chrome on Android", "4821");
+        for other in [
+            join_digest("i", "Chrome on Android", "4821"),
+            join_digest("id", "Safari on iPhone", "4821"),
+            join_digest("id", "Chrome on Android", "4822"),
+        ] {
+            assert_ne!(base, other);
         }
     }
 

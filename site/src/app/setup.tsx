@@ -89,6 +89,76 @@ export function Welcome({ onDone, onNew }: { onDone: () => Promise<void>; onNew:
   );
 }
 
+/** A device with the right passkey that no trusted device has let in yet. */
+export function Waiting({ me, refresh, onIn }: { me: client.Me; refresh: () => Promise<void>; onIn: () => Promise<void> }) {
+  const [number, setNumber] = useState("");
+  const [typing, setTyping] = useState(false);
+  const [code, setCode] = useState("");
+  const action = useAction();
+  useEffect(() => {
+    action.run(async () => setNumber(await client.waitToJoin()));
+    const timer = setInterval(async () => {
+      const now = await client.me().catch(() => me);
+      if (now?.method === "passkey") await onIn();
+      else if (!now) await refresh();
+    }, 2000);
+    return () => clearInterval(timer);
+  }, []);
+  if (typing)
+    return (
+      <form
+        class="panel"
+        onSubmit={(e) => {
+          e.preventDefault();
+          action.run(async () => {
+            await client.joinWithRecoveryCode(code);
+            await onIn();
+          });
+        }}
+      >
+        <h1>Use a recovery code</h1>
+        <p>Type one of the codes you saved when you set up your account. It works once.</p>
+        <label>
+          Recovery code
+          <input class="code" value={code} onInput={(e) => setCode(e.currentTarget.value)} autocomplete="off" autocapitalize="characters" spellcheck={false} required />
+        </label>
+        <Problem action={action} />
+        <Button action={action}>Let this device in</Button>
+        <Button kind="quiet" onClick={() => setTyping(false)}>
+          Back
+        </Button>
+      </form>
+    );
+  return (
+    <div class="panel">
+      <h1>Approve this device</h1>
+      <p>
+        Your passkey is right, {me.username}. This device is new, so open Torn Note on one you already use and type this number there.
+      </p>
+      <p class="join-number" aria-label={number && `Number ${[...number].join(" ")}`}>
+        {number || "\u00a0"}
+      </p>
+      <p role="status">Waiting for your other device</p>
+      <Problem action={action} />
+      <Button kind="quiet" onClick={() => setTyping(true)}>
+        Use a recovery code instead
+      </Button>
+      <button
+        type="button"
+        class="link"
+        onClick={() =>
+          action.run(async () => {
+            await client.signOut();
+            await refresh();
+          })
+        }
+      >
+        Cancel
+      </button>
+    </div>
+  );
+}
+
 function Backup({ onDone, onBack }: { onDone: () => Promise<void>; onBack: () => void }) {
   const [kind, setKind] = useState<"totp" | "recovery">("totp");
   const [name, setName] = useState("");

@@ -40,6 +40,10 @@ Do this early, so that losing one device isn't a crisis.
 - If your passkey syncs, open the app on the other device and choose **Sign in with a passkey**.
 - If it doesn't, choose **Sign in with a passkey** on the other device and pick the option to use your phone. Then open **Security** and choose **Add a passkey**.
 
+The new device shows a number. Type it into the device you already use, which asks for your passkey and tears a note to let the new one in. No other device at hand? Use a recovery code.
+
+If you're asked to let in a device you aren't holding, choose **It isn't me**. Someone has your passkey, so add a new one in **Security** and remove the old one.
+
 The new device gets its own notes. Halves are never copied between devices.
 
 ## If something goes wrong
@@ -48,7 +52,8 @@ The new device gets its own notes. Halves are never copied between devices.
 |---|---|
 | A device was stolen | On another device, open **Security** and choose **Report stolen** next to it. With no other device, choose **I can't use my passkey**, then **Recovery code**, and report it there |
 | Someone could know the stolen device's screen lock | Report it, then remove its passkey under **Security** |
-| You found a device you had reported | Sign out on it, then sign in again |
+| You found a device you had reported | On it, choose **Security**, then **Forget this device**. Then sign in and approve it like a new one |
+| A device wasn't used for 30 days | Its notes have ended. Approve it again from another device, or use a recovery code |
 | Lost every passkey | Choose **I can't use my passkey**, then **Recovery code** |
 | "Your session ended" | Sign in again. This happens on devices that hold no notes |
 | "This device's note was not accepted" | Remove this device under **Security**, then trust it again from **Home** |

@@ -5,7 +5,7 @@
  */
 
 import { type Offer, randomHex as random, type ServerBook, serverAccept, serverSpend, toHex } from "../engine";
-import { ApiError, type Approval, type ActivityEntry, type Device, type Me, type Passkey } from "./client";
+import { ApiError, type Approval, type ActivityEntry, type Device, type Join, type Me, type Passkey } from "./client";
 import type { Assertion } from "./passkeys";
 
 const DAY = 24 * 3600 * 1000;
@@ -15,6 +15,8 @@ interface Saved {
   method?: Me["method"];
   approvals: Approval[];
   activity: ActivityEntry[];
+  /** A made-up new device, waiting to be let in. */
+  join?: Join;
   /** The server's half of this device's book. */
   halves?: ServerBook;
 }
@@ -30,14 +32,14 @@ const stored = () => {
 const load = (): Saved => JSON.parse(stored() ?? '{"approvals":[],"activity":[]}');
 const save = () => {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ account, method, approvals, activity: activity.slice(0, 100), halves }));
+    localStorage.setItem(KEY, JSON.stringify({ account, method, approvals, activity: activity.slice(0, 100), halves, join }));
   } catch {}
 };
 
 /** Whether this copy of the site has run without a server before, so it can also start offline. */
 export const usedBefore = () => stored() !== null;
 
-let { account, method, approvals, activity, halves } = load();
+let { account, method, approvals, activity, halves, join } = load();
 let pendingName = "";
 
 const log = (kind: string, detail = "") => activity.unshift({ at: Date.now(), kind, detail });
@@ -83,6 +85,8 @@ async function spend(purpose: string, { nonce, note_hex }: Torn, anchors: { chan
 
 const newKey = (name: string): Passkey => ({ id: random(8), name, created_at: Date.now(), last_used_at: null });
 const THIS = "This device (demo)";
+/** The number a real new device would show on its own screen. */
+const JOIN_NUMBER = "4821";
 
 // biome-ignore lint: request bodies are checked by the real server
 const routes: Record<string, (body: any) => unknown> = {
@@ -98,8 +102,26 @@ const routes: Record<string, (body: any) => unknown> = {
     const other = { ...newKey("Phone left on a train (sample)"), current: false, notes_left: 32, expires_at: Date.now() + 30 * DAY };
     account = { username: pendingName, passkeys: [newKey(THIS)], devices: [other], totp: false, codes: [] };
     [approvals, activity] = [[], []];
+    join = { id: random(12), device: `Sample tablet showing the number ${JOIN_NUMBER}`, created_at: Date.now() };
     method = "passkey";
     log("account_created", THIS);
+  },
+  "GET joins": () => ({ joins: join && account?.devices.some((d) => d.current) ? [join] : [] }),
+  "POST joins/refuse": () => {
+    log("device_refused", join!.device);
+    join = undefined;
+  },
+  "POST joins/approve/finish": async ({ note }) => {
+    const [channel_binding, action] = await Promise.all([
+      hash("torn-note-app/v2/passkey\0", lastPasskey!),
+      hash(["torn-note-app/v1/join", join!.id, join!.device, JOIN_NUMBER].join("\n")),
+    ]);
+    await spend("join", note, { channel_binding, action }).catch(() => {
+      throw new ApiError("wrong_number", "That isn't the number on the new device. Check it and try again.");
+    });
+    account!.devices.push({ ...newKey(join!.device), current: false, notes_left: 32, expires_at: Date.now() + 30 * DAY });
+    log("device_approved", join!.device);
+    join = undefined;
   },
   "POST login/finish": () => {
     if (!account) throw new ApiError("unknown_passkey", "This demo has no account yet. Create one first.");
@@ -176,12 +198,16 @@ const routes: Record<string, (body: any) => unknown> = {
     const { codes, ...rest } = account;
     return { ...rest, method, fresh: true, expires_at: Date.now() + 15 * 60_000, recovery_left: codes.length };
   },
-  "POST logout": () => {
-    if (account) account.devices = account.devices.filter((d) => !d.current);
-    halves = method = undefined;
+  "POST logout": ({ everywhere, forget }) => {
+    if (account && everywhere) account.devices = account.devices.filter((d) => d.current);
+    if (account && forget) {
+      account.devices = account.devices.filter((d) => !d.current);
+      halves = undefined;
+    }
+    method = undefined;
   },
   "POST account/remove": () => {
-    account = halves = method = undefined;
+    account = halves = method = join = undefined;
   },
 };
 

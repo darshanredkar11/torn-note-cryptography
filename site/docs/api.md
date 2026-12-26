@@ -17,6 +17,7 @@ Every request except `GET` must carry an `Origin` header matching `PUBLIC_URL`, 
 | `signed_out` | 401 | No session |
 | `session_expired` | 401 | Past its 15 minutes. Renew with a note or sign in |
 | `passkey_required` | 403 | Signed in with a code, which can't do this |
+| `device_not_approved` | 403 | The passkey was right, but this device is new. See [New devices](#new-devices) |
 | `fresh_passkey_required` | 403 | Call `/reauth`, then repeat the request |
 | `note_refused` | 403 | From another book, out of time, or tied to something else |
 | `note_used` | 403 | The server's half is gone |
@@ -30,7 +31,7 @@ Anything using a passkey takes two calls. The first returns `flow` and `options`
 | Start | Finish | Does |
 |---|---|---|
 | `POST /register/start` `{username}` | `POST /register/finish` `{flow, credential}` | Create an account and sign in |
-| `POST /login/start` `{}` | `POST /login/finish` `{flow, credential}` | Sign in |
+| `POST /login/start` `{}` | `POST /login/finish` `{flow, credential}` | Sign in. `waiting: true` means the device must still be let in |
 | `POST /reauth/start` `{}` | `POST /reauth/finish` `{flow, credential}` | Confirm it's you |
 | `POST /passkeys/start` `{}` | `POST /passkeys/finish` `{flow, credential}` | Add a passkey |
 
@@ -43,7 +44,7 @@ Anything using a passkey takes two calls. The first returns `flow` and `options`
 | `DELETE /passkeys/{id}` | Fresh passkey | Remove a passkey |
 | `DELETE /devices/{id}` | Fresh passkey | Destroy the server's halves for a device and end its sessions |
 | `POST /devices/{id}/stolen` | Fresh passkey or recovery session | The same, but the device keeps getting ordinary answers |
-| `POST /logout` `{everywhere}` | | Sign out here, or everywhere |
+| `POST /logout` `{everywhere, forget}` | | Sign out here, or everywhere. `everywhere` also stops trusting every other device, and `forget` this one |
 | `POST /account/remove` `{}` | Fresh passkey | Delete the account |
 
 ## Backups
@@ -57,12 +58,28 @@ Anything using a passkey takes two calls. The first returns `flow` and `options`
 | `POST /backup/totp` `{username, code}` | | View-only session |
 | `POST /backup/recovery` `{username, code}` | | Session that can only add a passkey or report a device |
 
+## New devices
+
+After a passkey sign-in with `waiting: true`, the session can only do what this table marks **waiting**.
+
+| Call | Needs | Does |
+|---|---|---|
+| `POST /session/known` `{book, nonce, note_hex}` | Waiting | A trusted device proves itself with a `renew` note |
+| `POST /joins/start` `{}` | Waiting | Returns `code`, the number to show |
+| `POST /joins/recovery` `{code}` | Waiting | Let this device in with a recovery code |
+| `GET /joins` | Session | Devices waiting, without their numbers |
+| `POST /joins/approve/start` `{id}` | Passkey session | Returns `flow` and `options` |
+| `POST /joins/approve/finish` `{flow, credential, note}` | Passkey session | Let it in |
+| `POST /joins/refuse` `{id}` | Passkey session | Turn it away |
+
+The note's `action` is the SHA-256 of these lines: `torn-note-app/v1/join`, the request's `id`, its `device`, and the number. A wrong number makes the note not fit. Three wrong numbers turn the device away, and so do ten minutes.
+
 ## Notes
 
 | Call | Needs | Does |
 |---|---|---|
-| `POST /notes/enroll` `{pk_seed, shape, half_a}` | Fresh passkey | Send the public keys of every Half A. Returns `{half_b, root}` |
-| `POST /notes/challenge` `{purpose, book}` | Session, even an expired one | Returns `nonce`, `epoch` and `session_binding_hex`. `purpose` is `renew` or `approve` |
+| `POST /notes/enroll` `{pk_seed, shape, half_a, note}` | Fresh passkey, or a `book` note from the old book | Send the public keys of every Half A. Returns `{half_b, root}`. The note's `action` is the SHA-256 of `torn-note-app/v1/book`, a zero byte, `pk_seed` and `half_a` |
+| `POST /notes/challenge` `{purpose, book}` | Session, even an expired one | Returns `nonce`, `epoch` and `session_binding_hex`. `purpose` is `renew`, `approve`, `join` or `book` |
 | `POST /session/renew` `{book, nonce, note_hex}` | Passkey session, even an expired one | Another 15 minutes and a new cookie |
 
 `shape` must be `{"epochs": 30, "notes_per_epoch": 32}`. `half_a` and `half_b` are 960 public keys of 32 bytes in one hex string. `book` is the `root`, in hex.

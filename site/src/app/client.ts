@@ -18,13 +18,20 @@ export interface Device extends Passkey {
 }
 export interface Me {
   username: string;
-  method: "passkey" | "totp" | "recovery";
+  /** "new" has shown a passkey, but no trusted device has let it in yet. */
+  method: "passkey" | "totp" | "recovery" | "new";
   fresh: boolean;
   expires_at: number;
   passkeys: Passkey[];
   devices: Device[];
   totp: boolean;
   recovery_left: number;
+}
+/** A new device waiting to be let in. */
+export interface Join {
+  id: string;
+  device: string;
+  created_at: number;
 }
 export interface Approval {
   id: string;
@@ -89,7 +96,14 @@ export async function register(username: string) {
 
 export async function signIn() {
   const { flow, options } = await post<Ceremony>("login/start");
-  await post("login/finish", { flow, credential: (await checkPasskey(options)).credential });
+  const { waiting } = await post<{ waiting?: boolean }>("login/finish", { flow, credential: (await checkPasskey(options)).credential });
+  if (!waiting) return;
+  // A trusted device shows that it is one by tearing a note. Without a good one, it waits to be let in.
+  try {
+    if (await vault.read()) await vault.exclusive(async () => post("session/known", await tearOff("renew")));
+  } catch (e) {
+    if (e instanceof ApiError && e.code === "offline") throw e;
+  }
 }
 
 export const signInWithCode = (kind: "totp" | "recovery", username: string, code: string) =>
@@ -132,9 +146,32 @@ export async function removeAccount() {
   await vault.erase();
 }
 
-export async function signOut(everywhere = false) {
-  await confirmed(() => post("logout", { everywhere }));
-  await vault.erase();
+/** This device stays trusted, so it can sign in again, unless it is told to forget. */
+export async function signOut({ everywhere = false, forget = false } = {}) {
+  // Behind the lock, so that a book still being made is finished first and this device can come back.
+  await confirmed(() => vault.exclusive(() => post("logout", { everywhere, forget })));
+  if (forget) await vault.erase();
+}
+
+// Letting a new device in
+
+/** On the new device: the number to type into a trusted one. */
+export const waitToJoin = async () => (await post<{ code: string }>("joins/start")).code;
+export const joinWithRecoveryCode = (code: string) => post("joins/recovery", { code });
+/** On a trusted device: who is waiting. */
+export const joins = async () => (await request<{ joins: Join[] }>("GET", "joins")).joins;
+export const refuseJoin = (id: string) => post("joins/refuse", { id });
+
+/** Three things let a device in: your passkey, this device's note, and the number on the new screen. */
+export async function approveJoin(join: Join, code: string) {
+  await haveNote();
+  const { flow, options } = await post<Ceremony>("joins/approve/start", { id: join.id });
+  const { credential, passkeyHex } = await passkeyFor(options);
+  const action = await textHash(["torn-note-app/v1/join", join.id, join.device, code].join("\n"));
+  await vault.exclusive(async () => {
+    const note = await tearOff("join", passkeyHex, action);
+    await post("joins/approve/finish", { flow, credential, note });
+  });
 }
 
 // This device's notes
@@ -155,7 +192,7 @@ export const trustDevice = (owner: string) =>
     }),
   );
 
-type Purpose = "renew" | "approve";
+type Purpose = "renew" | "approve" | "join" | "book";
 interface Challenge {
   nonce: string;
   epoch: number;
@@ -179,6 +216,23 @@ async function tearOff(purpose: Purpose, passkeyHex?: string, actionHex = "0".re
   return { book: book.id, nonce, note_hex: torn.note_hex };
 }
 
+/**
+ * Have one of the last notes of this book sign for the next book, so that a trusted device never runs
+ * out and has to be let in again.
+ */
+async function turnBook() {
+  await vault.exclusive(async () => {
+    const old = await vault.read();
+    if (!old || (old.state.next_number <= SHAPE.notes_per_epoch - LOW_NOTES && old.state.epoch < SHAPE.epochs - 2)) return;
+    const { book, offer } = await offerBook(SHAPE);
+    const text = new TextEncoder();
+    const parts = [text.encode("torn-note-app/v1/book\0"), fromHex(offer.pk_seed), fromHex(offer.half_a)];
+    const digest = toHex(await sha256(await new Blob(parts).arrayBuffer()));
+    const state = await acceptBook(book, await post<Acceptance>("notes/enroll", { ...offer, note: await tearOff("book", undefined, digest) }));
+    await vault.save({ id: state.root, owner: old.owner, state });
+  });
+}
+
 /** Get a new book if this one has no note left for today, so an approval never fails halfway. */
 async function haveNote() {
   const book = await vault.read();
@@ -189,7 +243,10 @@ async function haveNote() {
   if (spentToday) await trustDevice(book.owner);
 }
 
-const renew = () => vault.exclusive(async () => post("session/renew", await tearOff("renew")));
+async function renew() {
+  await vault.exclusive(async () => post("session/renew", await tearOff("renew")));
+  await turnBook().catch(() => {});
+}
 
 /** The signed-in account, or `undefined`. Quietly renews an ended session if this device can. */
 export async function me(): Promise<Me | undefined> {
@@ -250,6 +307,15 @@ export const startApproval = (payee: string, amountMinor: number, memo: string) 
 
 const sha256 = async (data: BufferSource) => new Uint8Array(await crypto.subtle.digest("SHA-256", data));
 
+const textHash = async (text: string) => toHex(await sha256(new TextEncoder().encode(text)));
+
+/** Ask for the passkey, and hash its answer the way a note names it. */
+async function passkeyFor(options: ServerOptions) {
+  const { credential, authenticatorData, clientDataJSON } = await checkPasskey(options);
+  const parts = [new TextEncoder().encode("torn-note-app/v2/passkey\0"), await sha256(authenticatorData), await sha256(clientDataJSON)];
+  return { credential, passkeyHex: toHex(await sha256(await new Blob(parts).arrayBuffer())) };
+}
+
 /**
  * Approve exactly what is on screen. Three keys sign it: your passkey, this device's half of a note,
  * and the server's half. The note names the passkey answer and the details shown, so none of them
@@ -257,13 +323,10 @@ const sha256 = async (data: BufferSource) => new Uint8Array(await crypto.subtle.
  */
 export async function approve(shown: Draft) {
   await haveNote();
-  const { credential, authenticatorData, clientDataJSON } = await checkPasskey(shown.options);
-  const text = new TextEncoder();
-  const parts = [text.encode("torn-note-app/v2/passkey\0"), await sha256(authenticatorData), await sha256(clientDataJSON)];
-  const passkey = await sha256(await new Blob(parts).arrayBuffer());
-  const action = ["torn-note-app/v1/action", shown.id, shown.payee, shown.amount_minor, shown.memo].join("\n");
+  const { credential, passkeyHex } = await passkeyFor(shown.options);
+  const action = await textHash(["torn-note-app/v1/action", shown.id, shown.payee, shown.amount_minor, shown.memo].join("\n"));
   await vault.exclusive(async () => {
-    const note = await tearOff("approve", toHex(passkey), toHex(await sha256(text.encode(action))));
+    const note = await tearOff("approve", passkeyHex, action);
     await post("approvals/finish", { flow: shown.flow, credential, note });
   });
 }
