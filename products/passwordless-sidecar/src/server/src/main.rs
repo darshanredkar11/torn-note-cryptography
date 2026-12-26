@@ -11,6 +11,10 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if secrets.wal_dir.is_none() && !secrets.is_dev_ephemeral {
+        eprintln!("fatal startup configuration error: TORN_WAL_DIR is required, or a restart would forget which notes were spent");
+        std::process::exit(1);
+    }
     if secrets.is_dev_ephemeral {
         eprintln!(
             "WARNING: running torn-note-server with --dev-ephemeral OS CSPRNG secrets (DO NOT USE IN PRODUCTION)"

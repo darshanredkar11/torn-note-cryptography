@@ -10,8 +10,6 @@
 use ed25519_dalek::VerifyingKey as Ed25519VerifyingKey;
 use ml_dsa::{EncodedSignature, EncodedVerifyingKey, MlDsa65, Signature, SigningKey, VerifyingKey, B32};
 
-use torn_note_nullifier_registry::surgical_decoy::AddressBlindLeafContext;
-
 use crate::jwks::MLDSA65_PUBLIC_KEY_BYTES;
 
 pub const MLDSA65_SIGNATURE_BYTES: usize = 3309;
@@ -113,7 +111,8 @@ impl PqEnrollmentCert {
     }
 }
 
-/// Everything a login signature commits to: every field of the request that the server acts on.
+/// Everything a login signature commits to: every field of the request that the server acts on,
+/// except the optional leaf hints, which it checks against these.
 ///
 /// A failed login signed by the device is evidence against the device. If any field were left out,
 /// whoever changed it in transit could produce that evidence and have an honest device revoked.
@@ -124,8 +123,7 @@ pub struct PqLoginContext<'a> {
     pub nonce: &'a str,
     pub channel_binding: &'a [u8; 32],
     pub hw_epoch_token: &'a [u8],
-    pub epoch_t: Option<u64>,
-    pub leaf: Option<&'a AddressBlindLeafContext>,
+    pub epoch_t: u64,
     pub base_action_digest: Option<&'a [u8; 32]>,
     pub pqc_profile: &'a str,
     pub scope: &'a str,
@@ -134,23 +132,13 @@ pub struct PqLoginContext<'a> {
 impl PqLoginContext<'_> {
     fn message(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        // An absent field is empty, which no present one can be.
-        let number = |n: Option<u64>| n.map(|n| n.to_be_bytes().to_vec()).unwrap_or_default();
-        let leaf = self
-            .leaf
-            .map(|l| {
-                let (epoch, index) = (l.epoch_t.to_be_bytes(), l.leaf_idx.to_be_bytes());
-                [&l.leaf_addr.0[..], &epoch, &index, &[l.single_pass_ttl]].concat()
-            })
-            .unwrap_or_default();
         for field in [
             blake3::hash(self.vp_cose).as_bytes().as_slice(),
             self.aud.as_bytes(),
             self.nonce.as_bytes(),
             self.channel_binding,
             self.hw_epoch_token,
-            &number(self.epoch_t),
-            &leaf,
+            &self.epoch_t.to_be_bytes(),
             self.base_action_digest.map(|d| &d[..]).unwrap_or_default(),
             self.pqc_profile.as_bytes(),
             self.scope.as_bytes(),
@@ -220,8 +208,7 @@ mod tests {
         nonce: "nonce",
         channel_binding: &[5; 32],
         hw_epoch_token: b"token",
-        epoch_t: None,
-        leaf: None,
+        epoch_t: 1,
         base_action_digest: None,
         pqc_profile: "profile",
         scope: "scope",
@@ -242,15 +229,13 @@ mod tests {
         assert!(!check(&proof, &issuer, 9, LOGIN, NOW), "another device's note root");
         assert!(!check(&proof, &issuer, 3, LOGIN, NOW + 1), "expired certificate");
         assert!(!check(&proof, &PqSigningKey::from_seed([7; 32]), 3, LOGIN, NOW), "other issuer");
-        let leaf = AddressBlindLeafContext::new("aud", "/route", 1, 1, Vec::new());
         for altered in [
             PqLoginContext { vp_cose: b"other", ..LOGIN },
             PqLoginContext { aud: "other", ..LOGIN },
             PqLoginContext { nonce: "other", ..LOGIN },
             PqLoginContext { channel_binding: &[6; 32], ..LOGIN },
             PqLoginContext { hw_epoch_token: b"other", ..LOGIN },
-            PqLoginContext { epoch_t: Some(1), ..LOGIN },
-            PqLoginContext { leaf: Some(&leaf), ..LOGIN },
+            PqLoginContext { epoch_t: 2, ..LOGIN },
             PqLoginContext { base_action_digest: Some(&[0; 32]), ..LOGIN },
             PqLoginContext { pqc_profile: "other", ..LOGIN },
             PqLoginContext { scope: "other", ..LOGIN },

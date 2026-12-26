@@ -34,10 +34,29 @@ TORN_WAL_DIR=/var/lib/torn-note
 | `TORN_MASTER_SEED_HEX`, `TORN_K_TRAP_HEX` | 32 random bytes each, in hex |
 | `TORN_HW_GATE_PK_HEX` | An Ed25519 public key. Devices use the key certified at enrollment instead, but the setting must be present |
 | `TORN_CLUSTER_SIZE` | Total number of servers, including this one |
-| `TORN_WAL_DIR` | Where spent notes are stored. Use a disk that survives restarts |
+| `TORN_WAL_DIR` | Where spent notes, revoked devices and the server's own key are kept. Required. Use a disk that survives restarts, one per server |
+| `TORN_MESH_NODE_KEYS` | The public keys of all servers, separated by commas |
 | `TORN_ENROLLMENT_TTL_HOURS` | How long a device's enrollment lasts. 24 by default |
 
 Secrets can also be files of the same name in the folder set by `TORN_SECRETS_DIR`. There is a Helm chart in `products/passwordless-sidecar/src/deploy/helm`.
+
+## Give each server its own identity
+
+Each server makes its own key on first start and prints the public half:
+
+```
+this node's public key: 3f9c…
+```
+
+Collect the keys, set `TORN_MESH_NODE_KEYS` to all of them on every server, and restart. From then on a server accepts messages and votes only from those keys. Without the list, anyone who steals the shared secret can pose as a server.
+
+## Revoking a device
+
+When one server catches a cloned device it tells the others at once. A server that was unreachable learns it when it reconnects, and revocations survive restarts.
+
+## What the servers still share
+
+All servers derive the issuing key and the four witness keys from the same `TORN_MASTER_SEED_HEX`. So one stolen server is enough to issue false credentials, and the witnesses are not independent of each other. Treat the cluster as one operator's machines. Separate issuer and witness organisations are part of the design, but are not built yet.
 
 ## Keep the disks
 
@@ -53,4 +72,4 @@ A server starts at the latest day it finds on its disk, and stays there. Limits 
 - `GET /readyz` says it has caught up with the others and can take logins.
 - `GET /metrics` gives Prometheus metrics, with the admin token or `TORN_METRICS_TOKEN`.
 
-Traffic between servers is authenticated but not encrypted. Keep it on a private network.
+Requests and answers between servers are authenticated but not encrypted. Keep it on a private network.

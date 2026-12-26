@@ -141,12 +141,13 @@ fn login(s: &TornNoteServer, d: &mut Dev, at: u64) -> (Vec<u8>, String) {
     (body, t)
 }
 /// Walk an anonymous token down to the depth where the server acts on it.
-fn probe(s: &TornNoteServer, mut t: String, at: u64) {
+fn probe(s: &TornNoteServer, mut t: String, at: u64) -> String {
     for i in 0..6 {
         if let Some(next) = intro(s, &t, false, at + i).next_token {
             t = next;
         }
     }
+    t
 }
 fn token(s: &TornNoteServer, body: Vec<u8>, at: u64) -> String {
     let r = call(
@@ -262,9 +263,12 @@ fn a_login_changed_in_transit_is_not_evidence_against_its_device() {
 fn anonymous_requests_cannot_grow_the_log() {
     let s = start(70, None);
     let size = || s.with_tenant("default", |t| t.adapter.trust_log.tree_size());
-    probe(&s, "garbage".into(), 1);
-    assert_eq!(size(), 1, "one shadow session is one report");
-    probe(&s, "garbage".into(), 10);
+    let deep = probe(&s, "garbage".into(), 1);
+    assert_eq!(size(), 3, "steps 4, 5 and 6");
+    for at in 10..60 {
+        intro(&s, &deep, false, at);
+    }
+    assert_eq!(size(), 4, "one token replayed is one more step");
     for i in 0..1_200 {
         probe(&s, format!("fake-{i}"), 100 + i * 10);
     }

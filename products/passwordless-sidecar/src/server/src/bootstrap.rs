@@ -324,10 +324,6 @@ pub fn load_bootstrap_secrets_with_args_from(
             })
         }
         BootstrapMode::Production => {
-            // Without it a restart would forget which notes were spent.
-            if wal_dir.is_none() {
-                return Err(BootstrapError::MissingSecret("TORN_WAL_DIR"));
-            }
             let admin_raw = read_secret_value("TORN_ADMIN_TOKEN", secrets_dir, &get_env)?;
             let rp_raw = read_secret_value("TORN_RP_SECRET", secrets_dir, &get_env)?;
             let k_trap_raw = read_secret_value("TORN_K_TRAP_HEX", secrets_dir, &get_env)?;

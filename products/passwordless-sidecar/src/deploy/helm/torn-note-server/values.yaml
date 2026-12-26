@@ -18,8 +18,8 @@ server:
 
 persistence:
   walMountPath: "/var/lib/torn-note/wal"
-  enabled: false
-  existingClaim: ""
+  # Without it, a rescheduled pod forgets which notes were spent. Only for trials.
+  enabled: true
   storageClass: ""
   size: 10Gi
 

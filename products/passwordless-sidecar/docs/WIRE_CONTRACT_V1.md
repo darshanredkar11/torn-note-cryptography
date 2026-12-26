@@ -121,7 +121,7 @@ All tenant-scoped endpoints enforce bounded concurrency (`TORN_MAX_CONCURRENT_RE
 | `POST /admin/v1/decoy-leaf` | Requires `Authorization: Bearer <TORN_ADMIN_TOKEN>` (`401` otherwise); body `{ tenant_id?, leaf_addr_hex \| (aud, route_scope, leaf_idx), epoch_t? }` |
 | `GET /admin/v1/siem` | Requires `Authorization: Bearer <TORN_ADMIN_TOKEN>` (`401` otherwise); JSON array of `SiemEvent` records |
 | `GET / POST /v1/envoy/ext-authz` | Fail-closed Envoy gateway check (`200 OK` strictly when Bearer introspects `active: true`, `401 Unauthorized` otherwise) |
-| `POST /mesh/v1/{reconcile,decoy-sync,nullifier-sync}` | Internal cluster sync endpoints authenticated via constant-time `X-TornNote-Mesh-Auth` keyed BLAKE3 MAC |
+| `POST /mesh/v1/{reconcile,state-merge,decoy-sync,nullifier-sync,note-claim}` | Internal cluster endpoints. Requests and answers both carry `X-TornNote-Mesh-Auth` (see [Mesh Message Authentication](#mesh-message-authentication-x-tornnote-mesh-auth)) |
 
 ## Post-Quantum Login Proof (`pq_proof`)
 
@@ -134,9 +134,9 @@ Required by `torn-note-server` on `POST /v1/oauth/token`, as a base64url form fi
 | 8 | Expiry, Unix ms, big-endian |
 | 1952 | Device ML-DSA-65 public key |
 | 3309 | Issuer signature over the fields above, context `TORN-PQ/enrollment-cert/v1` |
-| 3309 | Device signature, context `TORN-PQ/login/v1` |
+| 3309 | Device signature, context `TORN-PQ/login/v2` |
 
-The device signs `BLAKE3(vp_cose)`, `aud`, `nonce`, `channel_binding` and `hw_epoch_token`, each prefixed with its length as a big-endian `u32`. The first five fields are `pq_enrollment_cert_hex` from `/admin/v1/enroll`. An absent or invalid proof is answered like any refused login: `200` with a shadow token.
+The device signs these request fields in this order, each prefixed with its length as a big-endian `u32`: `BLAKE3(vp_cose)`, `aud`, `nonce`, `channel_binding`, `hw_epoch_token`, `epoch_t` (u64, the server's epoch if not sent), `base_action_digest` (empty if not sent), `pqc_profile` (`plonky3-blake3` if not sent), `scope` (`openid profile` if not sent). The `leaf_*` fields are optional hints: the server works out the leaf itself, and refuses the login if they differ. The first five fields are `pq_enrollment_cert_hex` from `/admin/v1/enroll`. An absent or invalid proof is answered like any refused login: `200` with a shadow token.
 
 ## Epoch Gate Token (`hw_epoch_token`)
 
@@ -158,4 +158,19 @@ The guarantee is the gate's: keep its key in hardware, apart from the note secre
 
 ## Cluster Spend Agreement (`POST /mesh/v1/note-claim`)
 
-Takes the same body as `/mesh/v1/nullifier-sync` and returns `{ "granted": bool, "instance_id": string }`. A node grants a note once, durably, and only when hydrated. A login needs `cluster size / 2` (rounded down) grants from other nodes.
+Takes the same body as `/mesh/v1/nullifier-sync` and returns `{ "granted": bool }`. Grants are counted per node key, taken from the authenticated answer. A node grants a note once, durably, and only when hydrated. A login needs `cluster size / 2` (rounded down) grants from other nodes.
+
+## Mesh Message Authentication (`X-TornNote-Mesh-Auth`)
+
+Every mesh request and every answer carries this header: 160 bytes in hex.
+
+| Bytes | Field |
+|---|---|
+| 32 | Request id, random for each request. An answer repeats it |
+| 32 | Ed25519 public key of the sending node. `NodeId = BLAKE3("TORN-NODE/v6\0" \|\| key)` |
+| 32 | BLAKE3 MAC under the cluster's shared key |
+| 64 | Signature by the node key over `"TORN-MESH/node-signature/v2\0" \|\| MAC` |
+
+The MAC covers `"TORN-MESH-HTTP-MAC/v2\0"`, the request id, the node key, and these parts, each preceded by its length as an 8-byte big-endian integer: for a request `"request"`, method, path, body; for an answer `"answer"`, path, status (u16), body. An answer that does not match its request id is discarded.
+
+`POST /mesh/v1/state-merge` takes the shape of a `reconcile` answer and adds its spends, decoys and revocations to the receiver. Nothing is ever removed. Nodes send it when they revoke a device, and after `reconcile` with whatever the peer was missing.
