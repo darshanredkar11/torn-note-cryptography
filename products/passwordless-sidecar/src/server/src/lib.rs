@@ -7,7 +7,7 @@ pub mod observability;
 pub mod tenant;
 
 pub use bootstrap::{
-    csprng_32, default_padder_from_secrets, derive_subkey, load_bootstrap_secrets,
+    csprng_32, default_padder_from_secrets, derive_subkey, load_bootstrap_secrets, load_node_key,
     load_bootstrap_secrets_from, load_bootstrap_secrets_with_args_from, parse_bootstrap_mode,
     parse_disable_padder, BootstrapError, BootstrapMode, ServerBootstrapConfig,
     ServerBootstrapSecrets, DEFAULT_MAX_CONCURRENT_REQUESTS, DEFAULT_PADDER_FLOOR_US,
@@ -19,9 +19,9 @@ pub use http_server::{
 pub use keyring::{IssuerKeySlot, KeyRing, TrapKeySlot};
 pub use launch::launch_server;
 pub use mesh_transport::{
-    build_srv_query, claim_note_with_peers, compute_mesh_auth_mac, discover_mesh_peers,
+    build_srv_query, claim_note_with_peers, discover_mesh_peers,
     dispatch_mesh_pushes,
-    parse_srv_response, post_mesh_json, query_dns_srv, verify_mesh_auth_mac,
+    parse_srv_response, post_mesh_json, query_dns_srv, split_state, MeshAnswer, MeshIdentity, MeshSender,
     MeshDecoySyncRequest, MeshEpochDelta, MeshNoteClaimResponse, MeshNullifierSyncRequest, MeshReconcileRequest,
     MeshReconcileResponse, OutboundMeshPush, SrvRecord, HEADER_MESH_AUTH, MESH_HTTP_TIMEOUT,
 };

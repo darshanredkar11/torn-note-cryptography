@@ -154,6 +154,10 @@ impl SurgicalDecoyTable {
             .is_some_and(|set| set.contains(&leaf_addr))
     }
 
+    pub fn all_decoys(&self) -> impl Iterator<Item = (u64, LeafAddress)> + '_ {
+        self.buckets.iter().flat_map(|(epoch, set)| set.iter().map(|leaf| (*epoch, *leaf)))
+    }
+
     /// Snapshot sorted decoyed `LeafAddress` entries for `epoch_t` for commutative mesh sync.
     pub fn epoch_decoys(&self, epoch_t: u64) -> Vec<LeafAddress> {
         self.buckets

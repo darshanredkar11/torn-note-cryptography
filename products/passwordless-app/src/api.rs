@@ -26,7 +26,7 @@ use webauthn_rs::prelude::*;
 
 use crate::config::Config;
 use crate::db::Db;
-use crate::limits::{Flows, Limits, MINUTE};
+use crate::limits::{network, Flows, Limits, MINUTE};
 use crate::notes::{self, Notes, Purpose, SHAPE};
 use crate::{now_ms, random, seal, totp};
 
@@ -115,6 +115,10 @@ struct Approving {
     state: PasskeyAuthentication,
 }
 
+/// Passkey prompts that may be open at once, per account and per network. An office can share one.
+const FLOWS_PER_ACCOUNT: usize = 5;
+const FLOWS_PER_NETWORK: usize = 300;
+
 pub struct App {
     db: Db,
     notes: Notes,
@@ -150,7 +154,7 @@ impl App {
     }
 
     fn limit(&self, client: &Client, what: &str, max: u32) -> Result<()> {
-        if self.limits.allow(format!("{what}:{}", client.ip), max, 15 * MINUTE, now_ms()) {
+        if self.limits.allow(format!("{what}:{}", network(&client.ip)), max, 15 * MINUTE, now_ms()) {
             Ok(())
         } else {
             Err(too_many())
@@ -333,6 +337,7 @@ fn passkey_used(app: &App, user_id: &str, result: &AuthenticationResult) -> Resu
 
 fn begin_registration(
     app: &App,
+    client: &Client,
     existing: Option<String>,
     user_id: Uuid,
     username: &str,
@@ -347,10 +352,13 @@ fn begin_registration(
     let selection = &mut options["publicKey"]["authenticatorSelection"];
     selection["residentKey"] = json!("required");
     selection["requireResidentKey"] = json!(true);
+    let (owner, max) = match &existing {
+        Some(user) => (user.clone(), FLOWS_PER_ACCOUNT),
+        None => (network(&client.ip), FLOWS_PER_NETWORK),
+    };
     let flow = app
         .registering
-        .put(Registering { existing, user_id, username: username.into(), state }, now_ms())
-        .ok_or_else(too_many)?;
+        .put(owner, max, Registering { existing, user_id, username: username.into(), state }, now_ms());
     Ok(json!({ "flow": flow, "options": options }).into())
 }
 
@@ -398,7 +406,7 @@ pub fn register_start(app: &App, client: &Client, body: Username) -> Result<Repl
     app.limit(client, "register", 30)?;
     let username = clean_username(&body.username)?;
     username_free(app, &username)?;
-    begin_registration(app, None, Uuid::new_v4(), &username, Vec::new())
+    begin_registration(app, client, None, Uuid::new_v4(), &username, Vec::new())
 }
 
 #[derive(Deserialize)]
@@ -447,7 +455,7 @@ pub fn login_start(app: &App, client: &Client, _: Empty) -> Result<Reply> {
     if let Some(map) = options.as_object_mut() {
         map.remove("mediation");
     }
-    let flow = app.signing_in.put(state, now_ms()).ok_or_else(too_many)?;
+    let flow = app.signing_in.put(network(&client.ip), FLOWS_PER_NETWORK, state, now_ms());
     Ok(json!({ "flow": flow, "options": options }).into())
 }
 
@@ -492,7 +500,7 @@ fn begin_check(app: &App, user_id: &str) -> Result<(Value, PasskeyAuthentication
 pub fn reauth_start(app: &App, client: &Client, _: Empty) -> Result<Reply> {
     let session = session(app, client)?;
     let (options, state) = begin_check(app, &session.user_id)?;
-    let flow = app.rechecking.put((session.user_id, state), now_ms()).ok_or_else(too_many)?;
+    let flow = app.rechecking.put(session.user_id.clone(), FLOWS_PER_ACCOUNT, (session.user_id, state), now_ms());
     Ok(json!({ "flow": flow, "options": options }).into())
 }
 
@@ -525,7 +533,7 @@ pub fn passkey_start(app: &App, client: &Client, _: Empty) -> Result<Reply> {
     }
     let exclude = keys.iter().map(|k| k.cred_id().clone()).collect();
     let user = Uuid::parse_str(&session.user_id).map_err(|_| ApiError::internal())?;
-    begin_registration(app, Some(session.user_id), user, &session.username, exclude)
+    begin_registration(app, client, Some(session.user_id), user, &session.username, exclude)
 }
 
 pub fn passkey_finish(app: &App, client: &Client, body: Registered) -> Result<Reply> {
@@ -949,8 +957,12 @@ pub fn approval_start(app: &App, client: &Client, body: NewApproval) -> Result<R
     }
     let flow = app
         .approving
-        .put(Approving { id: id.clone(), user_id: session.user_id, digest, state }, now_ms())
-        .ok_or_else(too_many)?;
+        .put(
+            session.user_id.clone(),
+            FLOWS_PER_ACCOUNT,
+            Approving { id: id.clone(), user_id: session.user_id, digest, state },
+            now_ms(),
+        );
     Ok(json!({ "id": id, "flow": flow, "options": options, "payee": payee, "amount_minor": body.amount_minor, "memo": memo }).into())
 }
 
@@ -1140,7 +1152,12 @@ pub fn logout(app: &App, client: &Client, body: Logout) -> Result<Reply> {
     let caller = if body.everywhere {
         Some(session(app, client)?.require_fresh()?)
     } else {
-        session_or_renewable(app, client).ok()
+        match session_or_renewable(app, client) {
+            Ok(session) => Some(session),
+            // Saying "signed out" while the session lives on would be worse than an error.
+            Err(e) if e.status >= 500 => return Err(e),
+            Err(_) => None,
+        }
     };
     if let Some(session) = caller {
         if body.everywhere && !session.shadow() {

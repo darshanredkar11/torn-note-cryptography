@@ -544,6 +544,11 @@ pub fn sign_pq_login_proof(
             nonce,
             channel_binding,
             hw_epoch_token: &minted.hw_epoch_token,
+            epoch_t: Some(minted.leaf_context.epoch_t),
+            leaf: Some(&minted.leaf_context),
+            base_action_digest: None,
+            pqc_profile: &minted.pqc_profile,
+            scope: "openid profile",
         },
     ))
 }

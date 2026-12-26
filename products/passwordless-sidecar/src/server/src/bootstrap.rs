@@ -48,6 +48,11 @@ pub struct ServerBootstrapSecrets {
     pub mesh_auth_key: [u8; 32],
     pub hw_gate_pk: [u8; 32],
     pub wal_dir: Option<PathBuf>,
+    /// Seed of this node's own key (`TORN_NODE_SEED_HEX`). Without it the key is made on first start
+    /// and kept in the WAL directory.
+    pub node_seed: Option<[u8; 32]>,
+    /// Public keys of the cluster's nodes (`TORN_MESH_NODE_KEYS`). Empty accepts any holder of the mesh secret.
+    pub mesh_node_keys: Vec<[u8; 32]>,
     pub mesh_peers: Vec<String>,
     pub mesh_headless_srv: Option<String>,
     /// Total cluster size including this node (`TORN_CLUSTER_SIZE`).
@@ -80,6 +85,40 @@ pub fn default_padder_from_secrets(secrets: &ServerBootstrapSecrets) -> Constant
     } else {
         ConstantTimeTwistPadder::fixed_floor(Duration::from_micros(secrets.padder_floor_us))
     }
+}
+
+/// This node's own key: configured, or made on first start and kept in the WAL directory.
+pub fn load_node_key(secrets: &ServerBootstrapSecrets) -> std::io::Result<ed25519_dalek::SigningKey> {
+    use std::io::Write;
+    let random = || csprng_32().map_err(|e| std::io::Error::other(e.to_string()));
+    let seed = match (&secrets.node_seed, &secrets.wal_dir) {
+        (Some(seed), _) => *seed,
+        (None, None) => random()?,
+        (None, Some(dir)) => {
+            let path = dir.join("node.key");
+            match std::fs::read(&path) {
+                Ok(raw) => raw
+                    .try_into()
+                    .map_err(|_| std::io::Error::other(format!("{} is not 32 bytes", path.display())))?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    let seed = random()?;
+                    std::fs::create_dir_all(dir)?;
+                    let mut options = std::fs::OpenOptions::new();
+                    options.write(true).create(true).truncate(true);
+                    #[cfg(unix)]
+                    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+                    let tmp = dir.join("node.key.tmp");
+                    let mut file = options.open(&tmp)?;
+                    file.write_all(&seed)?;
+                    file.sync_all()?;
+                    std::fs::rename(&tmp, &path)?;
+                    seed
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    };
+    Ok(ed25519_dalek::SigningKey::from_bytes(&seed))
 }
 
 pub fn derive_subkey(master_seed: &[u8; 32], label: &[u8]) -> [u8; 32] {
@@ -228,6 +267,19 @@ pub fn load_bootstrap_secrets_with_args_from(
 
     let wal_dir = parse_optional_env_path("TORN_WAL_DIR", &get_env);
     let mesh_peers = parse_mesh_peers_env(&get_env);
+    let node_seed = match read_secret_value("TORN_NODE_SEED_HEX", secrets_dir, &get_env) {
+        Ok(v) => Some(decode_high_entropy_hex_32("TORN_NODE_SEED_HEX", &v)?),
+        Err(_) => None,
+    };
+    let mesh_node_keys = parse_optional_env_string("TORN_MESH_NODE_KEYS", &get_env)
+        .map(|raw| {
+            raw.split(',')
+                .filter(|k| !k.trim().is_empty())
+                .map(|k| decode_high_entropy_hex_32("TORN_MESH_NODE_KEYS", k))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
     let mesh_headless_srv = parse_optional_env_string("TORN_MESH_HEADLESS_SRV", &get_env);
 
     let enrollment_ttl = get_env("TORN_ENROLLMENT_TTL_HOURS")
@@ -259,6 +311,8 @@ pub fn load_bootstrap_secrets_with_args_from(
                 mesh_auth_key,
                 hw_gate_pk,
                 wal_dir,
+                node_seed,
+                mesh_node_keys,
                 mesh_peers,
                 mesh_headless_srv,
                 cluster_size,
@@ -270,6 +324,10 @@ pub fn load_bootstrap_secrets_with_args_from(
             })
         }
         BootstrapMode::Production => {
+            // Without it a restart would forget which notes were spent.
+            if wal_dir.is_none() {
+                return Err(BootstrapError::MissingSecret("TORN_WAL_DIR"));
+            }
             let admin_raw = read_secret_value("TORN_ADMIN_TOKEN", secrets_dir, &get_env)?;
             let rp_raw = read_secret_value("TORN_RP_SECRET", secrets_dir, &get_env)?;
             let k_trap_raw = read_secret_value("TORN_K_TRAP_HEX", secrets_dir, &get_env)?;
@@ -299,6 +357,8 @@ pub fn load_bootstrap_secrets_with_args_from(
                 mesh_auth_key,
                 hw_gate_pk,
                 wal_dir,
+                node_seed,
+                mesh_node_keys,
                 mesh_peers,
                 mesh_headless_srv,
                 cluster_size,

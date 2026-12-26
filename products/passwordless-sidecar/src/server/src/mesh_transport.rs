@@ -1,15 +1,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use torn_note_nullifier_registry::shard::SpendReceipt;
 
 pub const MESH_HTTP_TIMEOUT: Duration = Duration::from_secs(2);
 pub const MESH_CLAIM_TIMEOUT: Duration = Duration::from_secs(1);
 pub const HEADER_MESH_AUTH: &str = "x-tornnote-mesh-auth";
+
+const MAX_MESH_ANSWER_BYTES: u64 = 256 << 20;
+/// Kept well under the 1 MiB request limit of the receiving node.
+const STATE_MERGE_BYTES: usize = 512 << 10;
 
 const DNS_TYPE_SRV: u16 = 33;
 const DNS_CLASS_IN: u16 = 1;
@@ -65,55 +70,129 @@ pub struct MeshNullifierSyncRequest {
 pub struct MeshNoteClaimResponse {
     /// True only if this node had never seen the note spent and has now durably recorded it.
     pub granted: bool,
-    /// Random per-process id, so one node reached through two addresses is counted once.
-    pub instance_id: String,
 }
 
 #[derive(Debug, Clone)]
 pub enum OutboundMeshPush {
     DecoySync(MeshDecoySyncRequest),
     NullifierSync(MeshNullifierSyncRequest),
+    /// Spends, decoys and revocations the receiver may be missing (`POST /mesh/v1/state-merge`).
+    StateMerge(MeshReconcileResponse),
 }
 
-pub fn compute_mesh_auth_mac(
-    mesh_auth_key: &[u8; 32],
-    method: &str,
-    path: &str,
-    body: &[u8],
-) -> [u8; 32] {
-    let mut h = blake3::Hasher::new_keyed(mesh_auth_key);
-    h.update(b"TORN-MESH-HTTP-MAC/v1\0");
-    h.update(&(method.len() as u32).to_be_bytes());
-    h.update(method.as_bytes());
-    h.update(&(path.len() as u32).to_be_bytes());
-    h.update(path.as_bytes());
-    h.update(&(body.len() as u64).to_be_bytes());
-    h.update(body);
-    *h.finalize().as_bytes()
+/// What one node proves about itself in every request and every answer.
+///
+/// The shared key shows the sender belongs to the cluster. The node's own Ed25519 key shows which
+/// member it is, so that no holder of the shared key can speak, or vote, as another node.
+pub struct MeshIdentity {
+    auth_key: [u8; 32],
+    node: SigningKey,
+    /// Public keys of the cluster's nodes. When empty, any node holding the shared key is accepted.
+    members: BTreeSet<[u8; 32]>,
 }
 
-pub fn verify_mesh_auth_mac(
-    mesh_auth_key: &[u8; 32],
-    method: &str,
-    path: &str,
-    body: &[u8],
-    header_hex: Option<&str>,
-) -> bool {
-    let Some(raw_hex) = header_hex else {
-        return false;
-    };
-    let Ok(provided) = hex::decode(raw_hex.trim()) else {
-        return false;
-    };
-    if provided.len() != 32 {
-        return false;
+/// A verified sender: the fresh id of its request, and its public key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeshSender {
+    pub request_id: [u8; 32],
+    pub node_pk: [u8; 32],
+}
+
+impl MeshIdentity {
+    pub fn new(auth_key: [u8; 32], node: SigningKey, members: BTreeSet<[u8; 32]>) -> Self {
+        Self { auth_key, node, members }
     }
-    let expected = compute_mesh_auth_mac(mesh_auth_key, method, path, body);
-    let mut diff = 0u8;
-    for (a, b) in expected.iter().zip(provided.iter()) {
-        diff |= a ^ b;
+
+    pub fn node_pk(&self) -> [u8; 32] {
+        self.node.verifying_key().to_bytes()
     }
-    diff == 0
+
+    fn mac(&self, request_id: &[u8; 32], node_pk: &[u8; 32], parts: &[&[u8]]) -> blake3::Hash {
+        let mut h = blake3::Hasher::new_keyed(&self.auth_key);
+        h.update(b"TORN-MESH-HTTP-MAC/v2\0");
+        h.update(request_id);
+        h.update(node_pk);
+        for part in parts {
+            h.update(&(part.len() as u64).to_be_bytes());
+            h.update(part);
+        }
+        h.finalize()
+    }
+
+    fn seal(&self, request_id: [u8; 32], parts: &[&[u8]]) -> String {
+        let node_pk = self.node_pk();
+        let mac = self.mac(&request_id, &node_pk, parts);
+        let signature = self.node.sign(&signed_bytes(&mac)).to_bytes();
+        let mut out = Vec::with_capacity(160);
+        for field in [&request_id[..], &node_pk, mac.as_bytes(), &signature] {
+            out.extend_from_slice(field);
+        }
+        hex::encode(out)
+    }
+
+    fn open(&self, header: Option<&str>, parts: &[&[u8]]) -> Option<MeshSender> {
+        let raw = hex::decode(header?.trim()).ok()?;
+        if raw.len() != 160 {
+            return None;
+        }
+        let field = |at: usize| <[u8; 32]>::try_from(&raw[at..at + 32]).expect("32 bytes");
+        let (request_id, node_pk) = (field(0), field(32));
+        let mac = self.mac(&request_id, &node_pk, parts);
+        // `blake3::Hash` compares in constant time.
+        if mac != blake3::Hash::from(field(64)) {
+            return None;
+        }
+        if !self.members.is_empty() && !self.members.contains(&node_pk) {
+            return None;
+        }
+        let signature = Signature::from_slice(&raw[96..]).ok()?;
+        VerifyingKey::from_bytes(&node_pk)
+            .ok()?
+            .verify_strict(&signed_bytes(&mac), &signature)
+            .ok()?;
+        Some(MeshSender { request_id, node_pk })
+    }
+
+    /// Authenticate a request. Returns its fresh id and the header to send.
+    pub fn seal_request(&self, method: &str, path: &str, body: &[u8]) -> Result<([u8; 32], String), String> {
+        let request_id = crate::bootstrap::csprng_32().map_err(|e| e.to_string())?;
+        let parts = [&b"request"[..], method.as_bytes(), path.as_bytes(), body];
+        Ok((request_id, self.seal(request_id, &parts)))
+    }
+
+    pub fn open_request(&self, method: &str, path: &str, body: &[u8], header: Option<&str>) -> Option<MeshSender> {
+        self.open(header, &[b"request", method.as_bytes(), path.as_bytes(), body])
+    }
+
+    /// Authenticate an answer to exactly one request.
+    pub fn seal_answer(&self, request_id: [u8; 32], path: &str, status: u16, body: &[u8]) -> String {
+        self.seal(request_id, &[b"answer", path.as_bytes(), &status.to_be_bytes(), body])
+    }
+
+    /// The public key of the node that answered, if this is a genuine answer to `request_id`.
+    pub fn open_answer(
+        &self,
+        request_id: [u8; 32],
+        path: &str,
+        status: u16,
+        body: &[u8],
+        header: Option<&str>,
+    ) -> Option<[u8; 32]> {
+        self.open(header, &[b"answer", path.as_bytes(), &status.to_be_bytes(), body])
+            .filter(|sender| sender.request_id == request_id)
+            .map(|sender| sender.node_pk)
+    }
+}
+
+fn signed_bytes(mac: &blake3::Hash) -> Vec<u8> {
+    [&b"TORN-MESH/node-signature/v2\0"[..], mac.as_bytes()].concat()
+}
+
+/// A genuine answer from a cluster member.
+pub struct MeshAnswer {
+    pub node_pk: [u8; 32],
+    pub status: u16,
+    pub body: Vec<u8>,
 }
 
 /// Build an RFC 1035 / RFC 2782 DNS query packet for `QTYPE = 33 (SRV)`, `QCLASS = 1 (IN)`.
@@ -367,14 +446,14 @@ pub fn normalize_peer_host_port(peer: &str) -> &str {
 }
 
 /// Send an authenticated `POST` JSON request to an internal `/mesh/v1/*` endpoint with bounded
-/// connect, read, and write timeouts.
+/// connect, read, and write timeouts. Fails unless a cluster member authenticated the answer.
 pub fn post_mesh_json<T: Serialize>(
     peer: &str,
     path: &str,
     payload: &T,
-    mesh_auth_key: &[u8; 32],
+    identity: &MeshIdentity,
     timeout: Duration,
-) -> Result<(u16, Vec<u8>), String> {
+) -> Result<MeshAnswer, String> {
     let host_port = normalize_peer_host_port(peer);
     let mut addrs = host_port
         .to_socket_addrs()
@@ -389,11 +468,10 @@ pub fn post_mesh_json<T: Serialize>(
     stream.set_write_timeout(Some(timeout)).map_err(|e| e.to_string())?;
 
     let body = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
-    let mac = compute_mesh_auth_mac(mesh_auth_key, "POST", path, &body);
-    let mac_hex = hex::encode(mac);
+    let (request_id, auth) = identity.seal_request("POST", path, &body)?;
 
     let head = format!(
-        "POST {path} HTTP/1.1\r\nHost: {host_port}\r\nContent-Type: application/json\r\nX-TornNote-Mesh-Auth: {mac_hex}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "POST {path} HTTP/1.1\r\nHost: {host_port}\r\nContent-Type: application/json\r\nX-TornNote-Mesh-Auth: {auth}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(head.as_bytes()).map_err(|e| e.to_string())?;
@@ -401,7 +479,7 @@ pub fn post_mesh_json<T: Serialize>(
     stream.flush().map_err(|e| e.to_string())?;
 
     let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).map_err(|e| e.to_string())?;
+    stream.take(MAX_MESH_ANSWER_BYTES).read_to_end(&mut raw).map_err(|e| e.to_string())?;
 
     let split_pos = raw
         .windows(4)
@@ -415,8 +493,57 @@ pub fn post_mesh_json<T: Serialize>(
         .and_then(|line| line.split_whitespace().nth(1))
         .and_then(|code| code.parse::<u16>().ok())
         .ok_or_else(|| "missing HTTP status code from mesh peer".to_string())?;
-    let resp_body = raw[split_pos + 4..].to_vec();
-    Ok((status, resp_body))
+    let auth = header_str.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case(HEADER_MESH_AUTH).then_some(value)
+    });
+    let body = raw[split_pos + 4..].to_vec();
+    let node_pk = identity
+        .open_answer(request_id, path, status, &body, auth)
+        .ok_or_else(|| format!("answer from '{host_port}' (HTTP {status}) is not from a cluster member"))?;
+    Ok(MeshAnswer { node_pk, status, body })
+}
+
+/// Split what a peer is missing into requests it will accept.
+pub fn split_state(state: MeshReconcileResponse) -> Vec<MeshReconcileResponse> {
+    let empty = || MeshReconcileResponse {
+        tenant_id: state.tenant_id.clone(),
+        epochs: Vec::new(),
+        crl_commitments_hex: Vec::new(),
+    };
+    let mut out: Vec<MeshReconcileResponse> = Vec::new();
+    for commitments in state.crl_commitments_hex.chunks(STATE_MERGE_BYTES / 70) {
+        out.push(MeshReconcileResponse { crl_commitments_hex: commitments.to_vec(), ..empty() });
+    }
+    let epoch = |epoch_t| MeshEpochDelta {
+        epoch_t,
+        psi_t_hex: String::new(),
+        identical: false,
+        receipts: Vec::new(),
+        decoys_hex: Vec::new(),
+    };
+    for delta in &state.epochs {
+        for decoys in delta.decoys_hex.chunks(STATE_MERGE_BYTES / 70) {
+            let part = MeshEpochDelta { decoys_hex: decoys.to_vec(), ..epoch(delta.epoch_t) };
+            out.push(MeshReconcileResponse { epochs: vec![part], ..empty() });
+        }
+        let mut part = epoch(delta.epoch_t);
+        let mut size = 0;
+        for receipt in &delta.receipts {
+            let bytes = serde_json::to_vec(receipt).map_or(0, |v| v.len());
+            if size + bytes > STATE_MERGE_BYTES && !part.receipts.is_empty() {
+                let full = std::mem::replace(&mut part, epoch(delta.epoch_t));
+                out.push(MeshReconcileResponse { epochs: vec![full], ..empty() });
+                size = 0;
+            }
+            size += bytes;
+            part.receipts.push(receipt.clone());
+        }
+        if !part.receipts.is_empty() {
+            out.push(MeshReconcileResponse { epochs: vec![part], ..empty() });
+        }
+    }
+    out
 }
 
 /// Ask every peer to claim a note this node has just spent, returning true once `needed` distinct
@@ -426,26 +553,28 @@ pub fn post_mesh_json<T: Serialize>(
 /// Every peer is contacted even after the outcome is known, so all of them learn the spend.
 pub fn claim_note_with_peers(
     peers: &[String],
-    own_instance_id: &str,
-    mesh_auth_key: &[u8; 32],
+    identity: &Arc<MeshIdentity>,
     claim: &MeshNullifierSyncRequest,
     needed: usize,
 ) -> bool {
     let (tx, rx) = mpsc::channel();
     for peer in peers {
-        let (tx, peer, key, claim) = (tx.clone(), peer.clone(), *mesh_auth_key, claim.clone());
+        let (tx, peer, identity, claim) = (tx.clone(), peer.clone(), Arc::clone(identity), claim.clone());
         std::thread::spawn(move || {
             let answer = post_mesh_json(
                 &peer,
                 "/mesh/v1/note-claim",
                 &claim,
-                &key,
+                &identity,
                 MESH_CLAIM_TIMEOUT,
             )
             .ok()
-            .filter(|(status, _)| *status == 200)
-            .and_then(|(_, body)| serde_json::from_slice::<MeshNoteClaimResponse>(&body).ok());
-            let _ = tx.send(answer);
+            .filter(|answer| {
+                answer.status == 200
+                    && serde_json::from_slice::<MeshNoteClaimResponse>(&answer.body)
+                        .is_ok_and(|claim| claim.granted)
+            });
+            let _ = tx.send(answer.map(|answer| answer.node_pk));
         });
     }
     drop(tx);
@@ -453,8 +582,9 @@ pub fn claim_note_with_peers(
     let mut granted = BTreeSet::new();
     while granted.len() < needed {
         match rx.recv() {
-            Ok(Some(a)) if a.granted && a.instance_id != own_instance_id => {
-                granted.insert(a.instance_id);
+            // Counted per node key, so a node reached through two addresses votes once.
+            Ok(Some(node_pk)) if node_pk != identity.node_pk() => {
+                granted.insert(node_pk);
             }
             Ok(_) => {}
             Err(_) => return false,
@@ -466,39 +596,27 @@ pub fn claim_note_with_peers(
 pub fn dispatch_mesh_pushes(
     peers: &[String],
     self_host_port: Option<&str>,
-    mesh_auth_key: &[u8; 32],
+    identity: &MeshIdentity,
     pushes: &[OutboundMeshPush],
 ) {
-    if peers.is_empty() || pushes.is_empty() {
-        return;
-    }
-    for peer in peers {
-        let norm_peer = normalize_peer_host_port(peer);
-        if let Some(self_ep) = self_host_port {
-            if norm_peer == normalize_peer_host_port(self_ep) {
-                continue;
-            }
-        }
+    let own = self_host_port.map(normalize_peer_host_port);
+    for peer in peers.iter().map(|p| normalize_peer_host_port(p)).filter(|p| Some(*p) != own) {
         for push in pushes {
-            match push {
+            let sent = match push {
                 OutboundMeshPush::DecoySync(req) => {
-                    let _ = post_mesh_json(
-                        norm_peer,
-                        "/mesh/v1/decoy-sync",
-                        req,
-                        mesh_auth_key,
-                        MESH_HTTP_TIMEOUT,
-                    );
+                    post_mesh_json(peer, "/mesh/v1/decoy-sync", req, identity, MESH_HTTP_TIMEOUT)
                 }
                 OutboundMeshPush::NullifierSync(req) => {
-                    let _ = post_mesh_json(
-                        norm_peer,
-                        "/mesh/v1/nullifier-sync",
-                        req,
-                        mesh_auth_key,
-                        MESH_HTTP_TIMEOUT,
-                    );
+                    post_mesh_json(peer, "/mesh/v1/nullifier-sync", req, identity, MESH_HTTP_TIMEOUT)
                 }
+                OutboundMeshPush::StateMerge(req) => {
+                    post_mesh_json(peer, "/mesh/v1/state-merge", req, identity, MESH_HTTP_TIMEOUT)
+                }
+            };
+            // The next refresh repeats anything lost here.
+            if let Err(e) = sent {
+                eprintln!("mesh push failed: {e}");
+                break;
             }
         }
     }

@@ -21,5 +21,6 @@ fn main() {
     let server = launch_server(&secrets, &bind_addr);
     let listener = TcpListener::bind(&bind_addr).expect("bind torn-note-server");
     eprintln!("torn-note-server v{} listening on http://{}", env!("CARGO_PKG_VERSION"), bind_addr);
+    eprintln!("this node's public key: {}", server.node_public_key().iter().map(|b| format!("{b:02x}")).collect::<String>());
     serve_proxy(listener, server).expect("serve torn-note-server");
 }
