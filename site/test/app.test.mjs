@@ -602,9 +602,9 @@ try {
     const seen = (await thief.api("GET", "approvals")).approvals;
     assert.deepEqual(seen.map((a) => [a.payee, a.status]), [["Mallory", "approved"]]);
     assert.ok(!JSON.stringify(await thief.api("GET", "activity")).match(/stolen|blocked|device_/));
-    for (const [method, path, body] of [["POST", "recovery-codes", {}], ["POST", "passkeys/start", {}], ["DELETE", `devices/${after.devices[0].id}`]])
+    for (const [method, path, body] of [["POST", "recovery-codes", {}], ["POST", "passkeys/start", {}], ["DELETE", `devices/${after.devices[0].id}`], ["POST", "logout", { everywhere: true }]])
       assert.equal((await thief.api(method, path, body)).error, "fresh_passkey_required", path);
-    await thief.api("POST", "logout", { everywhere: true });
+    await thief.api("POST", "logout", { everywhere: false });
 
     // Nothing happened, and the owner knows.
     await owner.page.reload();

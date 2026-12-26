@@ -649,7 +649,8 @@ fn handle_envoy_ext_authz(
     let bearer_token = header_get(&req.headers, "authorization")
         .and_then(|h| {
             let trimmed = h.trim();
-            if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("bearer ") {
+            // `get`, because byte 7 of an untrusted header may fall inside a character.
+            if trimmed.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("bearer ")) {
                 Some(trimmed[7..].trim().to_string())
             } else {
                 None

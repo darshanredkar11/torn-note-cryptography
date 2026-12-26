@@ -35,8 +35,8 @@ All verifiable credentials and presentations use **RFC 9052 tagged `COSE_Sign1` 
 ### 2.2 `InnerTornNoteProof.spendProof` (`SpendProofV2` Enum)
 
 Inside `InnerTornNoteProof`, `spend_proof` encodes the CBOR enum `SpendProofV2`:
-1. **`SpendProofV2::Plonky3Ratchet { proof: RatchetSpendProof, epoch_t: u32, t_max: u32, max_k: u32 }`** — Full `TornNoteRatchetAir` proof over KoalaBear `Poseidon2` with selectable `OuterHash` (`Blake3` default, `Shake256` FIPS mode).
-2. **`SpendProofV2::Plonky3FoldedSpend { checkpoint: EpochCheckpoint, spend_proof: RatchetSpendProof }`** — $O(1)$ forward-secret epoch checkpoint (`c0`-bound hardware gate + constrained `note_j`) + single inner note proof (`128`-bit conjectured, blinded: `log_blowup = 3`, `num_queries = 44`, `pow_bits = 4`, postcard-encoded inside the `proof_cbor` byte string; about `470 KB` folded VP in `spec/v1-golden-vectors.json`).
+1. **`SpendProofV2::Plonky3Ratchet { proof: RatchetSpendProof, epoch_t: u32, note_j: u32, t_max: u32, max_k: u32 }`** — Full `TornNoteRatchetAir` proof over KoalaBear `Poseidon2` with selectable `OuterHash` (`Blake3` default, `Shake256` FIPS mode).
+2. **`SpendProofV2::Plonky3FoldedSpend { checkpoint: EpochCheckpoint, spend_proof: RatchetSpendProof, note_j: u32 }`** — $O(1)$ forward-secret epoch checkpoint (`c0`-bound hardware gate + constrained `note_j`) + single inner note proof (`128`-bit conjectured, blinded: `log_blowup = 3`, `num_queries = 44`, `pow_bits = 4`, postcard-encoded inside the `proof_cbor` byte string; about `470 KB` folded VP in `spec/v1-golden-vectors.json`).
 
 ### 2.3 Fixed-Length Klein Bottle Wire Frames ($\sigma \in \{+1, -1\}$)
 
@@ -125,7 +125,7 @@ All tenant-scoped endpoints enforce bounded concurrency (`TORN_MAX_CONCURRENT_RE
 
 ## Post-Quantum Login Proof (`pq_proof`)
 
-Required by `torn-note-server` on `POST /v1/oauth/token`, as a base64url form field or, for `application/cose` bodies, the `X-TornNote-PQ-Proof` header. All signatures are ML-DSA-65 (FIPS 204). Fixed layout, 8,674 bytes:
+Required by `torn-note-server` on `POST /v1/oauth/token`, as a base64url form field or, for `application/cose` bodies, the `X-TornNote-PQ-Proof` header. All signatures are ML-DSA-65 (FIPS 204). Fixed layout, 8,642 bytes:
 
 | Bytes | Field |
 |---|---|
@@ -145,7 +145,7 @@ Required with every folded proof, 136 bytes:
 | Bytes | Field |
 |---|---|
 | 32 | `C_0` |
-| 8 | Gate counter, big-endian. At least the note's epoch |
+| 8 | Gate counter, big-endian. At least the note's epoch, at most the server's epoch plus its window |
 | 32 | Checkpoint binding |
 | 64 | Ed25519 signature by the gate's key |
 

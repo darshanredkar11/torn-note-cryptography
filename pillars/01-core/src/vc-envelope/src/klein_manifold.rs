@@ -500,6 +500,9 @@ impl KleinBottleStateMachine {
         ) = if blocked_pre_mutation {
             let verified_c0 = verify_vp_issuer_and_holder_provenance(
                 vp_bytes,
+                ctx.expected_nonce,
+                ctx.expected_aud,
+                ctx.expected_channel_binding,
                 ctx.trusted_root_pk,
                 ctx.trusted_log_pk,
                 ctx.trusted_log_origin,
@@ -556,6 +559,9 @@ impl KleinBottleStateMachine {
                 Err(_) => {
                     let verified_c0 = verify_vp_issuer_and_holder_provenance(
                         vp_bytes,
+                        ctx.expected_nonce,
+                        ctx.expected_aud,
+                        ctx.expected_channel_binding,
                         ctx.trusted_root_pk,
                         ctx.trusted_log_pk,
                         ctx.trusted_log_origin,

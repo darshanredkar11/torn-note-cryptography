@@ -72,6 +72,10 @@ curl -sS -X POST https://auth-edge.internal:8080/admin/v1/decoy-leaf \
   }'
 ```
 
+**Two limits to know first:**
+- The address does not include $C_0$. If devices were enrolled one by one, each has its own $C_0$, and this blocks leaf `42` of **every** device for that epoch.
+- Decoys and automatic revocations are kept in memory. After a restart they come back only from another running node, so apply them again.
+
 **What happens automatically:**
 1. **`SurgicalDecoyTable` marks ONLY `LeafAddress(aud, route_scope, epoch_t, leaf_idx)`:** Healthy sibling leaves under the same $C_0$ continue authenticating cleanly (`9/9` siblings pass on $\sigma = +1` in Gate R3).
 2. **Immediate 1-RTT Mesh Sync:** $\Psi_t$ flips for `acme` and propagates to peers in 1 RTT (`~33.9 ms` even across `1,000` diffs), while leaving other tenants (`"globex"`) untouched.

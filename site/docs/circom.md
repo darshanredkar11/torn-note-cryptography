@@ -24,16 +24,17 @@ Torn Note depends on neither side being able to act alone. The Circom proof need
 
 ## What we gave up
 
-The server knows which note you spend. It has to: it holds the other half, refuses a second use, and can cancel a single note. The STARK shows the note number, the day and the device's enrollment for the same reason.
+The server knows which note you spend. It has to: it holds the other half, and refuses a second use. The STARK shows the note number, the day and the device's enrollment for the same reason.
 
 That suits signing in, where the server knows who you are anyway. It doesn't suit proving something to a stranger without being recognised, such as an age check across many shops. That needs a new design, where the server can refuse a second use without learning which note it was.
 
 ## A problem we found and fixed
 
-While writing this page we found two mistakes in the STARK:
+While writing this page we found three mistakes in the STARK and how the note server used it:
 
 - **It didn't fully hide the secrets behind it.** The proof was sound, but it wasn't blinded, so parts of it depended directly on private values. Every proof is now masked with fresh randomness, and unmasked ones are refused.
-- **It was weaker than we said.** We described it as 130 bits. Counting every source of error, it was about 107. It's now 128.
+- **It was weaker than we said.** We described it as 130 bits. Counting every source of error, it was about 107. It's now 128. One kind of proof, which grows by the day, drops slightly after about eleven years.
+- **The fast proof didn't depend on the enrolled secret.** Someone with a device's signing keys, but not its note secret, could still sign in. The device's signed daily token now covers that secret.
 
 The 128 bits rest on an assumption about this kind of proof that many systems share. What is proven without it is about 69 bits.
 

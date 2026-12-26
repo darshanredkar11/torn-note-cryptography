@@ -133,7 +133,7 @@ export async function removeAccount() {
 }
 
 export async function signOut(everywhere = false) {
-  await post("logout", { everywhere });
+  await confirmed(() => post("logout", { everywhere }));
   await vault.erase();
 }
 

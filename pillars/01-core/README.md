@@ -11,4 +11,4 @@ Single-use 4-anchor cryptographic capabilities combining:
 - [`docs/`](docs/) — Core architecture, math reference, benchmarks, surgical decoy spec, release notes (`v0.1.0`–`v0.3.0`)
 - [`whitepaper/WHITEPAPER.md`](whitepaper/WHITEPAPER.md) — Pillar 1 engineering whitepaper
 - [`ieee-paper/IEEE_PAPER.md`](ieee-paper/IEEE_PAPER.md) — Formal IEEE-style paper manuscript
-- [`proofs/`](proofs/) — Verified `v1.0.0` `evidence_bundle.json`, `stark_proof.json` (`130`-bit FRI), `stark_metrics.json`, Lean axiom audit, and legacy `v0.1.0` Groth16 baseline
+- [`proofs/`](proofs/) — Verified `v1.0.0` `evidence_bundle.json`, `stark_proof.json` (`128`-bit, blinded), `stark_metrics.json`, Lean axiom audit, and legacy `v0.1.0` Groth16 baseline

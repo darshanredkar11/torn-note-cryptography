@@ -1134,8 +1134,15 @@ pub struct Logout {
     everywhere: bool,
 }
 
+/// Signing out here always works. Everywhere is a change to other devices, so like removing one it
+/// needs a live session and a recent passkey check.
 pub fn logout(app: &App, client: &Client, body: Logout) -> Result<Reply> {
-    if let Ok(session) = session_or_renewable(app, client) {
+    let caller = if body.everywhere {
+        Some(session(app, client)?.require_fresh()?)
+    } else {
+        session_or_renewable(app, client).ok()
+    };
+    if let Some(session) = caller {
         if body.everywhere && !session.shadow() {
             app.db.tx(|tx| {
                 destroy_halves(tx, &session.user_id, None)?;

@@ -43,6 +43,10 @@ Secrets can also be files of the same name in the folder set by `TORN_SECRETS_DI
 
 Each server remembers the notes it confirmed. If one loses its disk and rejoins, it could confirm a note it had already seen. After losing a disk, enroll devices again.
 
+## Days don't pass by themselves
+
+A server starts at the latest day it finds on its disk, and stays there. Limits per day and expiry apply only as far as devices move forward, which they can do by at most the window, five days, until the next restart. If you need days to follow the clock, wait for that to be built.
+
 ## Watch it
 
 - `GET /healthz` says the process is up.

@@ -384,8 +384,15 @@ impl RevocationView {
 /// `BatchManifestVc`, key chaining (`delegate_pk`, `holder_pk`), and both RFC 9942 COSE inclusion
 /// receipts WITHOUT touching `NullifierRegistry`. Returns `Some(merkle_root)` ONLY when the full
 /// issuer + holder provenance chain is cryptographically authenticated.
+///
+/// The holder must also have signed this very challenge, audience and channel. A login that was
+/// already used, or was meant for elsewhere, is not evidence against its device: anyone who saw it
+/// could send it again to get the device revoked.
 pub fn verify_vp_issuer_and_holder_provenance(
     vp_cose: &[u8],
+    expected_nonce: &str,
+    expected_aud: &str,
+    expected_channel_binding: &[u8; 32],
     trusted_root_pk: &[u8; 32],
     trusted_log_pk: &[u8; 32],
     trusted_log_origin: &str,
@@ -396,6 +403,12 @@ pub fn verify_vp_issuer_and_holder_provenance(
     let (vp, vp_kid): (AuthorizationVpPayload, String) =
         verify_vcdm_cose(vp_cose, VP_COSE_CONTENT_TYPE, &holder_pk).ok()?;
     if vp_kid != vp.holder || vp.verifiable_credential.len() != 2 {
+        return None;
+    }
+    if vp.nonce != expected_nonce
+        || vp.aud != expected_aud
+        || vp.channel_binding.as_ref() != Some(expected_channel_binding)
+    {
         return None;
     }
 
