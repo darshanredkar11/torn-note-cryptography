@@ -4,7 +4,7 @@ use coset::iana;
 use coset::{CoseSign1, CoseSign1Builder, HeaderBuilder, TaggedCborSerializable};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use thiserror::Error;
-use torn_note_nullifier_registry::epoch::{EpochGate, EpochWindow};
+use torn_note_nullifier_registry::epoch::{CheckpointBinding, EpochGate, EpochWindow};
 use torn_note_nullifier_registry::registry::{
     batch_lifetime_note_spend_key, note_spend_key, NullifierRegistry,
 };
@@ -1023,7 +1023,8 @@ fn verify_and_spend_vp_inner(
                 note_j,
             } => {
                 // Architectural boundary: without in-circuit p3-recursion, O(1) folded SpendStepAir
-                // requires an authenticated EpochGate (hardware/TEE counter) bound to c0 (GAP-005).
+                // requires an EpochGate signature (GAP-005). It must cover the checkpoint itself:
+                // nothing in the proof shows that the epoch secret, t_max or max_k belong to c0.
                 let (ep, win, gate, tok) = match &epoch_check {
                     Some((ep, win, Some((gate, Some(tok)))))
                         if *ep == checkpoint.epoch_t as u64 && gate.is_hardware_enforced() =>
@@ -1037,11 +1038,16 @@ fn verify_and_spend_vp_inner(
                         ));
                     }
                 };
-                gate.authorize_epoch_for_commitment(
+                gate.authorize_checkpoint(
                     &batch_vc.credential_subject.merkle_root,
                     ep,
                     win,
                     Some(tok),
+                    &CheckpointBinding::new(
+                        &checkpoint.state_commit,
+                        checkpoint.t_max,
+                        checkpoint.max_k,
+                    ),
                 )?;
                 if checkpoint.c0 != batch_vc.credential_subject.merkle_root {
                     return Err(VcError::InvalidInnerProof(

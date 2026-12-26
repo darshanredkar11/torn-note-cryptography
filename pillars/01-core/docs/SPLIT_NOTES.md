@@ -54,7 +54,7 @@ The Lean theorems are in `lean/TornNoteFormal/SplitNote.lean`. They model the se
 
 | | Split note | STARK note through `torn-note-server` |
 |---|---|---|
-| Sent per spend | 5,484 B | about 623 KB |
+| Sent per spend | 5,484 B | about 630 KB |
 | Server time per spend | 0.41 ms | about 34 ms, measured before the proof was blinded |
 | Stored per spend | 0 B | about 45 KB |
 | Stored per device | At most about 5 KB, whatever is spent | Grows with every spend |

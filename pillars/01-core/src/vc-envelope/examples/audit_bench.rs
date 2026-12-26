@@ -308,7 +308,7 @@ fn main() {
         ));
     }
     let _vdf_tok = vdf.compute_vdf_token(100);
-    let _hw_tok = HardwareCounterEpochGate::issue_hardware_token(&hw_sk, &[0xAAu8; 32], 101, 100);
+    let _hw_tok = HardwareCounterEpochGate::issue_hardware_token(&hw_sk, &[0xAAu8; 32], 101, 100, &torn_note_nullifier_registry::epoch::CheckpointBinding::NONE);
     assert!(reg_g1.commit_in_window(future_etas[0].1, [0x01; 32], "b-g1", 101, &win, Some((&hw, Some(&_hw_tok)))).is_err());
     println!("[GATE 1 PASS] Future pre-compute ratchet=10 steps in {ratchet_us} us; all t+2..t+10 rejected (0 commits)");
 

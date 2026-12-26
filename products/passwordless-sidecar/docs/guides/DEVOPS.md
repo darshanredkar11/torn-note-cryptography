@@ -99,7 +99,7 @@ spec:
 
 ## 3. Reverse Proxy / Ingress Configuration Notes
 
-1. **HTTP Body Size:** Set client body cap to `1m` (`1 MiB` strict enforcement in `torn-note-adapter`, `MAX_ADAPTER_BODY_BYTES = 1_048_576`) so `POST /v1/oauth/token` passes folded COSE VPs (`467,184 B`, about `623 KB` as base64url) cleanly.
+1. **HTTP Body Size:** Set client body cap to `1m` (`1 MiB` strict enforcement in `torn-note-adapter`, `MAX_ADAPTER_BODY_BYTES = 1_048_576`) so `POST /v1/oauth/token` passes folded COSE VPs (about `470 KB`, or `630 KB` as base64url) cleanly.
 2. **Tenant Routing:** Forward the tenant header `X-Tenant-Id` (validated `[a-zA-Z0-9_-]{1,64}`) or rely on `default_tenant`. Every `TenantContext` runs its own isolated `Mutex<TenantContext>`, `NullifierRegistry` (backed by `TORN_WAL_DIR`), `SurgicalDecoyTable`, `EpochWindow`, `TrustLog`, and `KeyRing`.
 3. **Never Cache Token / Challenge Responses:** Preserve `Cache-Control: no-store` on `/v1/auth/challenge`, `/v1/oauth/token`, and `/v1/oauth/introspect`. Only C2SP Merkle tiles (`TrustLog`) and JWKS documents are CDN-cacheable.
 

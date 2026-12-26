@@ -861,7 +861,9 @@ pub fn verify_ratchet_spend(
 // and immediately wipes `S_{t-1}` via volatile zeroization (`zeroize_secret_state`).
 // Because Plonky3 0.8.0 ships `p3-uni-stark` without `p3-recursion`, an offline
 // verifier accepting an O(1) `SpendStepProof` relies on either a hardware/TEE
-// `EpochGate` signature on `EpochCheckpoint` OR verifying `TornNoteRatchetAir`.
+// `EpochGate` signature on `EpochCheckpoint` OR verifying `TornNoteRatchetAir`. The signature
+// must cover `state_commit`, `t_max` and `max_k` (`CheckpointBinding`): these proofs do not show
+// that any of them belongs to `C_0`.
 
 /// Constant-size `O(1)` spend AIR proving `$S_t -> com_t$`, `$1 <= j <= K$`, `$1 <= t <= T_max$`,
 /// `$N_{t,j}$`, and channel-bound `$\eta$` in `128` fixed rows for ANY epoch $t$.

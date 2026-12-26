@@ -36,7 +36,7 @@ All verifiable credentials and presentations use **RFC 9052 tagged `COSE_Sign1` 
 
 Inside `InnerTornNoteProof`, `spend_proof` encodes the CBOR enum `SpendProofV2`:
 1. **`SpendProofV2::Plonky3Ratchet { proof: RatchetSpendProof, epoch_t: u32, t_max: u32, max_k: u32 }`** — Full `TornNoteRatchetAir` proof over KoalaBear `Poseidon2` with selectable `OuterHash` (`Blake3` default, `Shake256` FIPS mode).
-2. **`SpendProofV2::Plonky3FoldedSpend { checkpoint: EpochCheckpoint, spend_proof: RatchetSpendProof }`** — $O(1)$ forward-secret epoch checkpoint (`c0`-bound hardware gate + constrained `note_j`) + single inner note proof (`128`-bit conjectured, blinded: `log_blowup = 3`, `num_queries = 44`, `pow_bits = 4`, postcard-encoded inside the `proof_cbor` byte string; `467,184 B` folded VP under `BLAKE3` in `spec/v1-golden-vectors.json`).
+2. **`SpendProofV2::Plonky3FoldedSpend { checkpoint: EpochCheckpoint, spend_proof: RatchetSpendProof }`** — $O(1)$ forward-secret epoch checkpoint (`c0`-bound hardware gate + constrained `note_j`) + single inner note proof (`128`-bit conjectured, blinded: `log_blowup = 3`, `num_queries = 44`, `pow_bits = 4`, postcard-encoded inside the `proof_cbor` byte string; about `470 KB` folded VP in `spec/v1-golden-vectors.json`).
 
 ### 2.3 Fixed-Length Klein Bottle Wire Frames ($\sigma \in \{+1, -1\}$)
 
@@ -137,6 +137,24 @@ Required by `torn-note-server` on `POST /v1/oauth/token`, as a base64url form fi
 | 3309 | Device signature, context `TORN-PQ/login/v1` |
 
 The device signs `BLAKE3(vp_cose)`, `aud`, `nonce`, `channel_binding` and `hw_epoch_token`, each prefixed with its length as a big-endian `u32`. The first five fields are `pq_enrollment_cert_hex` from `/admin/v1/enroll`. An absent or invalid proof is answered like any refused login: `200` with a shadow token.
+
+## Epoch Gate Token (`hw_epoch_token`)
+
+Required with every folded proof, 136 bytes:
+
+| Bytes | Field |
+|---|---|
+| 32 | `C_0` |
+| 8 | Gate counter, big-endian. At least the note's epoch |
+| 32 | Checkpoint binding |
+| 64 | Ed25519 signature by the gate's key |
+
+    binding = SHA-256("TORN-EPOCH-CHECKPOINT/v1\0" || state_commit || BE32(t_max) || BE32(max_k))
+    signed  = "TORN-EPOCH-HW/v4\0" || C_0 || BE64(epoch) || BE64(counter) || binding
+
+A folded proof does not show that the epoch secret, `t_max` or `max_k` belong to `C_0`. This signature does, so the server recomputes the binding from the checkpoint and refuses any difference. The gate must therefore sign **after** the epoch step: call `advance_epoch`, sign `hw_epoch_token_message`, then `attach_hw_epoch_token`. Tokens in the former 104-byte form are refused.
+
+The guarantee is the gate's: keep its key in hardware, apart from the note secret.
 
 ## Cluster Spend Agreement (`POST /mesh/v1/note-claim`)
 

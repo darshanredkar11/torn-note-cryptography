@@ -3,13 +3,13 @@ use std::fs;
 use std::path::PathBuf;
 
 use coset::{CborSerializable, TaggedCborSerializable};
-use ed25519_dalek::SigningKey;
+use ed25519_dalek::{Signer, SigningKey};
 use serde::Deserialize;
 use torn_note_adapter::codec::b64url_decode;
 use torn_note_adapter::http::HttpRequest;
 use torn_note_adapter::service::{ChallengeResponse, IntrospectResponse, TokenExchangeResponse, TornNoteAdapter, TornNoteAdapterConfig};
 use torn_note_mesh::discovery::PeerDescriptor;
-use torn_note_nullifier_registry::epoch::{EpochWindow, HardwareCounterEpochGate};
+use torn_note_nullifier_registry::epoch::{CheckpointBinding, EpochWindow, HardwareCounterEpochGate};
 use torn_note_nullifier_registry::registry::NullifierRegistry;
 use torn_note_sdk_core::ffi::{
     torn_note_sdk_advance_epoch, torn_note_sdk_build_rfc8693_token_exchange_body,
@@ -17,9 +17,9 @@ use torn_note_sdk_core::ffi::{
     torn_note_sdk_free_buffer, torn_note_sdk_mint_single_pass_vp,
 };
 use torn_note_sdk_core::{
-    advance_epoch, advance_epoch_with_hw_gate, build_rfc8693_token_exchange_body_with_hw,
+    advance_epoch, advance_epoch_with_hw_gate, attach_hw_epoch_token, build_rfc8693_token_exchange_body_with_hw,
     derive_fido2_channel_binding, enroll_device, enroll_device_with_hw_gate,
-    hardware_epoch_signing_key_from_seed, mint_single_pass_vp, DeviceState, HashProfile,
+    hardware_epoch_signing_key_from_seed, hw_epoch_token_message, mint_single_pass_vp, DeviceState, HashProfile,
     GA_GOLDEN_SEED_U64,
 };
 use torn_note_server::{TenantContext, TornNoteServer};
@@ -34,7 +34,10 @@ use torn_note_vc_envelope::models::{
     AuthorizationVpPayload, BatchManifestSubjectClaims, DelegationSubjectClaims,
     TransparencyLogEvidence, EVIDENCE_TYPE_TRANSPARENCY_RECEIPT,
 };
-use torn_note_zk_stark::verify_epoch_checkpoint;
+use torn_note_zk_stark::{
+    advance_epoch_checkpoint, bytes32_to_8_kb, commit_epoch_state, init_epoch_checkpoint,
+    kb8_to_bytes32, verify_epoch_checkpoint, KoalaBear, OuterHash,
+};
 use zeroize::Zeroize;
 
 const NOW_MS: u64 = 1_796_000_000_000;
@@ -695,7 +698,7 @@ fn gap_011_sdk_core_erases_s0_and_mints_forward_secret_folded_vp() {
         "DeviceState JSON must NEVER contain derived s0 words"
     );
     assert_eq!(state.epoch_t, 1);
-    assert_eq!(state.hw_epoch_token.len(), 104);
+    assert_eq!(state.hw_epoch_token.len(), 136);
     assert_eq!(&state.hw_epoch_token[0..32], &state.c0);
 
     let s1_secret = state.epoch_secret_bytes();
@@ -708,9 +711,15 @@ fn gap_011_sdk_core_erases_s0_and_mints_forward_secret_folded_vp() {
     assert_ne!(s2_secret, s1_secret);
     assert_ne!(state.epoch_secret_raw, s1_words);
 
-    let pre_issued_ep3 =
-        HardwareCounterEpochGate::issue_hardware_token(&hw_sk, &state.c0, 3, 3);
-    advance_epoch_with_hw_gate(&mut state, None, Some(&pre_issued_ep3)).expect("advance 2->3");
+    // Hardware that keeps its key: advance, sign the message, attach the token.
+    let stale = state.hw_epoch_token.clone();
+    advance_epoch(&mut state).expect("advance 2->3");
+    assert!(attach_hw_epoch_token(&mut state, stale).is_err());
+    let sig = hw_sk.sign(&hw_epoch_token_message(&state, 3)).to_bytes();
+    let cp = &state.current_checkpoint;
+    let binding = CheckpointBinding::new(&cp.state_commit, cp.t_max, cp.max_k);
+    let token = HardwareCounterEpochGate::assemble_token(&state.c0, 3, &binding, &sig);
+    attach_hw_epoch_token(&mut state, token).expect("attach epoch 3 token");
     assert_eq!(state.epoch_t, 3);
     let s3_secret = state.epoch_secret_bytes();
     assert_ne!(s3_secret, s2_secret);
@@ -876,4 +885,136 @@ fn gap_011_sdk_core_erases_s0_and_mints_forward_secret_folded_vp() {
         assert_eq!(t.adapter.nullifier_count(), 1);
         assert_eq!(t.transitions_real, 1);
     });
+}
+
+/// Submit one login and report whether it opened a real session.
+fn logs_in(
+    srv: &TornNoteServer,
+    creds: (&[u8], &[u8], &str),
+    state: &mut DeviceState,
+    token: impl FnOnce(&[u8]) -> Vec<u8>,
+) -> bool {
+    let (aud, cb) = ("https://bound.tornnote.example", [0x91u8; 32]);
+    let post = |path: &str, kind: &str, body: Vec<u8>, at: u64| {
+        let headers = [("content-type", kind), ("x-tornnote-rp-auth", RP_SECRET)];
+        srv.handle_http_request(&make_req("POST", path, &headers, body), NOW_MS + at).body
+    };
+    let ask = format!("{{\"aud\":\"{aud}\",\"channel_binding\":\"{}\"}}", hex::encode(cb));
+    let ch: ChallengeResponse = serde_json::from_slice(&post(
+        "/v1/auth/challenge",
+        "application/json",
+        ask.into_bytes(),
+        100,
+    ))
+    .unwrap();
+    let (del, batch, id) = creds;
+    let m = mint_single_pass_vp(state, del, batch, id, aud, "/v1/oauth/token", &ch.nonce, cb)
+        .expect("mint");
+    let body = build_rfc8693_token_exchange_body_with_hw(
+        &m.authorization_vp_cose,
+        aud,
+        &ch.nonce,
+        cb,
+        &m.pqc_profile,
+        Some(&m.leaf_context),
+        Some(&token(&m.hw_epoch_token)),
+    );
+    let form = "application/x-www-form-urlencoded";
+    let tok: TokenExchangeResponse =
+        serde_json::from_slice(&post("/v1/oauth/token", form, body, 150)).unwrap();
+    let ask = format!("{{\"token\":\"{}\"}}", tok.access_token);
+    let intro: IntrospectResponse = serde_json::from_slice(&post(
+        "/v1/oauth/introspect",
+        "application/json",
+        ask.into_bytes(),
+        200,
+    ))
+    .unwrap();
+    intro.active
+}
+
+/// A folded proof does not show that its secret, expiry or note limit belong to `C_0`. The gate's
+/// signature must. The attacker here has the device's signing key and its genuine gate token, but
+/// neither the note secret nor the gate's key.
+#[test]
+fn folded_login_needs_the_enrolled_secret_expiry_and_limit() {
+    let seed = *blake3::hash(b"checkpoint binding").as_bytes();
+    let gate_key = hardware_epoch_signing_key_from_seed(&seed);
+    let device = enroll_device(seed, 365, 8, HashProfile::Blake3).unwrap();
+    let genuine = device.hw_epoch_token.clone();
+    let server = || {
+        build_server_for_tag(
+            "bound",
+            device.c0,
+            device.holder_signing_key().verifying_key().to_bytes(),
+            gate_key.verifying_key().to_bytes(),
+            1,
+        )
+    };
+
+    let (srv, del, batch, id) = server();
+    assert!(logs_in(&srv, (&del, &batch, &id), &mut device.clone(), |t| t.to_vec()));
+
+    // Rebuild the checkpoint around a chosen secret, expiry and limit, all under the same C_0.
+    let forged = |secret: Option<u32>, t_max: u32, max_k: u32| {
+        let mut st = device.clone();
+        let c0 = bytes32_to_8_kb(&st.c0).unwrap();
+        if let Some(n) = secret {
+            let mut s = core::array::from_fn(|i| KoalaBear::new(n + i as u32));
+            let mut cp = init_epoch_checkpoint(s, t_max, max_k, OuterHash::Blake3).unwrap().1;
+            cp.c0 = st.c0;
+            cp.state_commit = kb8_to_bytes32(&commit_epoch_state(&s, 0, &c0));
+            cp.prev_state_commit = cp.state_commit;
+            st.current_checkpoint = advance_epoch_checkpoint(&mut s, &cp).unwrap();
+            let raw = kb8_to_bytes32(&s);
+            st.epoch_secret_raw = core::array::from_fn(|i| {
+                u32::from_be_bytes(raw[i * 4..i * 4 + 4].try_into().unwrap())
+            });
+        }
+        st.current_checkpoint.max_k = max_k;
+        st.t_max = t_max;
+        st.max_k = max_k;
+        verify_epoch_checkpoint(&st.current_checkpoint).expect("the proof itself is valid");
+        // Our own SDK refuses a mismatched token, so sign one with the attacker's key.
+        let sig = SigningKey::from_bytes(&[9; 32])
+            .sign(&hw_epoch_token_message(&st, 1))
+            .to_bytes();
+        let cp = &st.current_checkpoint;
+        let binding = CheckpointBinding::new(&cp.state_commit, cp.t_max, cp.max_k);
+        st.hw_epoch_token =
+            HardwareCounterEpochGate::assemble_token(&st.c0, 1, &binding, &sig);
+        st
+    };
+    for (what, st) in [
+        ("invented secret", forged(Some(5), 365, 8)),
+        ("invented secret and later expiry", forged(Some(5), 65_535, 8)),
+        ("true secret, higher limit", forged(None, 365, 16)),
+    ] {
+        let genuine = &genuine;
+        // Send the genuine token, then the attacker's, then the genuine one with its digest swapped.
+        let sent: [&dyn Fn(&[u8]) -> Vec<u8>; 3] = [
+            &|_| genuine.clone(),
+            &|own| own.to_vec(),
+            &|own| [&genuine[..40], &own[40..72], &genuine[72..]].concat(),
+        ];
+        for (n, token) in sent.iter().enumerate() {
+            let (srv, del, batch, id) = server();
+            let ok = logs_in(&srv, (&del, &batch, &id), &mut st.clone(), token);
+            assert!(!ok, "{what} logged in with token {n}");
+        }
+    }
+
+    // The gate's own signature over no checkpoint, or in the former 104-byte form, is refused too.
+    let none = HardwareCounterEpochGate::issue_hardware_token(
+        &gate_key,
+        &device.c0,
+        1,
+        1,
+        &CheckpointBinding::NONE,
+    );
+    let former = [&genuine[..40], &genuine[72..]].concat();
+    for token in [none, former, Vec::new()] {
+        let (srv, del, batch, id) = server();
+        assert!(!logs_in(&srv, (&del, &batch, &id), &mut device.clone(), |_| token));
+    }
 }

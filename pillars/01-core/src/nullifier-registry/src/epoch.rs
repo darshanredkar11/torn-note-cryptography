@@ -4,7 +4,8 @@ use sha2::{Digest as _, Sha256};
 use crate::shard::RegistryError;
 
 const EPOCH_RATCHET_DOMAIN: &[u8] = b"epoch";
-const HW_EPOCH_TOKEN_DOMAIN: &[u8] = b"TORN-EPOCH-HW/v3\0";
+const HW_EPOCH_TOKEN_DOMAIN: &[u8] = b"TORN-EPOCH-HW/v4\0";
+const CHECKPOINT_BINDING_DOMAIN: &[u8] = b"TORN-EPOCH-CHECKPOINT/v1\0";
 const VDF_EPOCH_DOMAIN: &[u8] = b"TORN-EPOCH-VDF/v2\0";
 
 /// Active epoch acceptance window `[active_epoch - delta, active_epoch + delta]`.
@@ -90,6 +91,21 @@ pub trait EpochGate: Send + Sync {
     ) -> Result<(), RegistryError> {
         self.authorize_epoch(note_epoch, window, proof_token)
     }
+
+    /// Authorize a folded proof's checkpoint. The proof alone does not tie the checkpoint to
+    /// `c0`, so a gate that cannot vouch for it must refuse, as this default does.
+    fn authorize_checkpoint(
+        &self,
+        _c0: &[u8; 32],
+        _note_epoch: u64,
+        _window: &EpochWindow,
+        _proof_token: Option<&[u8]>,
+        _checkpoint: &CheckpointBinding,
+    ) -> Result<(), RegistryError> {
+        Err(RegistryError::EpochGateRejected(
+            "this gate cannot vouch for a checkpoint".to_string(),
+        ))
+    }
 }
 
 /// Software-only epoch gate enforcing `[t_now - delta, t_now + delta]` window bounds.
@@ -117,8 +133,38 @@ impl EpochGate for SoftwareWindowEpochGate {
     }
 }
 
+/// Length of a gate token.
+pub const HW_EPOCH_TOKEN_BYTES: usize = 136;
+/// Signed length: domain, `C_0`, epoch, counter, checkpoint binding.
+const HW_EPOCH_MESSAGE_BYTES: usize = HW_EPOCH_TOKEN_DOMAIN.len() + 32 + 8 + 8 + 32;
+
+/// Everything in an epoch checkpoint that a folded proof shows but does not prove against `C_0`:
+/// the epoch secret's commitment, the last epoch and the notes per epoch. The gate signs this
+/// digest, so none of them can be replaced without the gate's key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CheckpointBinding([u8; 32]);
+
+impl CheckpointBinding {
+    /// For proofs that carry no checkpoint. A folded proof is never accepted with it.
+    pub const NONE: Self = Self([0; 32]);
+
+    pub fn new(state_commit: &[u8; 32], t_max: u32, max_k: u32) -> Self {
+        let mut h = Sha256::new();
+        h.update(CHECKPOINT_BINDING_DOMAIN);
+        h.update(state_commit);
+        h.update(t_max.to_be_bytes());
+        h.update(max_k.to_be_bytes());
+        Self(h.finalize().into())
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
 /// Models TEE / TPM / HSM NV monotonic counter attestation preventing offline future-epoch release.
-/// Token layout (104 bytes): `c0 (32B) || counter_epoch_be64 (8B) || ed25519_sig(HW_DOMAIN || c0 || BE64(epoch) || BE64(counter_epoch)) (64B)`.
+/// Token layout (136 bytes): `c0 (32) || counter_be64 (8) || checkpoint_binding (32) || sig (64)`,
+/// with an Ed25519 signature over `HW_DOMAIN || c0 || BE64(epoch) || BE64(counter) || binding`.
 #[derive(Debug, Clone)]
 pub struct HardwareCounterEpochGate {
     hw_verifying_key: VerifyingKey,
@@ -143,66 +189,91 @@ impl HardwareCounterEpochGate {
         self.hw_verifying_key
     }
 
+    /// The bytes a gate signs. Hardware that keeps its own key signs these.
+    pub fn token_message(
+        c0: &[u8; 32],
+        note_epoch: u64,
+        hw_monotonic_counter: u64,
+        binding: &CheckpointBinding,
+    ) -> Vec<u8> {
+        let mut tbs = Vec::with_capacity(HW_EPOCH_MESSAGE_BYTES);
+        tbs.extend_from_slice(HW_EPOCH_TOKEN_DOMAIN);
+        tbs.extend_from_slice(c0);
+        tbs.extend_from_slice(&note_epoch.to_be_bytes());
+        tbs.extend_from_slice(&hw_monotonic_counter.to_be_bytes());
+        tbs.extend_from_slice(binding.as_bytes());
+        tbs
+    }
+
+    /// Builds a token from a signature over [`Self::token_message`].
+    pub fn assemble_token(
+        c0: &[u8; 32],
+        hw_monotonic_counter: u64,
+        binding: &CheckpointBinding,
+        signature: &[u8; 64],
+    ) -> Vec<u8> {
+        let mut out = Vec::with_capacity(HW_EPOCH_TOKEN_BYTES);
+        out.extend_from_slice(c0);
+        out.extend_from_slice(&hw_monotonic_counter.to_be_bytes());
+        out.extend_from_slice(binding.as_bytes());
+        out.extend_from_slice(signature);
+        out
+    }
+
     pub fn issue_hardware_token(
         hw_signing_key: &SigningKey,
         c0: &[u8; 32],
         note_epoch: u64,
         hw_monotonic_counter: u64,
+        binding: &CheckpointBinding,
     ) -> Vec<u8> {
-        let mut tbs = Vec::with_capacity(HW_EPOCH_TOKEN_DOMAIN.len() + 32 + 16);
-        tbs.extend_from_slice(HW_EPOCH_TOKEN_DOMAIN);
-        tbs.extend_from_slice(c0);
-        tbs.extend_from_slice(&note_epoch.to_be_bytes());
-        tbs.extend_from_slice(&hw_monotonic_counter.to_be_bytes());
-        let sig = hw_signing_key.sign(&tbs);
-        let mut out = Vec::with_capacity(104);
-        out.extend_from_slice(c0);
-        out.extend_from_slice(&hw_monotonic_counter.to_be_bytes());
-        out.extend_from_slice(&sig.to_bytes());
-        out
+        let tbs = Self::token_message(c0, note_epoch, hw_monotonic_counter, binding);
+        let sig = hw_signing_key.sign(&tbs).to_bytes();
+        Self::assemble_token(c0, hw_monotonic_counter, binding, &sig)
     }
 
-    pub fn verify_hardware_token(
+    /// Checks the token and returns the checkpoint binding the gate signed.
+    fn verify_hardware_token(
         &self,
-        expected_c0: &[u8; 32],
+        expected_c0: Option<&[u8; 32]>,
         note_epoch: u64,
         window: &EpochWindow,
         proof_token: Option<&[u8]>,
-    ) -> Result<(), RegistryError> {
+    ) -> Result<CheckpointBinding, RegistryError> {
+        let reject = |why: String| RegistryError::EpochGateRejected(why);
         window.validate(note_epoch, 0)?;
         let token = proof_token.ok_or_else(|| {
-            RegistryError::EpochGateRejected(
-                "missing hardware monotonic counter attestation token".to_string(),
-            )
+            reject("missing hardware monotonic counter attestation token".to_string())
         })?;
-        if token.len() != 104 {
-            return Err(RegistryError::EpochGateRejected(
-                "malformed hardware epoch token length (expected 104 bytes)".to_string(),
-            ));
+        if token.len() != HW_EPOCH_TOKEN_BYTES {
+            return Err(reject(format!(
+                "malformed hardware epoch token length (expected {HW_EPOCH_TOKEN_BYTES} bytes)"
+            )));
         }
-        if &token[0..32] != expected_c0 {
-            return Err(RegistryError::EpochGateRejected(
+        let c0: &[u8; 32] = token[0..32].try_into().unwrap();
+        if expected_c0.is_some_and(|expected| expected != c0) {
+            return Err(reject(
                 "hardware epoch token c0 commitment mismatch (cross-device replay blocked)"
                     .to_string(),
             ));
         }
         let token_counter = u64::from_be_bytes(token[32..40].try_into().unwrap());
-        if note_epoch > token_counter || token_counter > self.hw_monotonic_counter + window.delta {
-            return Err(RegistryError::EpochGateRejected(format!(
+        if note_epoch > token_counter
+            || token_counter > self.hw_monotonic_counter.saturating_add(window.delta)
+        {
+            return Err(reject(format!(
                 "hardware counter bound violated: note_epoch={note_epoch}, token_counter={token_counter}, hw_counter={}",
                 self.hw_monotonic_counter
             )));
         }
-        let sig = Signature::from_slice(&token[40..104])
-            .map_err(|_| RegistryError::EpochGateRejected("malformed hardware sig".to_string()))?;
-        let mut tbs = Vec::with_capacity(HW_EPOCH_TOKEN_DOMAIN.len() + 32 + 16);
-        tbs.extend_from_slice(HW_EPOCH_TOKEN_DOMAIN);
-        tbs.extend_from_slice(expected_c0);
-        tbs.extend_from_slice(&note_epoch.to_be_bytes());
-        tbs.extend_from_slice(&token_counter.to_be_bytes());
-        self.hw_verifying_key.verify(&tbs, &sig).map_err(|_| {
-            RegistryError::EpochGateRejected("invalid hardware epoch signature".to_string())
-        })
+        let binding = CheckpointBinding(token[40..72].try_into().unwrap());
+        let sig = Signature::from_slice(&token[72..136])
+            .map_err(|_| reject("malformed hardware sig".to_string()))?;
+        let tbs = Self::token_message(c0, note_epoch, token_counter, &binding);
+        self.hw_verifying_key
+            .verify(&tbs, &sig)
+            .map_err(|_| reject("invalid hardware epoch signature".to_string()))?;
+        Ok(binding)
     }
 }
 
@@ -221,18 +292,8 @@ impl EpochGate for HardwareCounterEpochGate {
         window: &EpochWindow,
         proof_token: Option<&[u8]>,
     ) -> Result<(), RegistryError> {
-        let token = proof_token.ok_or_else(|| {
-            RegistryError::EpochGateRejected(
-                "missing hardware monotonic counter attestation token".to_string(),
-            )
-        })?;
-        if token.len() != 104 {
-            return Err(RegistryError::EpochGateRejected(
-                "malformed hardware epoch token length (expected 104 bytes)".to_string(),
-            ));
-        }
-        let token_c0: &[u8; 32] = token[0..32].try_into().unwrap();
-        self.verify_hardware_token(token_c0, note_epoch, window, Some(token))
+        self.verify_hardware_token(None, note_epoch, window, proof_token)
+            .map(drop)
     }
 
     fn authorize_epoch_for_commitment(
@@ -242,7 +303,25 @@ impl EpochGate for HardwareCounterEpochGate {
         window: &EpochWindow,
         proof_token: Option<&[u8]>,
     ) -> Result<(), RegistryError> {
-        self.verify_hardware_token(c0, note_epoch, window, proof_token)
+        self.verify_hardware_token(Some(c0), note_epoch, window, proof_token)
+            .map(drop)
+    }
+
+    fn authorize_checkpoint(
+        &self,
+        c0: &[u8; 32],
+        note_epoch: u64,
+        window: &EpochWindow,
+        proof_token: Option<&[u8]>,
+        checkpoint: &CheckpointBinding,
+    ) -> Result<(), RegistryError> {
+        let signed = self.verify_hardware_token(Some(c0), note_epoch, window, proof_token)?;
+        if signed != *checkpoint {
+            return Err(RegistryError::EpochGateRejected(
+                "checkpoint is not the one the gate signed".to_string(),
+            ));
+        }
+        Ok(())
     }
 }
 

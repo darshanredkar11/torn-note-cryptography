@@ -33,7 +33,7 @@ Measured by `cargo run --release -p torn-note-zk-stark --example stark_bench`, t
 | Spend proof: size | 110,698 B | about 122,000 B |
 | Epoch fold: make | 2.0 ms | 20 ms |
 | Epoch fold: size | 106,941 B | about 119,000 B |
-| Whole presentation | 432,441 B | about 467,000 B |
+| Whole presentation | 432,441 B | about 470,000 B |
 
 Sizes vary a little from proof to proof, because the masks do.
 
@@ -56,6 +56,7 @@ Unlinkable spends need a nullifier that is fixed per note, independent of the ch
 | `ieee-paper/IEEE_PAPER.md`, section B | "When privacy against linking `note_j` across requests is required". The next bullet lists `note_j` among the public inputs |
 | `ieee-paper/torn_note_core_ieee.tex`, STARK section and conclusion | The same two claims |
 | `whitepaper/WHITEPAPER.md`, profile table | "Unlinkable external user/wallet presentations" |
+| `ieee-paper/IEEE_PAPER.md`, section B | "`104 B` hardware epoch token", "`C_0`-bound". It is now 136 B and also signs the checkpoint (section 6) |
 
 A wording that holds: *"The STARK profile proves note validity while hiding the enrollment, epoch and note secrets. It reveals `C_0`, `epoch_t` and `note_j`, so presentations from one enrollment are linkable. Conjectured soundness is 128 bits over all error terms, and 69 bits are proven."*
 
@@ -65,3 +66,11 @@ A wording that holds: *"The STARK profile proves note validity while hiding the 
 - Plonky3 0.8.0's hiding mode is relied on, not re-proved. Its masking bound comes from [2024/1037](https://eprint.iacr.org/2024/1037), section 4.2.
 - Poseidon2 has had much less analysis than SHA-256 or BLAKE3. The note secrets behind a STARK note depend on it. Split notes do not use it.
 - Timing of the prover on the device was not examined.
+
+## 6. Folded proofs lean on the gate
+
+`EpochStepAir` shows that `S_{t-1}` leads to `S_t`. `SpendStepAir` shows that a note comes from `S_t`. Neither shows that `S_t` began from the secret inside `C_0`, nor that `t_max` and `max_k` are the enrolled ones. Only `TornNoteRatchetAir` proves that, and it needs `S_0`, which devices erase.
+
+The design gives this job to the epoch gate's signature on the checkpoint. Until this change the gate signed only `C_0`, the epoch and a counter, so a folded login was accepted with an invented secret or a later expiry, by anyone holding the device's signing keys and a gate token. The gate now signs a digest of `state_commit`, `t_max` and `max_k`, and the server compares it. The test is `folded_login_needs_the_enrolled_secret_expiry_and_limit`.
+
+What this leaves: the guarantee is as strong as the gate's key. If the gate's key sits beside the note secret in software, one theft takes both. Proving `C_0` inside the folded proof would need recursion, which Plonky3 0.8.0 does not ship.

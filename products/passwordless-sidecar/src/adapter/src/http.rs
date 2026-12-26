@@ -15,7 +15,7 @@ use crate::service::{
     GRANT_TYPE_TOKEN_EXCHANGE, SUBJECT_TOKEN_TYPE_COSE_VP,
 };
 
-/// Strict 1 MiB HTTP body limit accommodating Plonky3FoldedSpend VPs (about 623 KB) in RFC 8693 base64url.
+/// Strict 1 MiB HTTP body limit accommodating Plonky3FoldedSpend VPs (about 630 KB) in RFC 8693 base64url.
 pub const MAX_ADAPTER_BODY_BYTES: usize = 1024 * 1024;
 pub const MAX_REQUEST_LINE_BYTES: usize = 4_096;
 pub const MAX_HEADERS: usize = 64;

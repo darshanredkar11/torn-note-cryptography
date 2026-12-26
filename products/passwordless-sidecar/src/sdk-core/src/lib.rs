@@ -7,7 +7,9 @@ use torn_note_adapter::codec::{
     b64url_encode, derive_oidc_login_action_digest, encode_form_urlencoded,
 };
 use torn_note_adapter::pq::{build_pq_login_proof, PqLoginContext, PqSigningKey, PQ_CERT_BYTES};
-use torn_note_nullifier_registry::epoch::HardwareCounterEpochGate;
+use torn_note_nullifier_registry::epoch::{
+    CheckpointBinding, HardwareCounterEpochGate, HW_EPOCH_TOKEN_BYTES,
+};
 use torn_note_nullifier_registry::surgical_decoy::{AddressBlindLeafContext, LeafAddress};
 use torn_note_vc_envelope::cose_vcdm::{issue_channel_bound_vp, SpendProofV2, VcError};
 use torn_note_vc_envelope::models::{
@@ -92,23 +94,47 @@ pub fn hardware_epoch_signing_key_from_seed(seed: &[u8; 32]) -> SigningKey {
     sk
 }
 
-fn validate_hw_token_shape(c0: &[u8; 32], epoch_t: u32, token: &[u8]) -> Result<(), SdkError> {
-    if token.len() != 104 {
+/// What the gate signs about a checkpoint.
+fn checkpoint_binding(cp: &EpochCheckpoint) -> CheckpointBinding {
+    CheckpointBinding::new(&cp.state_commit, cp.t_max, cp.max_k)
+}
+
+/// The bytes a hardware gate signs for the device's current epoch. After [`advance_epoch`], sign
+/// them, build the token with [`HardwareCounterEpochGate::assemble_token`] and store it with
+/// [`attach_hw_epoch_token`].
+pub fn hw_epoch_token_message(state: &DeviceState, counter: u64) -> Vec<u8> {
+    HardwareCounterEpochGate::token_message(
+        &state.c0,
+        state.epoch_t as u64,
+        counter,
+        &checkpoint_binding(&state.current_checkpoint),
+    )
+}
+
+/// Catch a token the server would refuse. The signature is left to the server.
+fn validate_hw_token_shape(cp: &EpochCheckpoint, token: &[u8]) -> Result<(), SdkError> {
+    if token.len() != HW_EPOCH_TOKEN_BYTES {
         return Err(SdkError::InvalidParam(format!(
-            "hw_epoch_token must be 104 bytes (got {}); run advance_epoch_with_hw_gate or attach_hw_epoch_token",
+            "hw_epoch_token must be {HW_EPOCH_TOKEN_BYTES} bytes (got {}); run advance_epoch_with_hw_gate or attach_hw_epoch_token",
             token.len()
         )));
     }
-    if &token[0..32] != c0 {
+    if token[0..32] != cp.c0 {
         return Err(SdkError::InvalidParam(
             "hw_epoch_token c0 commitment mismatch".to_string(),
         ));
     }
     let counter = u64::from_be_bytes(token[32..40].try_into().unwrap());
-    if (epoch_t as u64) > counter {
+    if (cp.epoch_t as u64) > counter {
         return Err(SdkError::InvalidParam(format!(
-            "hw_epoch_token counter {counter} is behind epoch_t {epoch_t}"
+            "hw_epoch_token counter {counter} is behind epoch_t {}",
+            cp.epoch_t
         )));
+    }
+    if token[40..72] != *checkpoint_binding(cp).as_bytes() {
+        return Err(SdkError::InvalidParam(
+            "hw_epoch_token was signed for a different checkpoint".to_string(),
+        ));
     }
     Ok(())
 }
@@ -266,13 +292,13 @@ pub fn enroll_device_with_hw_gate(
     let holder_sk_bytes = holder_sk_from_seed(&seed);
 
     let hw_epoch_token = if let Some(tok) = pre_issued_hw_token {
-        validate_hw_token_shape(&c0, 1, &tok)?;
+        validate_hw_token_shape(&cp1, &tok)?;
         tok
     } else if let Some(sk) = hw_signing_key {
-        HardwareCounterEpochGate::issue_hardware_token(sk, &c0, 1, 1)
+        HardwareCounterEpochGate::issue_hardware_token(sk, &c0, 1, 1, &checkpoint_binding(&cp1))
     } else {
         let dev_hw = hardware_epoch_signing_key_from_seed(&seed);
-        HardwareCounterEpochGate::issue_hardware_token(&dev_hw, &c0, 1, 1)
+        HardwareCounterEpochGate::issue_hardware_token(&dev_hw, &c0, 1, 1, &checkpoint_binding(&cp1))
     };
 
     // Volatile wipe of S_0 and all temporary stack key material before returning.
@@ -297,7 +323,7 @@ pub fn enroll_device_with_hw_gate(
 /// Attach a `c0`-bound `HardwareCounterEpochGate` token (e.g., from Secure Enclave / StrongBox / TPM)
 /// to the current epoch state.
 pub fn attach_hw_epoch_token(state: &mut DeviceState, token: Vec<u8>) -> Result<(), SdkError> {
-    validate_hw_token_shape(&state.c0, state.epoch_t, &token)?;
+    validate_hw_token_shape(&state.current_checkpoint, &token)?;
     state.hw_epoch_token.zeroize();
     state.hw_epoch_token = token;
     Ok(())
@@ -340,7 +366,7 @@ pub fn advance_epoch_with_hw_gate(
     }
 
     let next_hw_token = if let Some(tok) = pre_issued_hw_token {
-        validate_hw_token_shape(&state.c0, next_epoch, tok)?;
+        validate_hw_token_shape(&next_cp, tok)?;
         tok.to_vec()
     } else if let Some(sk) = hw_signing_key {
         HardwareCounterEpochGate::issue_hardware_token(
@@ -348,6 +374,7 @@ pub fn advance_epoch_with_hw_gate(
             &state.c0,
             next_epoch as u64,
             next_epoch as u64,
+            &checkpoint_binding(&next_cp),
         )
     } else {
         Vec::new()
@@ -400,7 +427,7 @@ pub fn mint_single_pass_vp(
             "current_checkpoint does not match DeviceState c0 / epoch_t".to_string(),
         ));
     }
-    validate_hw_token_shape(&state.c0, state.epoch_t, &state.hw_epoch_token)?;
+    validate_hw_token_shape(&state.current_checkpoint, &state.hw_epoch_token)?;
 
     let note_j = state.note_cursor;
     let c0_kb = bytes32_to_8_kb(&state.c0)

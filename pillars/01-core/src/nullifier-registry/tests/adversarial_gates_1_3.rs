@@ -97,12 +97,12 @@ fn gate1_offline_future_epoch_precomputation_attack_and_epoch_gate_mitigation() 
     let hw_c0 = [0xAA; 32];
     let other_c0 = [0xBB; 32];
     let eta_101 = derive_epoch_note_nullifier(&ratchet_secrets[1].1, batch_id, 1);
-    let forged_token = HardwareCounterEpochGate::issue_hardware_token(&SigningKey::from_bytes(&[0x99; 32]), &hw_c0, 101, 100);
+    let forged_token = HardwareCounterEpochGate::issue_hardware_token(&SigningKey::from_bytes(&[0x99; 32]), &hw_c0, 101, 100, &torn_note_nullifier_registry::epoch::CheckpointBinding::NONE);
     assert!(matches!(
         hardened_reg.commit_in_window(eta_101, [0x11; 32], batch_id, 101, &window, Some((&hw_gate, Some(&forged_token)))),
         Err(RegistryError::EpochGateRejected(_))
     ));
-    let stale_hw_token = HardwareCounterEpochGate::issue_hardware_token(&hw_sk, &hw_c0, 101, 100); // counter 100 < note_epoch 101
+    let stale_hw_token = HardwareCounterEpochGate::issue_hardware_token(&hw_sk, &hw_c0, 101, 100, &torn_note_nullifier_registry::epoch::CheckpointBinding::NONE); // counter 100 < note_epoch 101
     assert!(matches!(
         hardened_reg.commit_in_window(eta_101, [0x11; 32], batch_id, 101, &window, Some((&hw_gate, Some(&stale_hw_token)))),
         Err(RegistryError::EpochGateRejected(_))
@@ -111,7 +111,7 @@ fn gate1_offline_future_epoch_precomputation_attack_and_epoch_gate_mitigation() 
 
     // Legitimate hardware monotonic advance to 101 succeeds ONLY for matching c0
     let hw_gate_101 = HardwareCounterEpochGate::new(hw_sk.verifying_key(), 101);
-    let ok_hw_token = HardwareCounterEpochGate::issue_hardware_token(&hw_sk, &hw_c0, 101, 101);
+    let ok_hw_token = HardwareCounterEpochGate::issue_hardware_token(&hw_sk, &hw_c0, 101, 101, &torn_note_nullifier_registry::epoch::CheckpointBinding::NONE);
     assert!(matches!(
         hw_gate_101.authorize_epoch_for_commitment(&other_c0, 101, &window, Some(&ok_hw_token)),
         Err(RegistryError::EpochGateRejected(_))

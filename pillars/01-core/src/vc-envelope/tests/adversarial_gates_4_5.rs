@@ -870,7 +870,7 @@ fn gate4_plonky3_ratchet_soundness_and_oit_exploits_killed() {
 
     let hw_sk = SigningKey::from_bytes(&[99u8; 32]);
     let hw_gate = HardwareCounterEpochGate::new(hw_sk.verifying_key(), 2);
-    let hw_tok = HardwareCounterEpochGate::issue_hardware_token(&hw_sk, &cp2.c0, 2, 2);
+    let hw_tok = HardwareCounterEpochGate::issue_hardware_token(&hw_sk, &cp2.c0, 2, 2, &bound(&cp2));
     let win2 = EpochWindow {
         active_epoch: 2,
         delta: 1,
@@ -987,8 +987,8 @@ fn gap_005_hardware_epoch_token_rejects_cross_c0_forgery() {
     let hw_sk = SigningKey::from_bytes(&[99u8; 32]);
     let hw_gate = HardwareCounterEpochGate::new(hw_sk.verifying_key(), 2);
     let other_c0 = [0xBBu8; 32];
-    let cross_c0_tok = HardwareCounterEpochGate::issue_hardware_token(&hw_sk, &other_c0, 2, 2);
-    let valid_c0_tok = HardwareCounterEpochGate::issue_hardware_token(&hw_sk, &cp_a.c0, 2, 2);
+    let cross_c0_tok = HardwareCounterEpochGate::issue_hardware_token(&hw_sk, &other_c0, 2, 2, &bound(&cp_a));
+    let valid_c0_tok = HardwareCounterEpochGate::issue_hardware_token(&hw_sk, &cp_a.c0, 2, 2, &bound(&cp_a));
     let win2 = EpochWindow {
         active_epoch: 2,
         delta: 1,
@@ -1035,4 +1035,8 @@ fn gap_005_hardware_epoch_token_rejects_cross_c0_forgery() {
     )
     .unwrap();
     assert_eq!(reg.total_retained_nullifiers(), 1);
+}
+
+fn bound(cp: &torn_note_zk_stark::EpochCheckpoint) -> torn_note_nullifier_registry::epoch::CheckpointBinding {
+    torn_note_nullifier_registry::epoch::CheckpointBinding::new(&cp.state_commit, cp.t_max, cp.max_k)
 }

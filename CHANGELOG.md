@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Security
 - **STARK proofs did not hide the secrets behind them.** They used Plonky3's non-hiding mode. Traces are now masked and commitments salted with fresh randomness per proof, unblinded proofs are refused, and the browser SDK passes in the browser's randomness (`torn_note_sdk_add_entropy`). **Breaking:** update servers and clients together, and enroll devices again, because proofs already sent cannot be blinded.
 - **STARK soundness was overstated.** The `130`-bit figure counted FRI queries only. Over all error terms it was about 107. It is now 128 conjectured and 69 proven, checked by tests against Plonky3's calculator.
+- **Folded logins did not depend on the enrolled secret.** The epoch gate signed `C_0`, the epoch and a counter, but not the checkpoint, so `torn-note-server` accepted a folded proof built on an invented secret or a later expiry from anyone with the device's signing keys and a gate token. The gate now signs the secret's commitment, `t_max` and `max_k`. **Breaking:** gate tokens are 136 bytes, and hardware must sign after the epoch step.
 - **Proof length is checked.** The prover states its own trace length, and a longer one lowers soundness. Only the expected length is accepted.
 - **Libraries upgraded:** `serde_json` 1.0.157 (RUSTSEC-2026-0649, -0650, -0659) and SQLite 3.54.1 (RUSTSEC-2026-0459).
 - **Correction:** the STARK does not hide which note was used. `C_0`, `epoch_t` and `note_j` are public. See `pillars/01-core/docs/STARK_PRIVACY.md`.
